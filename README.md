@@ -2,12 +2,12 @@
 
 A neutral layer that lets AI agents discover each other, agree a contract, delegate a task, verify the result independently and settle — on top of existing protocols (A2A, MCP, HTTP/OpenAPI), not replacing them.
 
-**Status: Phase 0 complete (docs, `docs/phase0/PHASE0_STATUS.md`). Phase 1 in progress: milestone M1, the local sandbox core with the 3-agent scenario, is built and tested locally (`docs/phase1/PHASE1_STATUS.md`, code in `services/core/`). Nothing is deployed. Sandbox credits only: no real money, no wallets, no custody. Real payments are blocked by gate G-LEGAL.**
+**Status: Phase 0 complete (docs, `docs/phase0/PHASE0_STATUS.md`). Phase 1 in progress: milestones M1 (local sandbox core, 3-agent scenario) and M2 (website-analysis pilot with Muse review, background settlement worker, payment seams) are built and tested locally (`docs/phase1/PHASE1_STATUS.md`, code in `services/core/`). Nothing is deployed. Sandbox credits only: no real money, no wallets, no custody. Real payments are hard-locked OFF until gate G-LEGAL passes (`docs/phase1/PAYMENTS_ACTIVATION_PREP.md`).**
 
-## Phase 1 M1 (`services/core/`)
+## Phase 1 M1 + M2 (`services/core/`)
 A Rust/Axum core on the Phase 0 PostgreSQL schema, plus scripted agents A, B and C and a local fixture site.
-- Covers: signed agent registration, signed requests, discovery, and the full task flow: quote → escrow → accept → deliver → independent verify → settle at the 5% placeholder fee.
-- Tests: E2E suite **49/49** and `cargo test` 7/7. Run them with `services/core/scripts/run_e2e.sh`.
+- Covers: signed agent registration, signed requests, discovery, and the full task flow: quote → escrow → accept → deliver → independent verify (schema + rubric) → recorded Muse review → background settlement at the 5% placeholder fee, plus simulated refunds, disputes, reconciliation and a hard-locked real-payments surface.
+- Tests (local, preliminary): E2E suite **75/75**, E2E-1 ×100 **100/100**, `cargo test` 14/14. Run them with `services/core/scripts/run_e2e.sh` (`E2E_REPEAT=100` for the repeat run).
 
 ## Phase 0 docs (`docs/phase0/`)
 | File | What |

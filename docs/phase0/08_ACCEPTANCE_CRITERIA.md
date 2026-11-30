@@ -42,5 +42,6 @@ The same applies to market numbers: anything shown to partners or investors must
 - **Evidence required:** a written legal opinion (or a licensed provider's written confirmation of scope) plus the owner's approval recorded in the PR. Code that can move real value must stay disabled behind a config flag until G-LEGAL passes.
 - **Until then:** `NXC_SANDBOX` credits only. The 5% fee is a placeholder hypothesis in test credits.
 - Referenced from 01_PRD §11–12 and 06 (business and regulatory threats).
+- Code seams that keep this gate enforced (lock, refusing provider stub, caps at 0, KYC/AML placeholders) and the switch-on steps: `../phase1/PAYMENTS_ACTIVATION_PREP.md`.
 
 Each gate has a short report: what passed (with logs), what failed, known limitations, cost so far (expected $0).

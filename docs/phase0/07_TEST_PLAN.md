@@ -62,9 +62,25 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 - **T-LOG-1:** grep logs from an E2E run for request bodies or key material → none.
 - **T-RL-1:** 61st write in a minute → 429.
 - **T-A2A-1:** import a sample A2A Agent Card fixture → draft agent, fields mapped per 05 §6. Export → re-import round-trips with no loss of the mapped fields. **Fixture part done 2026-11-30:** our own card `tests/fixtures/agent_card_site-analysis-b.json`, built from the normative `a2a.proto` (no official example file exists), is validated by `tests/a2a_card_test.py`, **31/31 PASS**. Phase 1 adds the DB import path and cards from real A2A SDKs.
-- **T-A2A-2:** an A2A `TASK_STATE_COMPLETED` from the worker moves the NEXUS task only to SUBMITTED, never to VERIFIED or SETTLED (05 §6 state table). Planned, Phase 1.
-- **T-X402-SIM-1:** simulated x402 `escrow` mapping on a mock facilitator. Reserve = first settle, final posting = second settle. A `settlement_pending` reply leaves the task VERIFIED and the retry with the same idempotency key is a no-op. Sandbox credits only, no wallet, no keys, no chain. Planned, Phase 1+.
+- **T-A2A-2:** an A2A `TASK_STATE_COMPLETED` from the worker moves the NEXUS task only to SUBMITTED, never to VERIFIED or SETTLED (05 §6 state table). **Done in M1** (T-A2A-2/2b).
+- **T-X402-SIM-1:** simulated x402 `escrow` mapping on a mock facilitator. Reserve = first settle, final posting = second settle. A `settlement_pending` reply leaves the task VERIFIED and the retry with the same idempotency key is a no-op. Sandbox credits only, no wallet, no keys, no chain. Planned, Phase 1+ (the `settlement_pending` retry semantics already exist in the M2 settlement worker, M2-WRK-1).
 - **T-X402-SIM-2 (headers, per `transports-v2/http.md`):** against the mock adapter: (a) an unpaid call gets `402` + a base64 `PAYMENT-REQUIRED` that decodes to `x402Version` 2 with an `NXC_SANDBOX` requirement; (b) a retry with a valid `PAYMENT-SIGNATURE` gets `200` + `PAYMENT-RESPONSE` with `success: true` and `transaction` = the ledger tx id; (c) a malformed payload gets `400` and no ledger posting; (d) insufficient sandbox balance gets `402` + `PAYMENT-RESPONSE` with `success: false`, `errorReason` `insufficient_funds`, `transaction` `""` and no posting; (e) `settlement_pending` leaves the task VERIFIED and the retry is a no-op; (f) the v1 names `X-PAYMENT` / `X-PAYMENT-RESPONSE` are accepted only if the v1 flag is on; (g) CORS: `OPTIONS` answers without payment; the 402 carries Allow-Origin, `Vary: Origin`, a no-shared-cache header, and exposes `PAYMENT-REQUIRED` + `PAYMENT-RESPONSE`. Planned, Phase 1+.
+
+## M2 — pilot flow + payment seams (added 2026-11-30; `services/core/sim/e2e.mjs`)
+All of these run in the same E2E run as E2E-1..9 (75 checks in total). Results are local and preliminary (VM /dev/null not a device).
+- **E2E-1 (updated):** after C's pass the task waits in VERIFIED (**M2-REV-0**). A recorded Muse review (reviewer, verdict, notes) queues the settlement (**M2-REV-1**). The background worker settles it (E2E-1.7). Still 8 task events. **E2E-1 ×100** runs with `E2E_REPEAT=100 scripts/run_e2e.sh` (`sim/e2e1_repeat.mjs`, per-iteration deltas).
+- **M2-RUB-0/1, M2-SCH-1:** rubric and schema fails. A non-local evidence URL is refused at submit. Evidence from another origin, or a claim without evidence, fails C's rubric and the server's, and a forced pass gets 422. A JSON-schema type error fails too. No payout.
+- **M2-REV-2/3/4:** review reject → refund + task_fail; only the reviewer credential can post a review; approve after reject → 409.
+- **M2-INC-1/2:** inconclusive → approve refused (409 `INCONCLUSIVE_NEVER_PAYS`), escalate recorded, nothing queued; reject → SUBMITTED>FAILED>REFUNDED.
+- **M2-FEE-1:** price 1.234567 → fee 0.061728 (5% floored), B +1.172839, the settle txn sums to 0.
+- **M2-WRK-1/2:** `settlement_pending` ×2, then settled (attempts 3, one settle txn, rerun is a no-op); 5 concurrent worker runs → paid once.
+- **M2-DSP-1/2/3:** disputes: only the requester can open one; resolve refund (dispute_lost); a dispute while pending holds the settlement, then resolve settle (dispute_won); no second resolve.
+- **M2-REC-0/1:** reconciliation against the simulated statement file. A clean file → 0 mismatches. A tampered file → 3 flagged, with the ledger and settlements unchanged and auto_fixed 0.
+- **M2-CAP-0/1, M2-KYC-1:** real-money caps 0; a real-currency intent → 403 listing every gate; KYC `not_configured` blocks; even KYC=verified is still blocked.
+- **M2-RP-1/2/3:** REAL_PAYMENTS refusal through the API (403 ×3, audited), at startup (env + 3 config variants → exit 3) and in the DB (CHECKs). No real-money row exists.
+- **M2-SIM-1, M2-AUD-1:** simulated intent only; webhooks rejected; every payment-path call audited.
+- Existing **E2E-7** (no self-verification) and **INV-LEDGER** (ledger sums to 0) still run.
+- Rust: `payments::tests` (7).
 
 ## Pilot measurement (hypothesis targets, from the owner)
 - 500 sandbox tasks across ≥3 capabilities
