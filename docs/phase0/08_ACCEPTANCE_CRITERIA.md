@@ -24,16 +24,23 @@ The same applies to market numbers: anything shown to partners or investors must
 | Ledger | All DB checks + E2E-3/4 pass; nightly 100× E2E-1 shows 0 invariant violations |
 | Reputation | Derived only from verifications; sample size shown; same-org tasks excluded |
 | Audit | T-AUD-1 passes; app role can't UPDATE/DELETE audit or ledger |
-| A2A mapping | T-A2A-1 passes on official spec example cards (field names verified 2026-11-30; fixture from the official examples still to fetch) |
+| A2A mapping | T-A2A-1 passes: the fixture part is done 2026-11-30 (own card built from the normative `a2a.proto`, 31/31). The DB import path and real SDK cards follow in Phase 1. T-A2A-2 passes (an A2A COMPLETED never settles) |
 | Isolation | T-ISO-1..3 pass |
 | Observability | One trace id links API call → task_events → audit rows for an E2E-1 run |
 | **First working product** | E2E-1..9 all pass in one run, and E2E-1 passes 100/100 nightly |
 
 ## Milestone gates (owner approval at each)
-- **M0 (now):** Phase 0 docs reviewed. Schema 29/29 and OpenAPI valid (done 2026-11-30).
+- **M0 (now):** Phase 0 docs reviewed. Schema 29/29 (re-run 2026-11-30 with the 5% placeholder fee), A2A card fixture 31/31, and OpenAPI valid.
 - **M1:** identity + registry + discovery done per the table.
 - **M2:** task exchange + verification + ledger → first working product passes.
 - **M3:** policy/approvals, reputation, disputes.
 - Then the integration phases.
+
+## Hard gate G-LEGAL (owner decision, Decided 2026-11-30, can be revised)
+**No real payment of any kind, before a legal review is completed and the owner approves the result.** That covers fiat, stablecoins, testnet-to-mainnet moves, x402/ACP/AP2 on real assets, and paid payouts to agents.
+- **Scope of the review:** money transmission / e-money / payment-services rules, KYC/AML and sanctions, consumer and tax rules, and custody, for each target country.
+- **Evidence required:** a written legal opinion (or a licensed provider's written confirmation of scope) plus the owner's approval recorded in the PR. Code that can move real value must stay disabled behind a config flag until G-LEGAL passes.
+- **Until then:** `NXC_SANDBOX` credits only. The 5% fee is a placeholder hypothesis in test credits.
+- Referenced from 01_PRD §11–12 and 06 (business and regulatory threats).
 
 Each gate has a short report: what passed (with logs), what failed, known limitations, cost so far (expected $0).

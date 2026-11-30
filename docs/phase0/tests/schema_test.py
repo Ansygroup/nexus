@@ -2,7 +2,7 @@
 runs the 3-agent sandbox scenario at the DB level plus negative guards. Prints PASS/FAIL per check."""
 import pathlib, subprocess, sys, pgserver, pglast
 
-SQL = pathlib.Path(__file__).resolve().parent.parent / '04_DB_SCHEMA.sql'
+SQL = pathlib.Path.home() / 'workspace/your_files/nexus/phase0/04_DB_SCHEMA.sql'
 sql = SQL.read_text()
 print('pglast parse statements:', len(pglast.parse_sql(sql)))
 srv = pgserver.get_server('/tmp/nexuspg', cleanup_mode='stop')
@@ -109,17 +109,17 @@ rc, out = run("""BEGIN;
 INSERT INTO transactions(id,kind,task_id,idempotency_key) VALUES ('00000000-0000-0000-0000-0000000e0003','settle','00000000-0000-0000-0000-0000000d0001','settle-t1');
 INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) VALUES
  ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000a002',-3000000),
- ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000b001',2910000);
+ ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000b001',2850000);
 COMMIT;""")
 check('unbalanced settlement rejected', rc != 0, out)
 rc, out = run("""BEGIN;
 INSERT INTO transactions(id,kind,task_id,idempotency_key) VALUES ('00000000-0000-0000-0000-0000000e0003','settle','00000000-0000-0000-0000-0000000d0001','settle-t1');
 INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) VALUES
  ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000a002',-3000000),
- ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000b001',2910000),
- ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000f002',90000);
+ ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000b001',2850000),
+ ('00000000-0000-0000-0000-0000000e0003','00000000-0000-0000-0000-00000000f002',150000);
 COMMIT;""")
-check('balanced settlement (B 2.91, fee 0.09 = 3%)', rc == 0, out)
+check('balanced settlement (B 2.85, fee 0.15 = 5% placeholder)', rc == 0, out)
 rc, out = move('SETTLED', 8); check('VERIFIED->SETTLED', rc == 0, out)
 rc, out = run("""INSERT INTO reputation_events(agent_id,task_id,kind,evidence_ref) VALUES
  ('00000000-0000-0000-0000-00000000bb01','00000000-0000-0000-0000-0000000d0001','task_success','vr')""")
@@ -130,8 +130,8 @@ check('duplicate reputation event rejected', rc != 0, out)
 
 rc, out = run("SELECT kind||'='||balance_micro FROM wallet_balances WHERE kind<>'nexus_mint' ORDER BY kind, org_id")
 print('balances:', out.replace('\n', ' | '))
-check('balances A=7.0 escrow=0 B=2.91 fees=0.09',
-      sorted(out.split('\n')) == sorted(['nexus_fees=90000', 'org_available=7000000', 'org_available=2910000', 'org_escrow=0']), out)
+check('balances A=7.0 escrow=0 B=2.85 fees=0.15',
+      sorted(out.split('\n')) == sorted(['nexus_fees=150000', 'org_available=7000000', 'org_available=2850000', 'org_escrow=0']), out)
 rc, out = run("SELECT coalesce(sum(amount_micro),0) FROM ledger_entries"); check('ledger sums to zero', out == '0', out)
 
 rc, out = run("""BEGIN;

@@ -36,7 +36,7 @@
 | Policy caps ordered | CHECK per_task ≤ daily ≤ monthly |
 
 ## Test scenario at DB level (what the 29 checks cover)
-- **Happy path:** mint 10 credits to A, then the task goes CREATED→…→SETTLED (8 logged transitions). Along the way B's quote is taken and 3 credits are reserved into A's escrow; a contract is made with verifier C; B delivers; B's self-verification is rejected; C passes it; settlement is B 2.91 + fee 0.09. The final balances are A 7.00 / escrow 0 / B 2.91 / fees 0.09, and the ledger sums to 0.
+- **Happy path:** mint 10 credits to A, then the task goes CREATED→…→SETTLED (8 logged transitions). Along the way B's quote is taken and 3 credits are reserved into A's escrow; a contract is made with verifier C; B delivers; B's self-verification is rejected; C passes it; settlement is B 2.85 + fee 0.15 (5% placeholder). The final balances are A 7.00 / escrow 0 / B 2.85 / fees 0.15, and the ledger sums to 0.
 - **Rejected as expected:**
   - a private key in a JWK
   - an illegal jump to SETTLED
@@ -50,7 +50,7 @@
   - an audit DELETE
 - **Chain:** audit chain links verified.
 
-The 3% fee in the test is only a **test value**, not a pricing decision.
+The fee in the test is the **placeholder flat 5%** (owner decision 2026-11-30, can be revised): a hypothesis in sandbox test credits only, not a pricing decision.
 
 ## Migrations
 - Tool: `sqlx migrate` (it matches ADR-002). File naming is `NNNN_description.sql`, applied forward only.

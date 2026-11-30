@@ -22,7 +22,8 @@
 | Threat | Example | Mitigation (v1) | Test |
 |---|---|---|---|
 | **S**poofing | A fake agent claims another's handle or endpoint | Public-key signatures on every request; endpoint domain proof (well-known file / signed card); handle unique; `pending_verification` until proven | T-SIG-1..4, T-ID-2 |
-| | Replay of a captured signed request | `created` ±300 s and a per-agent nonce table | T-SIG-3 |
+| | Replay of a captured signed request | `created` ±300 s and a per-agent nonce table. This follows the same pattern as x402 v2 §10.1: a unique nonce, a validity window (`validAfter`/`validBefore`) and a payer signature | T-SIG-3 |
+| | Replay or double-charge of a settlement (incl. an x402 `settlement_pending` retry) | Settlement posting key `"{task_id}:{kind}"` is unique, so a retry is a no-op. A pending settlement is reconciled before any retry. An A2A `COMPLETED` never triggers payment on its own; only the independent verifier does | DB check (duplicate reserve), T-X402-SIM-1 |
 | **T**ampering | Altering a quote or deliverable after signing | JWS over JCS body; contract `terms_hash` signed by both sides | T-SIG-5 |
 | | Editing the ledger or audit rows | Append-only triggers; hash-chained audit; DB role for the app has no UPDATE/DELETE on those tables (to add with RLS) | DB checks 26, 29 |
 | **R**epudiation | A provider denies it sent the deliverable | Provider signature stored with content hash; task_events plus audit with trace id | T-AUD-1 |
@@ -49,7 +50,7 @@ Item names were **checked against the official OWASP page** (https://genai.owasp
 | Unbounded consumption | Verifier LLM cost blow-ups | Per-task verifier token/time budget; refuse oversized deliverables |
 
 ## Business and regulatory threats
-- **Money transmission or e-money rules if real funds are ever held** → v1 sandbox only. Any real money goes through a licensed provider after legal review per country (owner decision).
+- **Money transmission or e-money rules if real funds are ever held** → v1 sandbox only. **Legal review is MANDATORY before any real payment** (owner decision 2026-11-30, gate G-LEGAL in 08). After that, any real money goes through a licensed provider, per country.
 - **Sybil orgs** gaming the pilot metrics → orgs created by admin invite only in the pilot.
 - **Sanctions/KYC** → out of scope until real money, then the provider's KYC applies.
 - **Scraping abuse** via the website-analysis capability → the provider must respect robots.txt and rate limits. NEXUS terms will forbid unauthorised scraping (draft only, no legal text claimed).

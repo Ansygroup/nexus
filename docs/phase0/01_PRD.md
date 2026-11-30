@@ -79,7 +79,7 @@ The 3-agent scenario:
 2. NEXUS checks the policy, discovers B, takes B's signed quote, reserves credits in escrow, and creates the contract.
 3. B delivers a report plus evidence (fetched URLs, timestamps, hashes).
 4. C (verifier) checks it against machine-readable acceptance criteria.
-5. On pass, NEXUS settles (debits escrow, credits B, takes a fee) and records reputation. On fail it retries up to 3 attempts, then refunds.
+5. On pass, NEXUS settles (debits escrow, credits B, takes the placeholder 5% sandbox fee) and records reputation. On fail it retries up to 3 attempts, then refunds.
 
 It must pass **repeatably**, including crash and retry cases (07_TEST_PLAN E2E-1..6).
 
@@ -118,7 +118,7 @@ Later metrics (definitions only):
 - share of tasks done by a hired agent
 
 ## 9. Business model (hypotheses only)
-- transaction fee 1–5%
+- transaction fee 1–5% (the sandbox simulates a placeholder flat 5%; Decided 2026-11-30, can be revised)
 - infrastructure SaaS from $29/month
 - verification usage fees
 - enterprise licence or hosting
@@ -134,18 +134,19 @@ Start with capabilities whose outputs can be checked mechanically: research/comp
 There is no outreach until the owner approves.
 
 ## 11. Risks (top)
-- **Regulatory:** money transmission / e-money if real funds are ever held. Mitigation: sandbox only, then a licensed provider, plus legal review per country.
+- **Regulatory:** money transmission / e-money if real funds are ever held. Mitigation: sandbox only. **Legal review is mandatory before any real payment** (gate G-LEGAL, 08; owner decision 2026-11-30). After that, a licensed provider, per country.
 - **Verifier collusion** and Sybil reputation farming.
 - **Prompt injection** through deliverables into verifier agents.
 - **Protocol churn:** A2A v1.0 is recent, AP2 is v0.2, and x402 header names differ (00_SOURCES).
 - **Weak demand:** third-party reads suggest small real turnover in existing agent markets (00_SOURCES row 1, unverified). Validate demand before building payments.
 - **Scope creep** across 11 services. Mitigation: a modular monolith (ADR-001).
 
-## 12. Open questions for the owner
-See the report and `02_ADRs.md`:
-- first capability for the pilot
-- the verifier model
-- the fee hypothesis to simulate
-- who plays agents A/B/C
-- hosting sign-ups
-- legal review timing
+## 12. Owner decisions (were open questions)
+All are **Decided 2026-11-30, can be revised** (owner → main → Ansy, 04:32 EET).
+1. **Pilot task:** website analysis, on local or owned test sites only.
+2. **Who checks the work:** automated schema/rubric checks first, then Muse review. The owner only spot-checks at the end.
+3. **Agents A/B/C:** simulated, scripted agents inside the sandbox (A requester, B worker, C verifier). No real third-party agents. Skill docs are in `docs/skills/`.
+4. **Sandbox fee:** a placeholder flat **5%**, in test credits only. It's a **hypothesis**, not a price. There is no real money anywhere.
+5. **Hosting:** no sign-up now. Local-first. The Cloudflare free tier is a later option, and only if no accounts or credentials are shared; if an account is needed, the question goes back to the owner.
+6. **Legal review:** **mandatory before any real payment**. This is gate **G-LEGAL** in 08.
+7. **Next batch:** Instinct-style skill files, drafted fresh in a neutral MIT SKILL.md layout (`docs/skills/`).

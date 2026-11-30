@@ -37,7 +37,7 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 4. A authorizes the quote → contract with verifier C. The ledger shows A available 7, A escrow 3. State AUTHORIZED.
 5. B accepts → RUNNING. B submits a report with evidence hashes from the fixture site → SUBMITTED.
 6. C verifies → the schema passes, evidence is re-fetched and hashes match → pass → VERIFIED.
-7. The worker settles → B +2.91, fees +0.09 (test fee value only), escrow 0 → SETTLED. A receipt is signed, and 1 `task_success` reputation event is recorded for B.
+7. The worker settles → B +2.85, fees +0.15 (placeholder flat 5%, test credits only, hypothesis), escrow 0 → SETTLED. A receipt is signed, and 1 `task_success` reputation event is recorded for B.
 8. Invariants: the ledger sums to 0; 8 task_events; the audit chain verifies end to end.
 
 ## E2E-2..6 — Failure paths (must pass too)
@@ -60,7 +60,9 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 - **T-AUD-1:** recompute the hash chain from row 1; any edited row breaks it.
 - **T-LOG-1:** grep logs from an E2E run for request bodies or key material → none.
 - **T-RL-1:** 61st write in a minute → 429.
-- **T-A2A-1:** import a sample A2A Agent Card fixture → draft agent, fields mapped per 05 §6. Export → re-import round-trips with no loss of the mapped fields. (Field names are verified against spec v1.0.0 §4.4. The fixture JSON must still come from the official spec examples or `a2a.proto`, which Ansy is to fetch. Open.)
+- **T-A2A-1:** import a sample A2A Agent Card fixture → draft agent, fields mapped per 05 §6. Export → re-import round-trips with no loss of the mapped fields. **Fixture part done 2026-11-30:** our own card `tests/fixtures/agent_card_site-analysis-b.json`, built from the normative `a2a.proto` (no official example file exists), is validated by `tests/a2a_card_test.py`, **31/31 PASS**. Phase 1 adds the DB import path and cards from real A2A SDKs.
+- **T-A2A-2:** an A2A `TASK_STATE_COMPLETED` from the worker moves the NEXUS task only to SUBMITTED, never to VERIFIED or SETTLED (05 §6 state table). Planned, Phase 1.
+- **T-X402-SIM-1:** simulated x402 `escrow` mapping on a mock facilitator. Reserve = first settle, final posting = second settle. A `settlement_pending` reply leaves the task VERIFIED and the retry with the same idempotency key is a no-op. Sandbox credits only, no wallet, no keys, no chain. Planned, Phase 1+.
 
 ## Pilot measurement (hypothesis targets, from the owner)
 - 500 sandbox tasks across ≥3 capabilities

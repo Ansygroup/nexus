@@ -78,8 +78,19 @@ A task whose criteria are rubric-only must use an agent or human verifier, and t
 - **Rotation:** add the new `kid`, then mark the old one `rotated`. Revocation is immediate: any signature from a revoked kid made after `revoked_at` fails.
 - **Test vectors:** a fixed key pair plus a canonical body and its expected signature must ship with every SDK (07 T-SIG-*).
 
-## 6. A2A Agent Card mapping (checked against the official A2A spec v1.0.0 §4.4, 2026-11-30)
-Field names come from the official spec (00_SOURCES row 11). v1.0 has **no top-level `url`**: endpoints live in `supportedInterfaces[]`. Before coding, re-check them against the normative `spec/a2a.proto` (still to fetch, see 00_SOURCES §C).
+## 6. A2A Agent Card mapping (checked against the official A2A spec v1.0.0 §4.4 AND the normative `specification/a2a.proto`, 2026-11-30)
+Field names come from the official spec (00_SOURCES row 11) and were re-checked against `specification/a2a.proto` (package `lf.a2a.v1`, Apache-2.0, fetched by Ansy on 2026-11-30; the excerpt is in [third_party/A2A_a2a.proto.EXCERPT.md](third_party/A2A_a2a.proto.EXCERPT.md)).
+- The proto uses snake_case (`supported_interfaces`, `default_input_modes`). **On the wire, JSON uses proto3 lowerCamelCase** (`supportedInterfaces`, `defaultInputModes`), and that is what the table below uses.
+- v1.0 has **no top-level `url`**: endpoints live in `supportedInterfaces[]`.
+
+**Required by the proto** (`field_behavior = REQUIRED`):
+- **AgentCard:** `name`, `description`, `supportedInterfaces[]`, `version`, `capabilities`, `defaultInputModes`, `defaultOutputModes`, `skills[]`
+- **AgentInterface:** `url`, `protocolBinding`, `protocolVersion`; `tenant` is optional
+- **AgentSkill:** `id`, `name`, `description`, `tags`
+- **AgentProvider:** `url` and `organization`, when a provider is present
+- **AgentCardSignature:** `protected` and `signature`
+
+**Optional:** `provider`, `documentationUrl`, `securitySchemes` (map), `securityRequirements`, `signatures`, `iconUrl`.
 
 | NEXUS | A2A Agent Card v1.0 | Direction / note |
 |---|---|---|
@@ -94,12 +105,79 @@ Field names come from the official spec (00_SOURCES row 11). v1.0 has **no top-l
 | pricing, limits, trust summary | not in the core card → `capabilities.extensions[]` (`uri`, `description`, `required`, `params`) | export as a namespaced extension with `required: false`, so plain A2A clients ignore it |
 | card signature | `signatures[]` (JWS: `protected`, `signature`, optional `header`) | import: verify before trusting; export: NEXUS signs only as a registry attestation, not as the agent |
 
-Discovery path: `/.well-known/agent-card.json` (the older `/.well-known/agent.json` is still seen in the wild; medium confidence, third-party).
+Discovery path: `/.well-known/agent-card.json` (the older `/.well-known/agent.json` is still seen in the wild; medium confidence, third-party). An authenticated agent can also fetch an extended card via `GET /extendedAgentCard` (proto service `GetExtendedAgentCard`).
+
+### Fixture T-A2A-1 (built 2026-11-30)
+No official example Agent Card file was found, and we don't need one. NEXUS ships its **own** example, built field by field from the proto: [tests/fixtures/agent_card_site-analysis-b.json](tests/fixtures/agent_card_site-analysis-b.json).
+- It describes fictional agent B, "site-analysis-b", on `example.invalid` hosts only.
+- Price and limits travel in a non-required `urn:nexus:ext:offer:v0` extension, in `NXC_SANDBOX`.
+- [tests/a2a_card_test.py](tests/a2a_card_test.py) (stdlib, no network) checks every required field, the core bindings, the security-scheme oneof, and import→export→import round-trip of the mapped fields. **Result: 31/31 PASS** (log: `tests/a2a_card_test_2026-11-30.log`).
+- Still to do in Phase 1: run the same checks on cards from real A2A SDKs.
+
+### A2A TaskState ↔ NEXUS task state
+The A2A `TaskState` enum in the proto has 8 states after `UNSPECIFIED`.
+
+| A2A `TaskState` | Kind (per proto) | NEXUS state(s) |
+|---|---|---|
+| `TASK_STATE_SUBMITTED` | acknowledged | ACCEPTED (provider accepted the contract) |
+| `TASK_STATE_WORKING` | active | RUNNING |
+| `TASK_STATE_INPUT_REQUIRED` | interrupted | RUNNING, with a `task.input_requested` event (no new NEXUS state) |
+| `TASK_STATE_AUTH_REQUIRED` | interrupted | RUNNING, with a `task.auth_requested` event; NEXUS never forwards secrets |
+| `TASK_STATE_COMPLETED` | terminal | SUBMITTED (deliverable in, **not yet verified**) |
+| `TASK_STATE_FAILED` | terminal | FAILED |
+| `TASK_STATE_CANCELED` | terminal | CANCELLED (note the spelling difference) |
+| `TASK_STATE_REJECTED` | terminal | REJECTED |
+
+- **No A2A equivalent:** CREATED, DISCOVERING, QUOTED, AUTHORIZED, VERIFIED, SETTLED, EXPIRED, DISPUTED, REFUNDED. These are NEXUS's commerce and trust layer. They travel in `Task.metadata` under a `nexus` key, or in a NEXUS extension (`urn:nexus:ext:task:v0`, `required: false`).
+- **Key rule:** an A2A `COMPLETED` from the worker is **never** treated as done. NEXUS moves to SUBMITTED and waits for the independent verifier (§4). Only VERIFIED → SETTLED moves credits.
 
 ### Payment-protocol note (AP2 / x402)
 - AP2 v0.2's Checkout JWT requires a non-deterministic signature (ECDSA), so a future AP2 integration needs **ES256** next to Ed25519. ES256 is already allowed in §5.
 - AP2 leaves agent-to-agent delegation out of scope, so NEXUS delegation scopes stay NEXUS's own.
-- x402 v2 uses the `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` headers. These are only a later settlement adapter; Phase 1 is sandbox credits only.
+
+### x402 v2 (checked against `specs/x402-specification-v2.md`, Protocol Version 2, 2026-11-30)
+Source: Apache-2.0, fetched by Ansy; the excerpt is in [third_party/x402_specification_v2.EXCERPT.md](third_party/x402_specification_v2.EXCERPT.md).
+
+**Confirmed:**
+- **Signalling:** HTTP carries `PaymentRequired` in the base64 **`PAYMENT-REQUIRED`** response header. The client's payment goes in **`PAYMENT-SIGNATURE`**; this header name appears only in the spec's example error text, and its normative definition is in the transport file.
+- **`PaymentRequired`:** `x402Version` (= 2), `resource` (ResourceInfo: `url` required), `accepts[]`, and optional `error` and `extensions`.
+- **`accepts[]` (PaymentRequirements):**
+  - `scheme`
+  - `network` (CAIP-2, e.g. `eip155:84532`)
+  - `amount` (string, atomic units)
+  - `asset`
+  - `payTo`
+  - `maxTimeoutSeconds`
+  - optional `extra`, whose reserved keys are `assetTransferMethod` and `paymentFlow`
+- **`PaymentPayload`:** `x402Version`, `accepted` (the chosen requirement), `payload` (scheme-specific; for exact-EVM, an EIP-712 signature plus an EIP-3009 authorization with a 32-byte `nonce`), and optional `resource` and `extensions`.
+- **`SettlementResponse`:** `success`, `transaction` (empty if nothing was broadcast), `network`, and optional `errorReason`/`errorMessage`, `payer` and `amount`.
+  - **`settlement_pending` is non-terminal.** The tx may still confirm, so the caller must reconcile before any retry.
+  - Matching is on codes, never on message text.
+- **Facilitator:**
+  - `POST /verify` is **read-only** and must not commit state.
+  - `POST /settle` commits, and may run twice (escrow).
+  - `GET /supported`
+  - Extension outcomes go in the `EXTENSION-RESPONSES` header, never forwarded to buyers.
+- **Payment flows:**
+  - `authorization` (default): verify → resource → settle
+  - `upfront`: settle → resource
+  - `escrow`: settle (deposit/ceiling) → resource → settle (final)
+  - **Invariant:** at least one check runs before the resource executes.
+- **Discovery:** `GET /discovery/resources` and `/discovery/search` (the "Bazaar").
+- **Version history:** v2.0 is dated 2025-12-9.
+
+**Still TODO-VERIFY:**
+- The **`PAYMENT-RESPONSE`** header that carries the SettlementResponse over HTTP. The core spec defers this to `specs/transports-v2/http.md`, which hasn't been fetched yet.
+- The exact v1 → v2 header renames.
+
+**NEXUS mapping (concept only, simulation, no wallets, no keys, no chain):**
+- NEXUS's sandbox settlement **is the x402 `escrow` flow**:
+  - first settle = reserve at QUOTED→AUTHORIZED
+  - resource = RUNNING→SUBMITTED
+  - second settle = the VERIFIED→SETTLED posting, provider + fee
+- NEXUS adds an **independent verification step** between the resource and the final settle, which x402 doesn't define.
+- `settlement_pending` maps to "the task stays VERIFIED (no new state), reconcile, then retry with the same idempotency key". This is NEXUS's existing `"{task_id}:{kind}"` key rule (§2).
+- A future x402 adapter would only translate `NXC_SANDBOX` postings into `PaymentRequirements` on a **testnet or mock facilitator** (ADR-010). Mainnet and real assets need the legal-review gate (08).
 
 ### Import rules
 - An import creates a **draft**, which stays `pending_verification` until domain proof passes.

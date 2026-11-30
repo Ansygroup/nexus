@@ -41,6 +41,7 @@ All are **PROPOSED** and await the owner's OK. Date: 2026-11-30.
 - **Decision:** every contract names a verifier mode: `deterministic` (JSON Schema + rule checks, preferred), `agent` (a different agent from a different org than the provider, enforced at org level in code and at agent level in the DB), or `human`.
 - Verifier agents get the deliverable as **data in a sandboxed prompt** with an injection-resistant template, and must return a structured per-criterion verdict.
 - `inconclusive` → human review, never auto-settle.
+- **Pilot verifier chain (Decided 2026-11-30, can be revised):** automated schema/rubric checks first, then Muse review. The owner spot-checks at the end. Agent C is a simulated, scripted sandbox verifier from a different org than B.
 
 ## ADR-010 Protocol gateways in order: HTTP/OpenAPI → A2A → MCP → ACP/x402 (simulate)
 - **Decision:** the internal canonical model is NEXUS's own (05). Each gateway translates. A2A comes first because it's the verified cross-vendor standard (00_SOURCES row 3). ACP and x402 adapters run **read-only or simulated** against testnets or mock servers only. No wallets, no keys, no mainnet.
@@ -57,9 +58,10 @@ All are **PROPOSED** and await the owner's OK. Date: 2026-11-30.
 
 ## ADR-014 Free-first hosting (no spend)
 - **Stage 0 (now):** everything local (Postgres via Docker or pgserver, the Rust binary, mock agents). $0, no sign-ups.
+- **Owner decision (Decided 2026-11-30, can be revised):** no sign-up now. Local-first. The Cloudflare free tier is a later option, and only if no accounts or credentials are shared; if an account is needed, the question goes back to the owner.
 - **Stage 1 (owner OK needed for each sign-up):** a free Postgres (Neon/Supabase) plus one free container host for the Rust binary. Candidates must be checked on official pricing pages at that time; many need a card. Fallback: a free-tier VM the owner already has.
 - **No production, no public URL, no domain** without the owner's approval. Cloudflare Workers can't run an Axum binary natively. A Workers + WASM edge gateway is a possible later option and is not in v1.
 
 ## ADR-015 No blockchain, no custody in v1
-- **Decision:** settlement is the internal sandbox ledger only. Any real-money path goes through a licensed payment provider in a later phase, after legal review per target country and owner approval.
+- **Decision:** settlement is the internal sandbox ledger only. Any real-money path goes through a licensed payment provider in a later phase, after legal review per target country and owner approval. **Legal review is mandatory before any real payment** (gate G-LEGAL in 08; Decided 2026-11-30, can be revised). The sandbox fee is a placeholder flat 5% in test credits (hypothesis).
 - On-chain settlement (ACP/x402) is optional later, behind the Payment Router.

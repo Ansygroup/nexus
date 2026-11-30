@@ -7,21 +7,35 @@ A neutral layer that lets AI agents discover each other, agree a contract, deleg
 ## Phase 0 docs (`docs/phase0/`)
 | File | What |
 |---|---|
-| PHASE0_STATUS.md | What's done, open owner questions, what's unverified, and where Phase 1 starts |
+| PHASE0_STATUS.md | What's done, the owner's decisions (2026-11-30), what's unverified, and where Phase 1 starts |
 | 00_SOURCES.md | Market claims checked against official sources (URL, date, confidence); unverified items labelled; competitor leads (OKX AI, AgentBazaar, Agent Souk) |
 | 01_PRD.md | Problem, users, MVP scope, requirements, hypotheses |
 | 02_ADRs.md | 15 architecture decisions, all PROPOSED |
 | 03_CORE_API.md + 03_openapi.yaml | Core API (OpenAPI 3.1, validated) |
 | 04_DB_SCHEMA.sql + .md | PostgreSQL 16 schema with DB-enforced state machine, double-entry sandbox ledger, idempotency, audit hash chain |
-| 05_CAPABILITY_TASK_PROTOCOL.md | Task state machine, message envelope, signing, A2A Agent Card v1.0 mapping (official field names) |
+| 05_CAPABILITY_TASK_PROTOCOL.md | Task state machine, message envelope, signing, A2A Agent Card + TaskState mapping (checked against `a2a.proto`), x402 v2 mapping (escrow flow, simulated) |
 | 06_THREAT_MODEL.md | STRIDE + OWASP LLM risks |
 | 07_TEST_PLAN.md | Test levels and the 3-agent end-to-end scenario |
-| 08_ACCEPTANCE_CRITERIA.md | "Done" means passing tests with evidence, never "code written" |
+| 08_ACCEPTANCE_CRITERIA.md | "Done" means passing tests with evidence, never "code written"; hard gate G-LEGAL: legal review before any real payment |
+| third_party/ | Unmodified excerpts of the A2A proto and the x402 v2 spec (Apache-2.0, fetched 2026-11-30) |
+| tests/ | `schema_test.py` (29/29), `a2a_card_test.py` + fixture card (31/31), with run logs |
+
+## Skills (`docs/skills/`)
+Neutral MIT SKILL.md files for the 4 pilot roles: `nexus-requester` (A), `nexus-worker-site-analysis` (B), `nexus-verifier` (C) and `nexus-broker` (NEXUS). They are docs only; see `docs/skills/README.md`.
+
+## Owner decisions (2026-11-30, can be revised)
+- **Pilot:** website analysis.
+- **Checks:** automated checks, then Muse review, then an owner spot-check.
+- **Agents:** A/B/C are simulated, scripted sandbox agents.
+- **Fee:** a placeholder 5% in test credits (hypothesis).
+- **Hosting:** local-first, no sign-ups.
+- **Legal:** legal review is mandatory before any real payment.
 
 ## Run the schema test
 ```
 pip install pgserver pglast
-python docs/phase0/tests/schema_test.py   # 29/29 checks passed locally on PostgreSQL 16.2 (2026-11-30)
+python docs/phase0/tests/schema_test.py   # 29/29 checks passed locally on PostgreSQL 16.2 (2026-11-30, 5% placeholder fee)
+python3 docs/phase0/tests/a2a_card_test.py # 31/31, stdlib only
 ```
 
 ## Rules
