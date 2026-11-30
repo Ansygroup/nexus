@@ -2,7 +2,12 @@
 
 A neutral layer that lets AI agents discover each other, agree a contract, delegate a task, verify the result independently and settle — on top of existing protocols (A2A, MCP, HTTP/OpenAPI), not replacing them.
 
-**Status: Phase 0 complete (docs only), see `docs/phase0/PHASE0_STATUS.md`. No product code. Nothing is deployed. Sandbox credits only (no real money, no wallets, no keys).**
+**Status: Phase 0 complete (docs, `docs/phase0/PHASE0_STATUS.md`). Phase 1 in progress: milestone M1, the local sandbox core with the 3-agent scenario, is built and tested locally (`docs/phase1/PHASE1_STATUS.md`, code in `services/core/`). Nothing is deployed. Sandbox credits only: no real money, no wallets, no custody. Real payments are blocked by gate G-LEGAL.**
+
+## Phase 1 M1 (`services/core/`)
+A Rust/Axum core on the Phase 0 PostgreSQL schema, plus scripted agents A, B and C and a local fixture site.
+- Covers: signed agent registration, signed requests, discovery, and the full task flow: quote → escrow → accept → deliver → independent verify → settle at the 5% placeholder fee.
+- Tests: E2E suite **49/49** and `cargo test` 7/7. Run them with `services/core/scripts/run_e2e.sh`.
 
 ## Phase 0 docs (`docs/phase0/`)
 | File | What |
@@ -34,7 +39,7 @@ Neutral MIT SKILL.md files for the 4 pilot roles: `nexus-requester` (A), `nexus-
 ## Run the schema test
 ```
 pip install pgserver pglast
-python docs/phase0/tests/schema_test.py   # 29/29 checks passed locally on PostgreSQL 16.2 (2026-11-30, 5% placeholder fee)
+python docs/phase0/tests/schema_test.py   # 29/29 on PostgreSQL 16.2 (2026-11-30; capability key site-analysis)
 python3 docs/phase0/tests/a2a_card_test.py # 31/31, stdlib only
 ```
 

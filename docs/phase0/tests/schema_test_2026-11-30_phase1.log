@@ -1,0 +1,38 @@
+/tmp/pyx/platformdirs/api.py:441: RuntimeDirWarning: XDG_RUNTIME_DIR is not set, falling back to /tmp/runtime-0
+  return Path(self.user_runtime_dir)
+NOTICE:  database "nexus" does not exist, skipping
+pglast parse statements: 44
+apply rc 0 
+tables: 23
+PASS seed orgs/agents/wallets + mint 10 credits 
+PASS private key material rejected 
+PASS create task 
+PASS illegal jump CREATED->SETTLED blocked 
+PASS bad state_version blocked 
+PASS CREATED->DISCOVERING->QUOTED 
+PASS quote from B 
+PASS contract with provider as verifier blocked 
+PASS reserve 3 credits into escrow 
+PASS duplicate reserve (same idempotency key) rejected 
+PASS QUOTED->AUTHORIZED 
+PASS contract A<->B with verifier C 
+PASS AUTHORIZED->ACCEPTED->RUNNING->SUBMITTED 
+PASS deliverable from B 
+PASS B verifying its own deliverable blocked 
+PASS C verifies pass 
+PASS SUBMITTED->VERIFIED 
+PASS unbalanced settlement rejected 
+PASS balanced settlement (B 2.85, fee 0.15 = 5% placeholder) 
+PASS VERIFIED->SETTLED 
+PASS reputation event 
+PASS duplicate reputation event rejected 
+balances: nexus_fees=150000 | org_available=7000000 | org_available=2850000 | org_escrow=0
+PASS balances A=7.0 escrow=0 B=2.85 fees=0.15 
+PASS ledger sums to zero 
+PASS overdraw rejected 
+PASS ledger update blocked 
+PASS 8 transitions logged 
+PASS audit hash chain links 
+PASS audit delete blocked 
+
+29/29 checks passed

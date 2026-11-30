@@ -18,15 +18,16 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 ## Already run (Phase 0 evidence)
 - `04_DB_SCHEMA.sql` on PostgreSQL 16.2: **29/29 checks passed** (2026-11-30).
 - `03_openapi.yaml`: **validator OK** (2026-11-30).
-- Nothing else has run; there is no code yet.
+- Phase 1 M1 (2026-11-30): `services/core` (Rust/Axum + sqlx on PostgreSQL 16.2) with scripted agents A/B/C. `cargo test` 7/7; `services/core/sim/e2e.mjs` **49/49 PASS** (log `services/core/tests/e2e_2026-11-30.log`), covering E2E-1..9, T-SIG-1..6 + a shared Rust/JS signing vector, T-ID-2, T-POL-0..5, T-ISO-1..3, T-AUD-1, T-LOG-1, T-RL-1, T-A2A-2, GR-3 and GR-5. A planted fee bug (6% instead of 5%) was caught by 2 checks. Capability key is now `site-analysis` everywhere; `schema_test.py` re-run 29/29 (`tests/schema_test_2026-11-30_phase1.log`).
+- Not run yet: contract fuzz, chaos (real process kill for E2E-3; M1 checks atomicity with a forced commit failure), load, `cargo audit`, T-A2A-1 DB import path, T-X402-SIM-1/2, nightly x100.
 
 ## E2E-1 — The 3-agent scenario (the first working product)
 **Setup:**
 - Orgs A, B, C (+ NEXUS).
-- Agents: A = client, B = "site analyst" (mock serving `website_analysis`), C = verifier.
+- Agents: A = client, B = "site analyst" (mock serving `site-analysis`), C = verifier.
 - A gets 10 sandbox credits.
 - Policy for A: per task 5, day 20, month 100.
-- Delegation for agent A scoped to `website_analysis` ≤ 5.
+- Delegation for agent A scoped to `site-analysis` ≤ 5.
 
 **Target site:** a local static fixture site (no external scraping in CI).
 

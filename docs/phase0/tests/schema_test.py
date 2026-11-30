@@ -57,7 +57,7 @@ task = """
 INSERT INTO budget_policies(id,org_id,per_task_max_micro,daily_max_micro,monthly_max_micro)
  VALUES ('00000000-0000-0000-0000-0000000b0001','00000000-0000-0000-0000-0000000000a1',5000000,20000000,100000000);
 INSERT INTO task_requests(id,requester_agent,capability_key,input,acceptance_criteria,budget_max_micro,deadline)
- VALUES ('00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-00000000aa01','website_analysis',
+ VALUES ('00000000-0000-0000-0000-0000000d0001','00000000-0000-0000-0000-00000000aa01','site-analysis',
  '{"url":"https://example.org"}','{"required_sections":["performance","seo"]}',5000000, now()+interval '30 min');
 """
 rc, out = run(task); check('create task', rc == 0, out)

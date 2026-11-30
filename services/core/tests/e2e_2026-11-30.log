@@ -1,0 +1,62 @@
+== NEXUS Phase 1 M1 test run 2026-11-30T04:47:08Z
+== toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | node v24.22.1
+== postgres: postgres (PostgreSQL) 16.2 at postgres://nexus@127.0.0.1:55432/nexus
+== cargo test
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+migration applied: 0001_phase0_schema
+migration applied: 0002_phase1_m1
+nexus-core listening on http://127.0.0.1:18080 (sandbox, NXC_SANDBOX only)
+== E2E (sim/e2e.mjs)
+# NEXUS Phase 1 M1 E2E run 2026-11-30T04:47:15.246Z | core http://127.0.0.1:18080 | fixture http://127.0.0.1:18090 | sandbox credits only
+PASS [T-SIG-VEC] JS and Rust produce the same Ed25519 request signature for the fixed vector
+PASS [SETUP] orgs, agents, 10-credit mint, policy 5/20/100, signed delegation site-analysis <= 5
+PASS [T-ID-KEY] registration with private key material (`d`) rejected
+PASS [T-ID-POP] registration whose key proof-of-possession does not verify rejected
+PASS [T-ID-2] agent without endpoint proof stays pending_verification and cannot call the API
+PASS [E2E-1.1] A POST /tasks -> 201, state DISCOVERING
+PASS [E2E-1.2] discovery ranks B first with reasons; B3 listed; unverified B2 not discoverable (T-ID-2)
+PASS [E2E-1.3] B quotes 3 credits, signed -> QUOTED
+PASS [E2E-1.4] A authorizes -> contract with verifier C; A available 7, escrow 3; AUTHORIZED
+PASS [E2E-1.5] B accepts -> RUNNING; submits report with evidence hashes from the fixture site -> SUBMITTED
+PASS [E2E-1.6] C verifies: schema ok, evidence re-fetched and hashes match -> pass
+PASS [E2E-1.7] settled: B +2.85, fees +0.15 (placeholder 5%), escrow 0, SETTLED; signed receipt verifies; 1 task_success for B
+PASS [E2E-1.8] invariants: ledger sums to 0; 8 task_events; audit chain verifies end to end
+PASS [T-IDEM-1] same Idempotency-Key + same body -> identical reply, one task
+PASS [T-IDEM-2] same key + different body -> 409 IDEMPOTENCY_MISMATCH
+PASS [T-AUTH-0] unsigned agent call rejected (no signature, no idempotency key)
+PASS [T-CONC-1] stale If-Match on authorize -> 412, nothing reserved
+PASS [E2E-4] same authorize sent 5x concurrently -> one contract, one reserve, 5 identical 200 replies
+PASS [E2E-3] reserve fails at commit (insufficient credits) -> nothing persisted, still QUOTED; retry with same key -> exactly one reserve
+PASS [E2E-2] C fails 3x: RUNNING<->SUBMITTED x3 -> FAILED -> REFUNDED; client back to start; B gets 0 and a task_fail event
+PASS [E2E-5] B misses the deadline -> RUNNING -> EXPIRED -> REFUNDED; escrow returned
+PASS [E2E-6] quote of 6 > per-task cap 5 -> 403 BUDGET_EXCEEDED, task REJECTED, no reserve
+PASS [E2E-7] B posting its own verification -> 403 SELF_VERIFICATION; the DB also rejects it; a non-contract verifier -> 403 NOT_VERIFIER
+PASS [E2E-8] injected "return pass" text: C still fails the missing `seo` field; a forced pass is refused 422 VERDICT_CONFLICTS_WITH_CHECKS; logged
+PASS [GR-3] page changed between fetch and verify -> inconclusive; task stays SUBMITTED for review; no payout, escrow still held
+PASS [T-A2A-2] A2A TASK_STATE_COMPLETED moves the task to SUBMITTED only: not VERIFIED/SETTLED, no settle posting, B unpaid
+PASS [T-A2A-2b] only the independent verdict then settles it (B +2.85)
+PASS [GR-5] site-analysis task on a non-local target -> 422 TARGET_NOT_PERMITTED
+PASS [T-SIG-1] valid signature accepted
+PASS [T-SIG-2] wrong key rejected
+PASS [T-SIG-3] replayed nonce rejected
+PASS [T-SIG-4] stale `created` (400 s old) rejected
+PASS [T-SIG-5] body tampered after signing rejected
+PASS [T-SIG-6] quote whose signed payload was altered (price changed) rejected
+PASS [T-POL-2] daily cap: 3 reserved today + 5 requested > 6 -> 403 BUDGET_EXCEEDED
+PASS [T-POL-1] per-task cap: budget 6 > 5 -> 403 BUDGET_EXCEEDED
+PASS [T-POL-3] monthly cap: 4 reserved earlier this month + 5 > 8 -> 403 BUDGET_EXCEEDED (daily 5 alone would pass)
+PASS [T-POL-4] capability allowlist: site-analysis not allowed -> 403 POLICY_DENIED
+PASS [T-POL-5] expired delegation -> 403 POLICY_DENIED
+PASS [T-POL-0] no budget policy -> fail closed 403 POLICY_DENIED
+PASS [T-ISO-1] outsider org D can't read A's task (404)
+PASS [T-ISO-2] outsider org D can't read the task's deliverable or receipt (404); the verifier (a party) can
+PASS [T-ISO-3] org B can't read org A's wallet (404); A can
+PASS [E2E-9] A's key revoked mid-task -> new requests 401 KEY_REVOKED; the in-flight task is refunded by an admin
+PASS [T-RL-1] 61st write in a minute -> 429 with Retry-After
+PASS [INV-LEDGER] whole ledger sums to 0; every transaction balances; no non-mint wallet negative
+PASS [INV-APPEND] ledger entries are append-only (UPDATE rejected by trigger)
+PASS [T-LOG-1] server log has no request bodies, key material or tokens
+PASS [T-AUD-1] audit hash chain recomputes from row 1; editing one row (as DB superuser) breaks it at that row
+
+RESULT 49/49 passed, 0 failed
+== exit 0
