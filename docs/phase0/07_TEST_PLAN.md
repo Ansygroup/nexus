@@ -60,7 +60,7 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 - **T-AUD-1:** recompute the hash chain from row 1; any edited row breaks it.
 - **T-LOG-1:** grep logs from an E2E run for request bodies or key material → none.
 - **T-RL-1:** 61st write in a minute → 429.
-- **T-A2A-1:** import a sample A2A Agent Card fixture → draft agent, fields mapped per 05 §6. Export → re-import round-trips with no loss of the mapped fields. (The fixture must come from the official spec examples; TODO-VERIFY.)
+- **T-A2A-1:** import a sample A2A Agent Card fixture → draft agent, fields mapped per 05 §6. Export → re-import round-trips with no loss of the mapped fields. (Field names are verified against spec v1.0.0 §4.4. The fixture JSON must still come from the official spec examples or `a2a.proto`, which Ansy is to fetch. Open.)
 
 ## Pilot measurement (hypothesis targets, from the owner)
 - 500 sandbox tasks across ≥3 capabilities

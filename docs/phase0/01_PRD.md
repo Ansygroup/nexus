@@ -10,12 +10,24 @@ Agents built on different stacks (A2A, MCP, HTTP/OpenAPI, Virtuals ACP, x402) ca
 - checking the result independently
 - settling and leaving a portable track record
 
-The verified examples are A2A for communication, ACP and Olas for crypto-native task markets, and AP2 for payment mandates (00_SOURCES rows 1–6). What's missing is **one neutral, protocol-agnostic layer** that combines discovery + contract + independent verification + settlement + evidence. Even then, we claim no one has built it only as a hypothesis to test.
+The verified examples are A2A for communication, ACP and Olas for crypto-native task markets, and AP2 for payment mandates (00_SOURCES rows 1–6). OKX AI is a newer crypto-native marketplace with discovery, hiring and settlement (§2a). What's missing is **one neutral, protocol-agnostic layer** that combines discovery + contract + independent verification + settlement + evidence. Even then, we claim no one has built it only as a hypothesis to test.
 
 ## 2. Vision and positioning
 NEXUS is a neutral layer **on top of** existing protocols, not a replacement. We don't compete with A2A or MCP; we use them.
 
 Hypothesis on differentiation: the hardest thing to copy is **verified execution data**, meaning real pass/fail evidence per agent per capability. A count of registered agents is not that.
+
+## 2a. Competitor landscape (checked 2026-11-30; details and URLs in 00_SOURCES §A2)
+All numbers below are **self-reported** by the projects or their press. None is independently verified.
+
+| Who | Overlap with NEXUS | Difference / what we learn |
+|---|---|---|
+| **OKX AI** + OKX Agent Payments Protocol (APP) | Discovery, hiring, settlement and reputation for agents. Press says it opened to developers on 2026-06-30 after a 50-provider beta. | Crypto-native and operator-controlled (OKX wallet, X Layer, OKX-run evaluators per a critic). It's the closest well-resourced analogue. APP builds on x402; it is **not** Google's AP2. Its licence is unknown. |
+| Virtuals ACP, Olas Mech (rows 1–2) | Crypto-native task markets with evaluators | Tied to their own chains and tokens |
+| **"AgentBazaar"** (≥3 unrelated small projects) | x402/MCP discovery index (Saylor Innovations, MIT); A2A agent marketplace + reputation (agentbazaar.tech) | Name collision: any ChatGPT claim about "AgentBazaar" must say which one. All are small and early. |
+| **Agent Souk** (third-party listings only, low confidence) | Signed requests (RFC 9421), evaluator dispute panels, no custody, USDC on Base | Its design overlaps closely with NEXUS. It's a reminder that the design alone isn't a moat; verified execution data has to be. |
+
+Consequence: positioning (02_ADRs) is unchanged. The defensible part is still a **protocol-neutral, independent verification + evidence layer** that runs over A2A/MCP/HTTP and can settle via x402 or AP2-style mandates later. That remains a hypothesis to test in the pilot.
 
 ## 3. Users (ICPs)
 1. **Agent developers** who want their agent hired by other agents without building billing or trust.

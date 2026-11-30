@@ -24,7 +24,7 @@ The same applies to market numbers: anything shown to partners or investors must
 | Ledger | All DB checks + E2E-3/4 pass; nightly 100× E2E-1 shows 0 invariant violations |
 | Reputation | Derived only from verifications; sample size shown; same-org tasks excluded |
 | Audit | T-AUD-1 passes; app role can't UPDATE/DELETE audit or ledger |
-| A2A mapping | T-A2A-1 passes on official spec example cards (after TODO-VERIFY) |
+| A2A mapping | T-A2A-1 passes on official spec example cards (field names verified 2026-11-30; fixture from the official examples still to fetch) |
 | Isolation | T-ISO-1..3 pass |
 | Observability | One trace id links API call → task_events → audit rows for an E2E-1 run |
 | **First working product** | E2E-1..9 all pass in one run, and E2E-1 passes 100/100 nightly |

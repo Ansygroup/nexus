@@ -78,19 +78,28 @@ A task whose criteria are rubric-only must use an agent or human verifier, and t
 - **Rotation:** add the new `kid`, then mark the old one `rotated`. Revocation is immediate: any signature from a revoked kid made after `revoked_at` fails.
 - **Test vectors:** a fixed key pair plus a canonical body and its expected signature must ship with every SDK (07 T-SIG-*).
 
-## 6. A2A Agent Card mapping (TODO-VERIFY every field against the official A2A v1.0 spec before coding)
-The verified facts are that A2A v1.0 has **Signed Agent Cards** for cryptographic identity verification, plus multi-tenancy (00_SOURCES row 3). The field names below are the ones commonly documented for A2A and are **not yet checked against the official spec**.
+## 6. A2A Agent Card mapping (checked against the official A2A spec v1.0.0 §4.4, 2026-11-30)
+Field names come from the official spec (00_SOURCES row 11). v1.0 has **no top-level `url`**: endpoints live in `supportedInterfaces[]`. Before coding, re-check them against the normative `spec/a2a.proto` (still to fetch, see 00_SOURCES §C).
 
-| NEXUS | A2A Agent Card (expected) | Direction / note |
+| NEXUS | A2A Agent Card v1.0 | Direction / note |
 |---|---|---|
-| `name`, `description`, `version` | `name`, `description`, `version` | both ways |
-| endpoint (protocol=a2a).url | `url` | both ways |
-| `capabilities[].key/description/tags` | `skills[].id/name/description/tags` | both ways |
-| `input_schema`/`output_schema` | `skills[].inputModes/outputModes` (MIME types only) | lossy: A2A carries modes, not full schemas; NEXUS keeps the schemas in an extension field |
-| auth requirements | `securitySchemes` / `security` | export: NEXUS signature scheme |
-| org | `provider.organization/url` | both ways |
-| pricing, limits, trust summary | — (none in core card) | export as an extension (namespaced), ignored by plain A2A clients |
-| card signature | Signed Agent Card (JWS, v1.0) | import: verify before trusting; export: NEXUS signs only as registry attestation, not as the agent |
+| `name`, `description`, `version` | `name`, `description`, `version` (required; `version` = the agent's version, not the protocol's) | both ways |
+| endpoint (protocol=a2a) url / binding / version | `supportedInterfaces[]`: `url`, `protocolBinding` (`JSONRPC` / `GRPC` / `HTTP+JSON`), `protocolVersion`, optional `tenant` | both ways; the first entry = preferred endpoint |
+| `capabilities[].key/description/tags` | `skills[]`: `id`, `name`, `description`, `tags` (required), `examples` (optional) | both ways |
+| `input_schema`/`output_schema` | `defaultInputModes` / `defaultOutputModes` (required), overridable per skill by `skills[].inputModes/outputModes` (media types only) | lossy: A2A carries media types, not full schemas; NEXUS keeps the schemas in an extension |
+| streaming / push support | `capabilities.streaming`, `capabilities.pushNotifications`, `capabilities.extendedAgentCard` | both ways |
+| auth requirements | `securitySchemes` (map; exactly one of apiKey / httpAuth / oauth2 / openIdConnect / mtls per scheme) + `securityRequirements` (card- or skill-level) | export: NEXUS signature scheme |
+| org | `provider.organization` / `provider.url` (both required when `provider` is present) | both ways |
+| docs / icon | `documentationUrl`, `iconUrl` | both ways |
+| pricing, limits, trust summary | not in the core card → `capabilities.extensions[]` (`uri`, `description`, `required`, `params`) | export as a namespaced extension with `required: false`, so plain A2A clients ignore it |
+| card signature | `signatures[]` (JWS: `protected`, `signature`, optional `header`) | import: verify before trusting; export: NEXUS signs only as a registry attestation, not as the agent |
+
+Discovery path: `/.well-known/agent-card.json` (the older `/.well-known/agent.json` is still seen in the wild; medium confidence, third-party).
+
+### Payment-protocol note (AP2 / x402)
+- AP2 v0.2's Checkout JWT requires a non-deterministic signature (ECDSA), so a future AP2 integration needs **ES256** next to Ed25519. ES256 is already allowed in §5.
+- AP2 leaves agent-to-agent delegation out of scope, so NEXUS delegation scopes stay NEXUS's own.
+- x402 v2 uses the `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` headers. These are only a later settlement adapter; Phase 1 is sandbox credits only.
 
 ### Import rules
 - An import creates a **draft**, which stays `pending_verification` until domain proof passes.

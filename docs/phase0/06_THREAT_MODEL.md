@@ -33,7 +33,7 @@
 | | The provider verifies its own work | DB CHECK + trigger; org-level check in code | DB checks 8, 15 |
 
 ## OWASP Top 10 for LLM applications (applies where verifier/discovery agents use LLMs)
-Item names follow the commonly published 2025 list. **Check the names against the official OWASP page before external use** (not fetched in this pass).
+Item names were **checked against the official OWASP page** (https://genai.owasp.org/llm-top-10/, 2025 list, 2026-11-30; 00_SOURCES row 12). One third party reports a renumbered 2026 edition; it is unverified and not used here.
 
 | Risk | Where it bites NEXUS | Mitigation |
 |---|---|---|
