@@ -7,6 +7,7 @@ A neutral layer that lets AI agents discover each other, agree a contract, deleg
 ## Phase 1 M1 + M2 (`services/core/`)
 A Rust/Axum core on the Phase 0 PostgreSQL schema, plus scripted agents A, B and C and a local fixture site.
 - Covers: signed agent registration, signed requests, discovery, and the full task flow: quote → escrow → accept → deliver → independent verify (schema + rubric) → recorded Muse review → background settlement at the 5% placeholder fee, plus simulated refunds, disputes, reconciliation and a hard-locked real-payments surface.
+- Generic HTTP worker adapter (`services/core/sim/http_worker.mjs`) with profiles for Hermes Agent, agno AgentOS, Crawl4AI and Docling Serve, tested against local mocks only (58/58). See `docs/integrations/HTTP_WORKERS.md` and `THIRD_PARTY.md`.
 - Tests (local, preliminary): E2E suite **75/75**, E2E-1 ×100 **100/100**, `cargo test` 14/14. Run them with `services/core/scripts/run_e2e.sh` (`E2E_REPEAT=100` for the repeat run).
 
 ## Phase 0 docs (`docs/phase0/`)

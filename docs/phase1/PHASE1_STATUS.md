@@ -37,6 +37,11 @@
 - Integrations (A2A card DB import/export, MCP adapter, x402 simulation headers), CI, hosting, dashboard, SDKs.
 - Any real payment: blocked by G-LEGAL (switch-on steps in `PAYMENTS_ACTIVATION_PREP.md`).
 
+## HTTP worker adapter (2026-11-30, owner add-on via main 09:03/09:05 EET)
+- **Done:** one generic adapter, `services/core/sim/http_worker.mjs`, with profiles **hermes** (Nous Research Hermes Agent, OpenAI-compatible), **agno** (AgentOS runs), **crawl4ai** (docker `/md`) and **docling** (Docling Serve `/v1/convert/source`). Each profile is its own sandbox worker agent with its own Ed25519 key. Results go submit → verifier C → Muse review → settlement worker, in test credits only. Each profile has an env base URL (local only) + key, a per-call timeout, bounded retry with backoff, an `Idempotency-Key` per attempt, a 256 KiB result cap and task-text-only bodies. Keys are never logged. Failures are clean and never pay, and the worker never verifies its own work. Details: `docs/integrations/HTTP_WORKERS.md`, credits `THIRD_PARTY.md`.
+- **Tests (local, preliminary: VM /dev/null not a device): 58/58.** hermes 14/14, agno 14/14, crawl4ai 14/14, docling 14/14, global 2/2 (REAL_PAYMENTS refused; ledger 0 and no key leaks). The full E2E suite was re-run after the adapter: 75/75. Negative control: 5 checks caught a planted extra body field and a disabled size cap, then the change was reverted. Logs: `services/core/tests/http_workers_2026-11-30.log`, `negative_control_http_workers_2026-11-30.log`.
+- **Mocks only. Real services were NOT run or installed, and no account or key was used.** Any real run later happens in an isolated container with NO marketplace keys. Some request/response fields come only from docs snippets and are marked **UNCONFIRMED** (list in `HTTP_WORKERS.md`). Hermes/agno LLM provider cost is unknown until the owner picks a provider. Hermes `/v1/runs` and `/v1/responses` and crawl4ai `/crawl` are not used yet.
+
 ## Done in M1
 | Item | Evidence |
 |---|---|

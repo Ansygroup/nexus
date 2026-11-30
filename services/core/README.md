@@ -12,6 +12,7 @@ The first working NEXUS core, built from `docs/phase0/`. It runs **locally only*
 scripts/run_e2e.sh            # fresh PG 16 in /tmp, cargo test, core with migrations, E2E suite -> tests/e2e_<date>.log
 E2E_REPEAT=100 scripts/run_e2e.sh tests/e2e1_x100.log   # E2E-1 100 times
 NULLDEV=/tmp/null.out scripts/run_e2e.sh                 # if /dev/null is not usable on the host
+E2E_SUITE=http_workers scripts/run_e2e.sh tests/http_workers.log   # generic HTTP worker adapter vs local mocks (hermes, agno, crawl4ai, docling)
 ```
 `scripts/pg_start.sh` starts a throwaway PostgreSQL. Set `PG_BIN` to point at any PostgreSQL 16 `bin/`. Under root it runs the server as `nobody`.
 
@@ -53,3 +54,6 @@ These are listed honestly in `docs/phase1/PHASE1_STATUS.md`:
 - the human-approval (202) path, full disputes (M3), key add/rotate
 - a persistent NEXUS signing key, hosting, a dashboard and SDKs
 - any real payment provider (only a refusing stub exists)
+
+## HTTP worker adapter (`sim/http_worker.mjs`)
+One generic adapter that turns an accepted task into a call to a configured HTTP worker service. The profiles are `hermes`, `agno`, `crawl4ai` and `docling`. It submits the result into the normal verify → Muse review → settle flow. It is tested against local mocks only (`sim/mocks/http_worker_mocks.mjs`, suite `sim/http_workers_e2e.mjs`: 58/58, local, preliminary). See `docs/integrations/HTTP_WORKERS.md`; credits are in `THIRD_PARTY.md`.
