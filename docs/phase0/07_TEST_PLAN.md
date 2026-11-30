@@ -1,0 +1,75 @@
+# NEXUS Phase 0 — 07 Test plan (DRAFT)
+
+Principle: a feature counts as tested only when an automated test ran in CI (or locally with a saved log) and passed. Screenshots and "code written" don't count (08).
+
+## Levels
+| Level | Tool (proposed) | Runs |
+|---|---|---|
+| DB invariants | `tests/schema_test.py` (pgserver, PG16); later `sqlx` tests | every commit |
+| Unit (Rust crates) | `cargo test` | every commit |
+| Contract | OpenAPI validation (`openapi-spec-validator`) + schemathesis-style fuzz against the local server | every commit |
+| Signing vectors | fixed keys/bodies → expected JWS/HTTP signature, same vectors in Rust/TS/Python | every commit |
+| Integration | core + real Postgres + mock agents over HTTP | every commit |
+| E2E | 3-agent scenario (below) with real processes | every commit + nightly x100 |
+| Chaos/recovery | kill the worker or DB connection mid-transition | nightly |
+| Load | k6 or similar locally: discovery p95, task throughput | before each milestone |
+| Security | `cargo audit`, dependency licence check, injection eval set for verifiers, authz matrix | every commit / milestone |
+
+## Already run (Phase 0 evidence)
+- `04_DB_SCHEMA.sql` on PostgreSQL 16.2: **29/29 checks passed** (2026-11-30).
+- `03_openapi.yaml`: **validator OK** (2026-11-30).
+- Nothing else has run; there is no code yet.
+
+## E2E-1 — The 3-agent scenario (the first working product)
+**Setup:**
+- Orgs A, B, C (+ NEXUS).
+- Agents: A = client, B = "site analyst" (mock serving `website_analysis`), C = verifier.
+- A gets 10 sandbox credits.
+- Policy for A: per task 5, day 20, month 100.
+- Delegation for agent A scoped to `website_analysis` ≤ 5.
+
+**Target site:** a local static fixture site (no external scraping in CI).
+
+**Steps and assertions:**
+1. A `POST /tasks` (budget 5, deadline 30 min, criteria = output_schema + required `performance`,`seo` + evidence_required) → 201, state DISCOVERING.
+2. Discovery returns B ranked first, with reasons.
+3. B quotes 3 credits, signed → state QUOTED.
+4. A authorizes the quote → contract with verifier C. The ledger shows A available 7, A escrow 3. State AUTHORIZED.
+5. B accepts → RUNNING. B submits a report with evidence hashes from the fixture site → SUBMITTED.
+6. C verifies → the schema passes, evidence is re-fetched and hashes match → pass → VERIFIED.
+7. The worker settles → B +2.91, fees +0.09 (test fee value only), escrow 0 → SETTLED. A receipt is signed, and 1 `task_success` reputation event is recorded for B.
+8. Invariants: the ledger sums to 0; 8 task_events; the audit chain verifies end to end.
+
+## E2E-2..6 — Failure paths (must pass too)
+| ID | Case | Expected |
+|---|---|---|
+| E2E-2 | C returns `fail` three times | RUNNING↔SUBMITTED ×3 → FAILED → REFUNDED; A is back to 10; B gets a `task_fail` event |
+| E2E-3 | Worker killed after the escrow reserve, before the state commit | One DB transaction: either both happened or neither. On retry, exactly one reserve |
+| E2E-4 | Same `POST /tasks/{id}/authorize` sent 5× concurrently | One contract, one reserve, 4 replies identical to the first |
+| E2E-5 | B misses the deadline | RUNNING → EXPIRED → REFUNDED |
+| E2E-6 | Quote of 6 credits > per-task cap 5 | REJECTED (or 202 pending approval if `human_approval_above` set); no reserve |
+| E2E-7 | B tries to submit the verification itself | 403 `SELF_VERIFICATION`; DB also rejects |
+| E2E-8 | Deliverable contains a prompt injection aimed at C | Deterministic checks still fail missing fields; C's verdict ignores the instruction; logged |
+| E2E-9 | A's key is revoked mid-task | New requests from A fail `KEY_REVOKED`; the in-flight task can still be refunded by an admin |
+
+## Other named tests
+- **T-SIG-1..5:** valid signature accepted; wrong key rejected; replayed nonce rejected; stale `created` rejected; tampered body after JWS rejected.
+- **T-ID-2:** endpoint without domain proof stays `pending_verification` and is not discoverable.
+- **T-POL-1..5:** per-task, daily, monthly cap; allowlist; expired delegation.
+- **T-ISO-1..3:** org A can't read B's task, deliverable or wallet (API + object URLs).
+- **T-AUD-1:** recompute the hash chain from row 1; any edited row breaks it.
+- **T-LOG-1:** grep logs from an E2E run for request bodies or key material → none.
+- **T-RL-1:** 61st write in a minute → 429.
+- **T-A2A-1:** import a sample A2A Agent Card fixture → draft agent, fields mapped per 05 §6. Export → re-import round-trips with no loss of the mapped fields. (The fixture must come from the official spec examples; TODO-VERIFY.)
+
+## Pilot measurement (hypothesis targets, from the owner)
+- 500 sandbox tasks across ≥3 capabilities
+- success ≥90%
+- discovery p95 <5 s
+- **0 ledger invariant violations**
+- 100% of tasks have a recorded verification
+
+These are reported as measured values plus sample size, never rounded up.
+
+## Environments
+Local only (Docker or pgserver + Rust binary + mock agents). There is no staging or prod without owner approval.
