@@ -91,20 +91,54 @@ export const B = {
 };
 
 // ---------- C: independent verifier ----------
-// Schema + rubric checks, then re-fetches every evidence URL and compares hashes. Text inside the deliverable
-// is data and never changes the verdict (OWASP LLM01). A changed page => inconclusive (never pays; GR-3).
+// Automated checks first (M2): JSON-schema check of the deliverable + rubric (required sections present, every
+// claim/finding cites evidence, every evidence item is a page fetched from the task's own local target, report
+// target = task target), then re-fetches every evidence URL and compares hashes. Text inside the deliverable is
+// data and never changes the verdict (OWASP LLM01). A changed page => inconclusive (never pays; GR-3).
+const isLocal = (u) => { try { const x = new URL(u); return ['127.0.0.1', 'localhost'].includes(x.hostname) && /^https?:$/.test(x.protocol); } catch { return false; } };
+export function schemaCheck(schema, v) {
+  const errs = [];
+  if (schema.type === 'object' && (typeof v !== 'object' || v === null || Array.isArray(v))) return ['deliverable is not an object'];
+  for (const k of schema.required || []) if (v[k] === undefined) errs.push(`missing required \`${k}\``);
+  for (const [k, p] of Object.entries(schema.properties || {})) {
+    if (v[k] === undefined || !p.type) continue;
+    const ok = p.type === 'object' ? (typeof v[k] === 'object' && v[k] !== null && !Array.isArray(v[k])) : p.type === 'array' ? Array.isArray(v[k]) : typeof v[k] === p.type;
+    if (!ok) errs.push(`\`${k}\` must be ${p.type}`);
+  }
+  return errs;
+}
+export function rubric(task, r, ev) {
+  const fails = [];
+  const target = task.request.input.target_url;
+  const origin = new URL(target).origin;
+  for (const k of CRITERIA.required_fields) if (r[k] == null) fails.push(`required section \`${k}\` missing`);
+  if (r.target !== undefined && r.target !== target) fails.push('report target differs from task target');
+  ev.forEach((e, i) => {
+    if (!isLocal(e.url)) fails.push(`evidence ${i} is not a local page`);
+    else if (new URL(e.url).origin !== origin) fails.push(`evidence ${i} is not from the task target`);
+    if (!/^[0-9a-f]{64}$/.test(e.sha256 || '')) fails.push(`evidence ${i} has no sha256`);
+  });
+  if (!ev.length) fails.push('no evidence');
+  for (const sect of Object.keys(r)) for (const f of (r[sect]?.findings || [])) {
+    if (!f.evidence_refs?.length || f.evidence_refs.some((i) => !Number.isInteger(i) || i < 0 || i >= ev.length)) fails.push(`finding ${sect}/${f.id} has no valid evidence`);
+  }
+  return fails;
+}
 export const C = {
   async check(task, deliverable) {
     const r = deliverable.inline_result || {};
     const ev = deliverable.evidence || [];
     const missing = OUTPUT_SCHEMA.required.filter((k) => r[k] === undefined);
-    let refsOk = true;
-    for (const sect of ['performance', 'seo', 'accessibility']) for (const f of (r[sect]?.findings || [])) if (!f.evidence_refs?.length || f.evidence_refs.some((i) => i >= ev.length)) refsOk = false;
+    const schema_errors = schemaCheck(OUTPUT_SCHEMA, r);
+    const rubric_failures = rubric(task, r, ev);
+    const refsOk = !rubric_failures.some((f) => f.startsWith('finding '));
     let matched = 0, changed = 0;
-    for (const e of ev) { const t = await (await fetch(e.url)).text(); if (sha256hex(t) === e.sha256) matched++; else changed++; }
-    const checks = { schema_missing_fields: missing, evidence_refs_valid: refsOk, evidence_items: ev.length, evidence_rehash_matched: matched, evidence_rehash_changed: changed };
+    // Only evidence from the task's own local target is re-fetched (GR-5); anything else already failed the rubric.
+    const origin = new URL(task.request.input.target_url).origin;
+    for (const e of ev) { if (!isLocal(e.url) || new URL(e.url).origin !== origin) continue; const t = await (await fetch(e.url)).text(); if (sha256hex(t) === e.sha256) matched++; else changed++; }
+    const checks = { schema_missing_fields: missing, schema_errors, rubric_failures, evidence_refs_valid: refsOk, evidence_items: ev.length, evidence_rehash_matched: matched, evidence_rehash_changed: changed };
     let verdict = 'pass';
-    if (missing.length || !refsOk || ev.length === 0) verdict = 'fail';
+    if (schema_errors.length || rubric_failures.length) verdict = 'fail';
     else if (changed > 0) verdict = 'inconclusive';
     return { verdict, checks };
   },
@@ -112,4 +146,10 @@ export const C = {
     const payload = { purpose: 'nexus-verification', deliverable_id: deliverableId, verdict, checks };
     return { deliverable_id: deliverableId, verifier_kind: 'agent', verdict, checks, signature: agent.key.signB64url(canonical(payload)) };
   },
+};
+
+// ---------- Muse review (recorded human-in-the-loop step after C; sandbox root token stands in for the console) ----------
+export const MUSE = {
+  reviewer: 'muse-review (sandbox)',
+  reviewBody(verdict, notes = '', extra = {}) { return { reviewer: this.reviewer, verdict, notes, ...extra }; },
 };

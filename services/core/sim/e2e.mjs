@@ -1,9 +1,13 @@
-// NEXUS Phase 1 M1 E2E suite: E2E-1 (3-agent scenario) + failure paths + named T-* tests from 07_TEST_PLAN.md.
+// NEXUS Phase 1 E2E suite: E2E-1 (3-agent scenario + Muse review + settlement worker), failure paths, M2 pilot +
+// payment-seam cases (M2-*), and named T-* tests from 07_TEST_PLAN.md. E2E_MODE=repeat E2E_REPEAT=N runs E2E-1 only, N times.
 // Needs: nexus-core on NEXUS_BASE, local Postgres at NEXUS_DB_URL, psql at PSQL. Prints PASS/FAIL per check.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { Nexus, SandboxAgent, Keypair, canonical, sha256hex, sigBase, contentDigest, money } from './nexus_client.mjs';
-import { A, B, C, CAPABILITY, startFixtureSite } from './agents.mjs';
+import { A, B, C, MUSE, CAPABILITY, startFixtureSite } from './agents.mjs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
@@ -19,6 +23,10 @@ const C1 = 1_000_000;
 const bal = async (token, w) => (await nx.orgCall(token, 'GET', `/v1/wallets/${w}`)).json?.balance?.amount_micro;
 const ledgerSum = () => Number(sql('SELECT coalesce(sum(amount_micro),0) FROM ledger_entries'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stateOf = (id) => sql(`SELECT state FROM task_requests WHERE id='${id}'`);
+// The background settlement worker (NEXUS_SETTLE_INTERVAL_MS) settles approved tasks; tests just wait for it.
+async function waitState(id, want, ms = 10000) { const end = Date.now() + ms; let st; while (Date.now() < end) { st = stateOf(id); if (st === want) return st; await sleep(100); } return st; }
+const review = (id, verdict, notes, extra) => nx.rootCall('POST', `/v1/tasks/${id}/review`, MUSE.reviewBody(verdict, notes, extra));
 
 async function org(name, { mint = 0, policy } = {}) {
   const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
@@ -69,7 +77,7 @@ async function deliverAndVerify(wrk, ver, task, attempt, opts = {}) {
 async function main() {
   const site = await startFixtureSite(Number(process.env.FIXTURE_PORT || 18090));
   const target = site.base + '/';
-  console.log(`# NEXUS Phase 1 M1 E2E run ${new Date().toISOString()} | core ${BASE} | fixture ${site.base} | sandbox credits only`);
+  console.log(`# NEXUS Phase 1 M1+M2 E2E run ${new Date().toISOString()} | core ${BASE} | fixture ${site.base} | sandbox credits only`);
 
   // ---------- signing vector shared with Rust (auth::tests::signature_vector) ----------
   {
@@ -140,7 +148,18 @@ async function main() {
     const full = (await c.call('GET', `/v1/tasks/${t.json.id}`)).json.latest_deliverable;
     const { verdict, checks } = await C.check(t.json, full);
     const v = await c.call('POST', `/v1/tasks/${t.json.id}/verifications`, C.body(c, dv.json.deliverable_id, verdict, checks));
-    check('E2E-1.6', 'C verifies: schema ok, evidence re-fetched and hashes match -> pass', verdict === 'pass' && checks.evidence_rehash_matched === 3 && v.status === 201, `${verdict} ${JSON.stringify(checks)} ${v.text}`);
+    check('E2E-1.6', 'C verifies: schema + rubric ok, evidence re-fetched and hashes match -> pass', verdict === 'pass' && checks.evidence_rehash_matched === 3 && checks.rubric_failures.length === 0 && checks.schema_errors.length === 0 && v.status === 201, `${verdict} ${JSON.stringify(checks)} ${v.text}`);
+    await sleep(700); // > one worker interval: nothing may settle before the review
+    const bWait = await bal(oB.token, oB.avail);
+    const settlesWait = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}' AND kind='settle'`));
+    check('M2-REV-0', 'after a pass the task waits in VERIFIED (awaiting_muse_review): no settlement row, no settle txn, B unpaid',
+      v.json.state === 'VERIFIED' && v.json.review === 'awaiting_muse_review' && stateOf(t.json.id) === 'VERIFIED' && settlesWait === 0 && bWait === 0
+      && Number(sql(`SELECT count(*) FROM payment_settlements WHERE task_id='${t.json.id}'`)) === 0, `${v.text} settles=${settlesWait} B=${bWait}`);
+    const rv = await review(t.json.id, 'approve', 'checks pass; findings match the fixture pages');
+    const rrow = sql(`SELECT reviewer||'|'||verdict||'|'||at_state FROM task_reviews WHERE task_id='${t.json.id}'`);
+    check('M2-REV-1', 'Muse review recorded (reviewer, verdict, notes) -> settlement queued (pending, fee 0.15) for the worker',
+      rv.status === 201 && rv.json.settlement?.status === 'pending' && rv.json.settlement.fee.amount_micro === 150_000 && rrow === `${MUSE.reviewer}|approve|VERIFIED`, `${rv.text} ${rrow}`);
+    const fin = await waitState(t.json.id, 'SETTLED');
     const [bB, fee, esc] = [await bal(oB.token, oB.avail), Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'")), await bal(oA.token, oA.escrow)];
     const rc = await a.call('GET', `/v1/tasks/${t.json.id}/receipt`);
     const nk = (await nx.raw('GET', '/v1/nexus/key')).json;
@@ -148,8 +167,8 @@ async function main() {
     const pub = crypto.createPublicKey({ key: nk.jwk, format: 'jwk' });
     const sigOk = crypto.verify(null, Buffer.from(canonical(unsigned)), pub, Buffer.from(nexus_signature, 'base64url'));
     const trust = (await nx.raw('GET', `/v1/agents/${b.id}`)).json.trust;
-    check('E2E-1.7', 'settled: B +2.85, fees +0.15 (placeholder 5%), escrow 0, SETTLED; signed receipt verifies; 1 task_success for B',
-      v.json.state === 'SETTLED' && bB === 2_850_000 && fee === 150_000 && esc === 0 && sigOk && rc.json.fee.amount_micro === 150_000 && trust.sample_size === 1 && trust.success_rate === 1,
+    check('E2E-1.7', 'background worker settled: B +2.85, fees +0.15 (placeholder 5%), escrow 0, SETTLED; signed receipt verifies; 1 task_success for B',
+      fin === 'SETTLED' && bB === 2_850_000 && fee === 150_000 && esc === 0 && sigOk && rc.json.fee.amount_micro === 150_000 && trust.sample_size === 1 && trust.success_rate === 1,
       `${v.text} B=${bB} fee=${fee} esc=${esc} sig=${sigOk} trust=${JSON.stringify(trust)}`);
     const nev = Number(sql(`SELECT count(*) FROM task_events WHERE task_id='${t.json.id}'`));
     const chain = (await nx.rootCall('GET', '/v1/audit/verify')).json;
@@ -287,6 +306,17 @@ async function main() {
     const esc = Number(sql(`SELECT coalesce(sum(e.amount_micro),0) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND e.wallet_id='${oX.escrow}'`));
     check('GR-3', 'page changed between fetch and verify -> inconclusive; task stays SUBMITTED for review; no payout, escrow still held',
       cv.verdict === 'inconclusive' && v.json.state === 'SUBMITTED' && v.json.review === 'muse_review_then_owner' && (await bal(oB.token, oB.avail)) === bBefore && esc === 3 * C1, `${cv.verdict} ${v.text}`);
+    const ap = await review(r.task.id, 'approve', 'trying to approve an inconclusive result');
+    const esc2 = await review(r.task.id, 'escalate_owner', 'page changed; owner to decide');
+    await sleep(700);
+    const noSettle = Number(sql(`SELECT count(*) FROM payment_settlements WHERE task_id='${r.task.id}'`)) === 0 && stateOf(r.task.id) === 'SUBMITTED';
+    check('M2-INC-1', 'inconclusive: Muse approve refused 409 INCONCLUSIVE_NEVER_PAYS; escalate_owner recorded; nothing queued, still SUBMITTED',
+      ap.status === 409 && ap.json.code === 'INCONCLUSIVE_NEVER_PAYS' && esc2.status === 201 && noSettle && (await bal(oB.token, oB.avail)) === bBefore, `${ap.text} ${esc2.text}`);
+    const xBefore = await bal(oX.token, oX.avail);
+    const rj = await review(r.task.id, 'reject', 'owner: refund');
+    check('M2-INC-2', 'inconclusive then rejected -> SUBMITTED>FAILED>REFUNDED, escrow back to the requester, B 0',
+      rj.status === 201 && rj.json.state === 'REFUNDED' && (await bal(oX.token, oX.avail)) - xBefore === 3 * C1 && (await bal(oB.token, oB.avail)) === bBefore
+      && sql(`SELECT string_agg(to_state, '>' ORDER BY id) FROM task_events WHERE task_id='${r.task.id}'`).endsWith('SUBMITTED>FAILED>REFUNDED'), rj.text);
   }
 
   // ---------- T-A2A-2 ----------
@@ -302,7 +332,9 @@ async function main() {
     const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
     const cv = await C.check(r.task, full);
     const v = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, up.json.deliverable_id, cv.verdict, cv.checks));
-    check('T-A2A-2b', 'only the independent verdict then settles it (B +2.85)', v.json.state === 'SETTLED' && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, v.text);
+    const rv = await review(r.task.id, 'approve', 'ok');
+    const fin = await waitState(r.task.id, 'SETTLED');
+    check('T-A2A-2b', 'only the independent verdict + Muse review then settle it (B +2.85)', v.json.state === 'VERIFIED' && rv.status === 201 && fin === 'SETTLED' && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, `${v.text} ${rv.text} ${fin}`);
   }
 
   // ---------- GR-5: target guard ----------
@@ -364,6 +396,213 @@ async function main() {
     const nn = await agent(oN, 'agent-n', 'Client N');
     const tn = await nn.call('POST', '/v1/tasks', A.taskBody(target));
     check('T-POL-0', 'no budget policy -> fail closed 403 POLICY_DENIED', tn.status === 403 && tn.json.code === 'POLICY_DENIED', tn.text);
+  }
+
+  // ---------- M2 pilot + payment seams ----------
+  // Own requester/worker/verifier agents so the per-agent write limit (60/min) and org X's daily cap aren't hit.
+  const oM2 = await org('Org M2 (pilot client)', { mint: 60 * C1, policy: [5 * C1, 200 * C1, 500 * C1] });
+  const xm = await agent(oM2, 'agent-m2', 'Client M2');
+  const bm = await worker(oB, 'site-analysis-b-m2', 3 * C1);
+  const cm = await agent(oC, 'verifier-c-m2', 'Verifier C M2');
+  {
+  const b = bm, c = cm, x = xm, oX = oM2;
+  const toVerified = async (req, opts = {}) => {
+    const r = await toRunning(req, b, c, target, opts);
+    const dv = await deliverAndVerify(b, c, r.task, 1);
+    return { ...r, dv };
+  };
+  const settleCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
+  {
+    // Rubric fail: a non-local evidence URL and a claim without evidence. C fails it; a forced pass is refused by the server.
+    const r = await toRunning(x, b, c, target);
+    const { report, evidence } = await B.analyse(target);
+    const nonLocal = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, [...evidence.slice(0, 2), { ...evidence[2], url: 'http://example.com/robots.txt' }]));
+    check('M2-RUB-0', 'deliverable citing a non-local page is refused at submit (400 BAD_EVIDENCE); task stays RUNNING', nonLocal.status === 400 && nonLocal.json.code === 'BAD_EVIDENCE' && stateOf(r.task.id) === 'RUNNING', nonLocal.text);
+    evidence[2] = { ...evidence[2], url: 'http://127.0.0.1:9/robots.txt' };
+    report.performance.findings.push({ id: 'p2', summary: 'Claim with no evidence', evidence_refs: [] });
+    const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
+    const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv = await C.check(r.task, full);
+    const forced = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, 'pass', cv.checks));
+    const real = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, cv.verdict, cv.checks));
+    const f = cv.checks.rubric_failures.join('; ');
+    check('M2-RUB-1', 'rubric fail (evidence from another origin than the task target + claim without evidence): C fails it; forced pass -> 422 (server rubric agrees); no payout, back to RUNNING',
+      cv.verdict === 'fail' && f.includes('evidence 2 is not from the task target') && f.includes('performance/p2') && forced.status === 422 && forced.json.detail.includes('not from the task target')
+      && real.json.state === 'RUNNING' && settleCount(r.task.id) === 0, `${f} | ${forced.text} | ${real.text}`);
+    // Schema fail: `performance` must be an object.
+    const { report: r2, evidence: e2 } = await B.analyse(target);
+    r2.performance = 'fast';
+    const dv2 = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 2, r2, e2));
+    const full2 = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv2 = await C.check(r.task, full2);
+    const forced2 = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv2.json.deliverable_id, 'pass', cv2.checks));
+    check('M2-SCH-1', 'JSON-schema fail (`performance` not an object): C fails; server refuses a forced pass 422',
+      cv2.verdict === 'fail' && cv2.checks.schema_errors.some((e) => e.includes('performance')) && forced2.status === 422 && forced2.json.detail.includes('schema'), `${JSON.stringify(cv2.checks.schema_errors)} ${forced2.text}`);
+    await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv2.json.deliverable_id, cv2.verdict, cv2.checks));
+    await x.call('POST', `/v1/tasks/${r.task.id}/cancel`, {}, { ifMatch: Number(sql(`SELECT state_version FROM task_requests WHERE id='${r.task.id}'`)) });
+  }
+  {
+    // Muse review reject after a pass -> refund; reviewer endpoint needs the reviewer (root) token.
+    const xBefore = await bal(oX.token, oX.avail);
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x);
+    const byOrg = await nx.orgCall(oB.token, 'POST', `/v1/tasks/${r.task.id}/review`, MUSE.reviewBody('approve'));
+    const byAgent = await b.call('POST', `/v1/tasks/${r.task.id}/review`, MUSE.reviewBody('approve'));
+    check('M2-REV-3', 'review needs the Muse reviewer credential: worker org token -> 401, signed worker agent -> 401', byOrg.status === 401 && byAgent.status === 401, `${byOrg.text} ${byAgent.text}`);
+    const rj = await review(r.task.id, 'reject', 'findings do not match the requested scope');
+    const notes = sql(`SELECT notes FROM task_reviews WHERE task_id='${r.task.id}'`);
+    check('M2-REV-2', 'Muse review reject after a pass -> VERIFIED>DISPUTED>REFUNDED; requester whole; B 0 + task_fail; notes stored',
+      r.dv.v.json.state === 'VERIFIED' && rj.status === 201 && rj.json.state === 'REFUNDED' && (await bal(oX.token, oX.avail)) === xBefore && (await bal(oB.token, oB.avail)) === bBefore
+      && notes === 'findings do not match the requested scope' && settleCount(r.task.id) === 0
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='task_fail'`)) === 1, rj.text);
+    const again = await review(r.task.id, 'approve', 'late approve');
+    check('M2-REV-4', 'approve after a reject is refused (task REFUNDED, not reviewable)', again.status === 409 && again.json.code === 'NOT_REVIEWABLE', again.text);
+  }
+  {
+    // Fee arithmetic on an odd price: 1.234567 credits -> fee floor(5%) = 0.061728, B gets 1.172839.
+    const feeBefore = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x, { price: 1_234_567 });
+    const rv = await review(r.task.id, 'approve', 'ok');
+    const fin = await waitState(r.task.id, 'SETTLED');
+    const feeD = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'")) - feeBefore;
+    const bD = (await bal(oB.token, oB.avail)) - bBefore;
+    const txSum = Number(sql(`SELECT sum(e.amount_micro) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND t.kind='settle'`));
+    check('M2-FEE-1', 'fee arithmetic: price 1.234567 -> fee 0.061728 (5% floored), B +1.172839, settle txn sums to 0',
+      fin === 'SETTLED' && rv.json.settlement.fee.amount_micro === 61_728 && feeD === 61_728 && bD === 1_172_839 && txSum === 0, `${fin} fee=${feeD} b=${bD} sum=${txSum}`);
+  }
+  {
+    // Provider answers settlement_pending twice; the worker reconciles on later rounds, posts exactly one settle.
+    const r = await toVerified(x);
+    const rv = await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 2 });
+    const fin = await waitState(r.task.id, 'SETTLED', 15000);
+    const st = (await nx.rootCall('GET', `/v1/tasks/${r.task.id}/settlement`)).json;
+    const caps = sql(`SELECT string_agg(details->>'status', ',' ORDER BY id) FROM audit_logs WHERE action='payment.capture' AND details->>'task'='${r.task.id}'`);
+    const again = await nx.rootCall('POST', '/v1/sandbox/run-settlements', {});
+    check('M2-WRK-1', 'settlement_pending x2 then settled by the background worker: attempts 3, audit pending,pending,settled, exactly 1 settle txn; rerun is a no-op',
+      rv.status === 201 && fin === 'SETTLED' && st.status === 'settled' && st.attempts === 3 && caps === 'settlement_pending,settlement_pending,settled' && settleCount(r.task.id) === 1
+      && !again.json.processed.some((p) => p.task_id === r.task.id) && st.external_ref?.startsWith('sim_capture_'), `${fin} ${JSON.stringify(st)} ${caps}`);
+  }
+  {
+    // 5 concurrent manual worker runs (+ the background loop) on one approved task -> paid once.
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x);
+    await review(r.task.id, 'approve', 'ok');
+    await Promise.all([0, 1, 2, 3, 4].map(() => nx.rootCall('POST', '/v1/sandbox/run-settlements', {})));
+    const fin = await waitState(r.task.id, 'SETTLED');
+    check('M2-WRK-2', 'idempotent worker: 5 concurrent runs + background loop -> 1 settle txn, B +2.85 once', fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, fin);
+  }
+  {
+    // Dispute before review -> resolved with refund.
+    const xBefore = await bal(oX.token, oX.avail);
+    const r = await toVerified(x);
+    const byWorker = await b.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'worker tries' });
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'report misses the about page images' });
+    const ap = await review(r.task.id, 'approve', 'should be blocked');
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer, notes: 'requester is right' });
+    check('M2-DSP-1', 'dispute: worker cannot open one (403); requester opens -> DISPUTED; approve blocked; resolve refund -> REFUNDED, requester whole, dispute_lost for B',
+      byWorker.status === 403 && dp.status === 201 && dp.json.state === 'DISPUTED' && ap.status === 409 && rs.status === 200 && rs.json.state === 'REFUNDED'
+      && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_lost'`)) === 1, `${byWorker.text} ${dp.text} ${ap.text} ${rs.text}`);
+    const twice = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
+    check('M2-DSP-3', 'a resolved dispute cannot be resolved again (409 DISPUTE_CLOSED)', twice.status === 409 && twice.json.code === 'DISPUTE_CLOSED', twice.text);
+  }
+  {
+    // Dispute after approve while the provider is still pending -> settlement held; resolve settle -> worker pays.
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x);
+    await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'second thoughts' });
+    await sleep(700);
+    const held = stateOf(r.task.id) === 'DISPUTED' && settleCount(r.task.id) === 0 && sql(`SELECT status FROM payment_settlements WHERE task_id='${r.task.id}'`) === 'cancelled';
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'work is fine' });
+    const fin = await waitState(r.task.id, 'SETTLED');
+    check('M2-DSP-2', 'dispute while settlement pending -> settlement held (cancelled, no settle); resolve settle -> worker settles once, B +2.85, dispute_won',
+      dp.json.settlement_held === true && held && rs.status === 200 && fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_won'`)) === 1, `${dp.text} held=${held} ${rs.text} ${fin}`);
+  }
+  {
+    // Reconciliation against the simulated provider statement file: clean, then tampered (flagged, never fixed).
+    const stmt = (await nx.rootCall('GET', '/v1/sandbox/payments/statement')).json;
+    const file = path.join(os.tmpdir(), `nexus_sim_statement_${process.pid}.json`);
+    fs.writeFileSync(file, JSON.stringify(stmt, null, 2));
+    const lines = JSON.parse(fs.readFileSync(file, 'utf8')).statement;
+    const clean = await nx.rootCall('POST', '/v1/sandbox/reconcile', { statement: lines });
+    check('M2-REC-0', `reconciliation vs the simulated statement file (${lines.length} settled lines) -> all matched, 0 mismatches`,
+      lines.length >= 5 && clean.json.matched === lines.length && clean.json.mismatched === 0, clean.text);
+    const ledgerBefore = sql('SELECT count(*)||\':\'||coalesce(sum(amount_micro),0) FROM ledger_entries');
+    const setBefore = sql("SELECT string_agg(status||amount_micro, ',' ORDER BY id) FROM payment_settlements");
+    const tampered = lines.map((l) => ({ ...l }));
+    tampered[0].amount_micro += 1;
+    const dropped = tampered.splice(1, 1)[0];
+    tampered.push({ external_ref: 'sim_capture_ffffffffffffffff', task_id: crypto.randomUUID(), amount_micro: 42, currency: 'NXC_SANDBOX' });
+    fs.writeFileSync(file, JSON.stringify({ provider: 'simulated', statement: tampered }));
+    const bad = await nx.rootCall('POST', '/v1/sandbox/reconcile', JSON.parse(fs.readFileSync(file, 'utf8')));
+    fs.unlinkSync(file);
+    const kinds = (bad.json.items || []).map((i) => i.kind).sort().join(',');
+    check('M2-REC-1', 'tampered statement (amount +1, one line missing, one unknown) -> 3 mismatches flagged; ledger and settlements unchanged; run recorded; auto_fixed 0',
+      bad.json.mismatched === 3 && kinds === 'amount_or_task_mismatch,missing_in_ledger,missing_in_statement' && bad.json.auto_fixed === 0
+      && sql('SELECT count(*)||\':\'||coalesce(sum(amount_micro),0) FROM ledger_entries') === ledgerBefore && sql("SELECT string_agg(status||amount_micro, ',' ORDER BY id) FROM payment_settlements") === setBefore
+      && bad.json.items.some((i) => i.external_ref === dropped.external_ref) && Number(sql(`SELECT mismatched FROM reconciliation_runs WHERE id='${bad.json.run_id}'`)) === 3, bad.text);
+  }
+  {
+    // Real-payments lock: API, config and env. G-LEGAL unmet => every real-money path refused.
+    const st = (await nx.raw('GET', '/v1/payments/status')).json;
+    check('M2-CAP-0', 'payments status: provider simulated, real_payments disabled + locked, G-LEGAL not passed, all real-money caps 0, AML not_configured',
+      st.provider === 'simulated' && st.real_payments.enabled === false && st.real_payments.compiled_in === false && st.g_legal.passed === false
+      && Object.entries(st.real_money_caps).every(([k, v]) => k === 'currency' || v === 0) && st.aml === 'not_configured', JSON.stringify(st));
+    const on = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
+    const prov = await nx.rootCall('POST', '/v1/sandbox/payments/config', { provider: 'any_real_provider' });
+    const cap = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_money_caps: { per_task_micro: 100 } });
+    const audited = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payments.config.enable_refused'"));
+    const after = (await nx.raw('GET', '/v1/payments/status')).json;
+    check('M2-RP-1', 'API: enabling REAL_PAYMENTS, switching provider or raising a real cap -> 403 REAL_PAYMENTS_LOCKED x3, audited x3; status unchanged',
+      [on, prov, cap].every((r) => r.status === 403 && r.json.code === 'REAL_PAYMENTS_LOCKED') && audited === 3 && after.real_payments.enabled === false, `${on.text} ${prov.text} ${cap.text}`);
+    const kyc = sql(`SELECT kyc_status FROM organizations WHERE id='${oX.id}'`);
+    const usd = await nx.orgCall(oX.token, 'POST', '/v1/payments/intents', { currency: 'USD', amount_micro: 1 });
+    check('M2-KYC-1', 'KYC not configured: org kyc_status=not_configured; a USD intent -> 403 REAL_PAYMENTS_LOCKED listing kyc_not_verified, aml_not_configured, g_legal_unmet, real_money_cap_zero',
+      kyc === 'not_configured' && usd.status === 403 && usd.json.code === 'REAL_PAYMENTS_LOCKED' && ['kyc_not_verified', 'aml_not_configured', 'g_legal_unmet', 'real_money_cap_zero', 'real_payments_locked_off'].every((k) => usd.json.detail.includes(k)), usd.text);
+    sql(`UPDATE organizations SET kyc_status='verified' WHERE id='${oD.id}'`);
+    const eur = await nx.orgCall(oD.token, 'POST', '/v1/payments/intents', { currency: 'EUR', amount_micro: 1 });
+    check('M2-CAP-1', 'even with KYC forced to verified (DB superuser), a real-money intent is still refused: lock, G-LEGAL, AML, caps 0, no provider',
+      eur.status === 403 && !eur.json.detail.includes('kyc_not_verified') && ['real_payments_locked_off', 'g_legal_unmet', 'aml_not_configured', 'real_money_cap_zero', 'no_real_provider'].every((k) => eur.json.detail.includes(k)), eur.text);
+    const sand = await nx.orgCall(oX.token, 'POST', '/v1/payments/intents', { currency: 'NXC_SANDBOX', amount_micro: 3 * C1 });
+    const wh = await nx.raw('POST', '/v1/payments/webhooks/simulated', { body: '{"type":"charge.succeeded"}' });
+    check('M2-SIM-1', 'sandbox intent -> simulated quote (real_money false); inbound provider webhook -> 401 WEBHOOK_REJECTED (audited)',
+      sand.status === 200 && sand.json.real_money === false && sand.json.provider === 'simulated' && wh.status === 401 && Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.webhook_rejected'")) === 1, `${sand.text} ${wh.text}`);
+    // Startup refusal: env flag, config file with enabled=true, non-zero cap, non-simulated provider. Exit 3, never listens.
+    const bin = process.env.NEXUS_BIN;
+    const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-paycfg-'));
+    const base = JSON.parse(fs.readFileSync(new URL('../config/payments.json', import.meta.url), 'utf8'));
+    const variants = {
+      env: [{}, { NEXUS_REAL_PAYMENTS: '1' }],
+      enabled: [{ ...base, real_payments: { enabled: true } }, {}],
+      cap: [{ ...base, real_money_caps: { ...base.real_money_caps, per_task_micro: 1 } }, {}],
+      provider: [{ ...base, provider: 'any_real_provider' }, {}],
+    };
+    const outs = Object.entries(variants).map(([k, [cfg, env]]) => {
+      const e = { ...process.env, NEXUS_BIND: '127.0.0.1:18081', NEXUS_SETTLE_INTERVAL_MS: '0', ...env };
+      if (Object.keys(cfg).length) { const f = path.join(cfgDir, `${k}.json`); fs.writeFileSync(f, JSON.stringify(cfg)); e.NEXUS_PAYMENTS_CONFIG = f; }
+      const p = spawnSync(bin, [], { env: e, timeout: 8000, encoding: 'utf8' });
+      return { k, code: p.status, err: (p.stderr || '').trim(), out: (p.stdout || '').trim() };
+    });
+    fs.rmSync(cfgDir, { recursive: true });
+    check('M2-RP-2', 'startup refused (exit 3, REAL_PAYMENTS_LOCKED, never listens) for env NEXUS_REAL_PAYMENTS=1, config enabled=true, real cap > 0, non-simulated provider',
+      !!bin && outs.every((o) => o.code === 3 && o.err.includes('REAL_PAYMENTS_LOCKED') && !o.out.includes('listening')), JSON.stringify(outs));
+    const dbGuard = sqlTry(`INSERT INTO payment_settlements(task_id, provider, amount_micro, fee_micro) VALUES ('${e1.id}', 'real', 1, 0)`);
+    const curGuard = sqlTry(`INSERT INTO wallets(org_id, kind, currency) VALUES (NULL, 'org_available', 'USD')`);
+    const nonSim = Number(sql("SELECT count(*) FROM payment_settlements WHERE provider<>'simulated' OR currency<>'NXC_SANDBOX'"));
+    const nonSandboxWallets = Number(sql("SELECT count(*) FROM wallets WHERE currency<>'NXC_SANDBOX'"));
+    check('M2-RP-3', 'no real-money path ran: DB refuses a non-simulated settlement and a non-sandbox wallet; 0 non-sandbox settlements/wallets exist',
+      !dbGuard.ok && dbGuard.out.includes('check constraint') && !curGuard.ok && curGuard.out.includes('check constraint') && nonSim === 0 && nonSandboxWallets === 0, `${dbGuard.out.slice(0, 120)} | ${curGuard.out.slice(0, 120)}`);
+    const refundTx = Number(sql("SELECT count(*) FROM transactions WHERE kind='refund'"));
+    const refundAud = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.refund'"));
+    const settled = Number(sql("SELECT count(*) FROM payment_settlements WHERE status='settled'"));
+    const capAud = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.capture' AND details->>'status'='settled'"));
+    const settleTx = Number(sql("SELECT count(*) FROM transactions WHERE kind='settle'"));
+    check('M2-AUD-1', 'every payment-path call is audited: refund txns = payment.refund audits; settled settlements = settled capture audits = settle txns',
+      refundTx > 0 && refundTx === refundAud && settled === capAud && settled === settleTx, `refund ${refundTx}/${refundAud} settle ${settled}/${capAud}/${settleTx}`);
+  }
   }
 
   // ---------- T-ISO ----------
