@@ -2,6 +2,8 @@
 
 **Phase 1 is in progress. M1 (the local sandbox core with the 3-agent scenario) and M2 (the website-analysis pilot flow with Muse review, background settlement and the payment seams) are built and tested locally.** On 2026-11-30 at 08:52 EET the owner confirmed NEXUS as a real project with real money as the goal. Real payments still stay **hard-locked OFF** until G-LEGAL passes (see `PAYMENTS_ACTIVATION_PREP.md`). Nothing is deployed or published. All amounts are NXC_SANDBOX test credits. Real payment stays blocked by **G-LEGAL** (`../phase0/08_ACCEPTANCE_CRITERIA.md`).
 
+**Muse defaults (2026-11-30, owner may revise):** real-money caps 0 and the lock OFF, sandbox policy 10/100/1,000 credits (task/day/month per org), USD for planning, NEXUS never holds funds, Stripe Connect in test mode later (Tap for KSA), x402 simulation only. See `PAYMENTS_ACTIVATION_PREP.md` §6. Docs only; no code changed.
+
 ## M2 — pilot flow + payment seams (2026-11-30)
 
 ### Done

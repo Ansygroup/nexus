@@ -69,3 +69,22 @@ The legal, provider and cost research is being prepared **separately, in paralle
   - M2-SIM-1 webhook rejected;
   - M2-AUD-1 every payment call audited;
   - M2-REC-0/1 reconciliation.
+
+## 6. Muse defaults (2026-11-30, owner may revise)
+
+On 2026-11-30 at 09:53 EET the owner asked Muse to pick **free** defaults and carry on. These are starting values, not decisions: the owner can change any line. None of them moves money, opens an account or relaxes the lock in §1.
+
+| Default | Reason |
+|---|---|
+| Real-money caps stay **0**; `REAL_PAYMENTS` stays **hard-locked OFF**. | G-LEGAL is unmet. |
+| Sandbox (`NXC_SANDBOX`) caps for a new org's budget policy: **10 credits per task, 100 per day, 1,000 per month per org.** | Room for the pilot's 3-credit tasks and the E2E suites' per-task budgets (5 credits max), while bounding mistakes. |
+| Planning currency: **USD**. | Most provider docs and pricing are published in USD. |
+| NEXUS **never holds funds**. Target model: a licensed provider's marketplace product (connected accounts / split payments). | Avoids custody and the licensing it triggers, per the research (D4, option b). |
+| First provider, later: **Stripe Connect in TEST MODE ONLY**. Alternative for KSA: **Tap**. | Stripe Connect has the best-documented marketplace splits and published pricing. Tap documents marketplace splits locally (GCC + Egypt). |
+| Entity and country, source of funds, and the legal opinion: **owner-only, behind G-LEGAL**. | These are legal and business decisions Muse cannot make. |
+| Small-task card-fee losses: handled with **prepaid sandbox credits**, with **no real stored value**. | The research shows a $3 task loses money on card fees (≈ $0.64 in provider fees against a $0.15 NEXUS fee). Real prepaid credits could count as stored value / e-money, which is a legal question. |
+| **x402: simulation only.** | Crypto rails are a lawyer question first (Egypt, KSA); no wallet, no chain. |
+
+**Code status.** The sandbox caps above are **not** a code default. The core has no built-in sandbox-cap value: each org must create its own budget policy (`POST /v1/policies`, table `budget_policies`), and with no active policy every spend is refused (fail-closed, T-POL-*). The E2E suites create explicit test policies of their own. So these numbers are the recommended starting policy for new orgs, and no code or config was changed for them. The real-money caps in `config/payments.json` are already 0.
+
+**Only the owner can:** choose the entity and country, decide the source of funds, obtain the legal opinion (G-LEGAL), and open or connect any real provider account (including a Stripe or Tap test-mode account).
