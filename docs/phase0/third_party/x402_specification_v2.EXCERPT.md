@@ -99,4 +99,4 @@ v2.0 is dated 2025-12-9, v0.2 2025-10-3 and v0.1 2025-8-29.
 ---
 **Not excerpted:** the §1–4 prose, the example JSON blocks, the §7.1–7.3 request/response examples, §8.5, the §9 full error list (apart from `settlement_pending`), §10.2, §11 (network IDs, assets) and §12 (use cases).
 
-**Not in this file:** the HTTP header that carries the SettleResponse. The spec refers to the transport document `specs/transports-v2/http.md`, which was not fetched. The **`PAYMENT-RESPONSE` header therefore stays TODO-VERIFY.**
+**Not in this file:** the HTTP header that carries the SettleResponse. The spec refers to the transport document `specs/transports-v2/http.md`, which was not fetched. The **`PAYMENT-RESPONSE` header therefore stays TODO-VERIFY.** *(Update 2026-11-30: closed by the transport file, see `x402_transports-v2_http.EXCERPT.md`.)*

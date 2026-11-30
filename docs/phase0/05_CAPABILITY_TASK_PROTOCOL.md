@@ -166,9 +166,12 @@ Source: Apache-2.0, fetched by Ansy; the excerpt is in [third_party/x402_specifi
 - **Discovery:** `GET /discovery/resources` and `/discovery/search` (the "Bazaar").
 - **Version history:** v2.0 is dated 2025-12-9.
 
-**Still TODO-VERIFY:**
-- The **`PAYMENT-RESPONSE`** header that carries the SettlementResponse over HTTP. The core spec defers this to `specs/transports-v2/http.md`, which hasn't been fetched yet.
-- The exact v1 → v2 header renames.
+**HTTP transport (closed 2026-11-30, from `specs/transports-v2/http.md`, Apache-2.0, fetched by Ansy; facts in [third_party/x402_transports-v2_http.EXCERPT.md](third_party/x402_transports-v2_http.EXCERPT.md)):**
+- `402` + **`PAYMENT-REQUIRED`** (base64 `PaymentRequired`) → client retries with **`PAYMENT-SIGNATURE`** (base64 `PaymentPayload`) → server answers with **`PAYMENT-RESPONSE`** (base64 `SettlementResponse`): on `200` for success, and on `402` for failure, e.g. `errorReason` `insufficient_funds` with `transaction` `""`.
+- All protocol data travels in headers; bodies are up to the implementation.
+- Status map: payment required 402, invalid payment 400, payment failed 402, server error 500, success 200.
+- v1 → v2 renames: `X-PAYMENT` → `PAYMENT-SIGNATURE`, `X-PAYMENT-RESPONSE` → `PAYMENT-RESPONSE`.
+- CORS: none of the three headers is safelisted. Servers SHOULD set Allow-Origin on the 402, expose `PAYMENT-REQUIRED` + `PAYMENT-RESPONSE` (`*` doesn't cover credentialed requests), allow `PAYMENT-SIGNATURE` + `Content-Type`, list the v1 names while v1 clients are served, answer `OPTIONS` without payment with a Max-Age, and send `Vary: Origin` with the 402 kept out of shared caches. Refusing browser origins on paid routes is allowed (MAY), but it's an access rule, not a payment control.
 
 **NEXUS mapping (concept only, simulation, no wallets, no keys, no chain):**
 - NEXUS's sandbox settlement **is the x402 `escrow` flow**:
@@ -177,6 +180,7 @@ Source: Apache-2.0, fetched by Ansy; the excerpt is in [third_party/x402_specifi
   - second settle = the VERIFIED→SETTLED posting, provider + fee
 - NEXUS adds an **independent verification step** between the resource and the final settle, which x402 doesn't define.
 - `settlement_pending` maps to "the task stays VERIFIED (no new state), reconcile, then retry with the same idempotency key". This is NEXUS's existing `"{task_id}:{kind}"` key rule (§2).
+- **Sandbox header simulation (Phase 1 mock only):** a mock paid route answers `402` + `PAYMENT-REQUIRED` carrying an `NXC_SANDBOX` requirement on network `nexus:sandbox`. The mock client sends `PAYMENT-SIGNATURE` with a sandbox payload (no wallet signature; signed with the agent's NEXUS key). The route returns `PAYMENT-RESPONSE` whose `transaction` is the NEXUS ledger transaction id, never a chain hash. `400` means the payload is invalid (no posting); `402` + `PAYMENT-RESPONSE` with `success: false` means no posting, or `settlement_pending` (reconcile first). NEXUS's own API stays JSON; these headers exist only on the x402 adapter.
 - A future x402 adapter would only translate `NXC_SANDBOX` postings into `PaymentRequirements` on a **testnet or mock facilitator** (ADR-010). Mainnet and real assets need the legal-review gate (08).
 
 ### Import rules

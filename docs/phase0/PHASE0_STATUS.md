@@ -30,7 +30,7 @@ These came from the owner via main → Ansy at 04:32 EET and were the 7 open que
 7. **Instinct SKILL.md:** next batch, drafted fresh in a neutral layout. **Done:** `docs/skills/`.
 
 ## Still unverified
-- **x402:** the `PAYMENT-RESPONSE` header and the v1 → v2 header renames. Ansy needs to fetch `specs/transports-v2/http.md` from https://github.com/x402-foundation/x402.
+- ~~**x402:** the `PAYMENT-RESPONSE` header and the v1 → v2 header renames.~~ **Closed 2026-11-30:** `specs/transports-v2/http.md` was fetched by Ansy. See 05 §6 (x402 HTTP transport), test T-X402-SIM-2 in 07 and `third_party/x402_transports-v2_http.EXCERPT.md`.
 - **A2A:** cards from real SDKs haven't been tested yet (Phase 1). No official example card file exists, so our own fixture is used.
 - **Governance claims:** AP2's move to the FIDO Alliance; the x402 Foundation under the LF (2026-07-14); a 2026 OWASP LLM edition.
 - **OKX AI:** the official marketplace page wasn't read, the APP licence is unknown, and the launch date conflicts between sources.
