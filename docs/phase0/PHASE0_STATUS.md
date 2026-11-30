@@ -17,7 +17,7 @@
 | Third-party excerpts (Apache-2.0, fetched by Ansy, unmodified excerpts, not full files) | `third_party/A2A_a2a.proto.EXCERPT.md`, `third_party/x402_specification_v2.EXCERPT.md` |
 | Threat model: STRIDE + OWASP LLM Top 10 (2025 names checked) + settlement replay row | `06_THREAT_MODEL.md` |
 | Test plan (adds T-A2A-2, T-X402-SIM-1) and acceptance criteria, with the **hard gate G-LEGAL** | `07_TEST_PLAN.md`, `08_ACCEPTANCE_CRITERIA.md` |
-| Skill files for the 4 pilot roles (neutral MIT SKILL.md, drafted fresh) | `docs/skills/` (README + nexus-requester, nexus-worker-site-analysis, nexus-verifier, nexus-broker) |
+| Skill files for the 4 pilot roles (neutral MIT SKILL.md, drafted fresh) | `docs/skills/` (README + nexus-requester, nexus-worker-site-analysis, nexus-verifier, nexus-broker). v0.2.0 (2026-11-30): worked examples, JSON shapes checked against `03_openapi.yaml`, failure/edge cases and a step → test checklist in each; `tests/skills_lint.py` **182/182 pass** |
 
 ## Owner decisions (Decided 2026-11-30, can be revised)
 These came from the owner via main → Ansy at 04:32 EET and were the 7 open questions.

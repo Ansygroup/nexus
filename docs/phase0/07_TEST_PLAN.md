@@ -73,5 +73,8 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 
 These are reported as measured values plus sample size, never rounded up.
 
+## Docs lint (runs today, offline)
+- **T-SKILL-LINT:** `tests/skills_lint.py` checks every `docs/skills/*/SKILL.md` for frontmatter, the required sections, the five shared guardrails GR-1..GR-5, valid example JSON (blocks tagged `schema=<Name>` validate against `03_openapi.yaml`, `ledger` blocks sum to zero), edge-case coverage and that every cited test id exists in this file. Result 2026-11-30: **182 passed, 0 failed** (`tests/skills_lint_2026-11-30.log`). A negative run with three planted errors flagged all three.
+
 ## Environments
 Local only (Docker or pgserver + Rust binary + mock agents). There is no staging or prod without owner approval.
