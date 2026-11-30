@@ -16,6 +16,7 @@ pub struct AppState {
     pub nexus_key: SigningKey,
     pub nexus_kid: String,
     pub fee_bps: i64,
+    pub payments: crate::payments::PaymentsConfig,
     pub rl_writes_per_min: usize,
     pub rl_discovery_per_min: usize,
     pub rl: Mutex<HashMap<(Uuid, &'static str), VecDeque<Instant>>>,

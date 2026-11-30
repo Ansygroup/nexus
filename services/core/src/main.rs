@@ -1,11 +1,15 @@
-//! NEXUS Phase 1 M1 core: local sandbox only (127.0.0.1), NXC_SANDBOX test credits, no real payments
-//! (gate G-LEGAL). Env: NEXUS_DB_URL, NEXUS_ROOT_TOKEN (dev root, hashed in memory), NEXUS_BIND,
-//! NEXUS_APPLY_MIGRATIONS=1, NEXUS_RL_WRITES (default 60/min), NEXUS_RL_DISCOVERY (default 30/min).
+//! NEXUS Phase 1 core (M1 + M2): local sandbox only (127.0.0.1), NXC_SANDBOX test credits, real payments
+//! hard-locked OFF (gate G-LEGAL). Env: NEXUS_DB_URL, NEXUS_ROOT_TOKEN (dev root, hashed in memory), NEXUS_BIND,
+//! NEXUS_APPLY_MIGRATIONS=1, NEXUS_RL_WRITES (default 60/min), NEXUS_RL_DISCOVERY (default 30/min),
+//! NEXUS_PAYMENTS_CONFIG (path; default = built-in config/payments.json), NEXUS_SETTLE_INTERVAL_MS (default 500,
+//! 0 = worker off). NEXUS_REAL_PAYMENTS set to a truthy value makes the server refuse to start.
 mod auth;
 mod canon;
 mod db;
 mod error;
+mod payments;
 mod registry;
+mod settlement;
 mod tasks;
 
 use axum::routing::{get, post};
@@ -14,15 +18,23 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 2] = [
+const MIGRATIONS: [(&str, &str); 3] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
+    ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
 
 #[tokio::main]
 async fn main() {
+    // Payments gate first: refuse to start if anything tries to switch real payments on (G-LEGAL unmet).
+    let (cfg_text, cfg_src) = match std::env::var("NEXUS_PAYMENTS_CONFIG") {
+        Ok(p) => (std::fs::read_to_string(&p).unwrap_or_else(|e| { eprintln!("payments config {}: {}", p, e); std::process::exit(2) }), p),
+        Err(_) => (payments::DEFAULT_CONFIG.to_string(), "built-in config/payments.json".to_string()),
+    };
+    let pay_cfg = payments::load_config(&cfg_text, &cfg_src, std::env::var("NEXUS_REAL_PAYMENTS").ok().as_deref())
+        .unwrap_or_else(|e| { eprintln!("REAL_PAYMENTS_LOCKED: {}", e); std::process::exit(3) });
     let url = std::env::var("NEXUS_DB_URL").expect("NEXUS_DB_URL");
     let root = std::env::var("NEXUS_ROOT_TOKEN").expect("NEXUS_ROOT_TOKEN (local dev only)");
     let bind = env("NEXUS_BIND", "127.0.0.1:8080");
@@ -42,11 +54,14 @@ async fn main() {
         nexus_key,
         nexus_kid,
         fee_bps: 500, // placeholder flat 5% in sandbox credits (owner decision 2026-11-30, hypothesis)
+        payments: pay_cfg,
         rl_writes_per_min: env("NEXUS_RL_WRITES", "60").parse().unwrap(),
         rl_discovery_per_min: env("NEXUS_RL_DISCOVERY", "30").parse().unwrap(),
         rl: Mutex::new(HashMap::new()),
     });
+    settlement::spawn_worker(st.clone(), env("NEXUS_SETTLE_INTERVAL_MS", "500").parse().unwrap());
     use registry as r;
+    use settlement as p;
     use tasks as t;
     let v1 = Router::new()
         .route("/v1/health", get(r::health))
@@ -74,6 +89,17 @@ async fn main() {
         .route("/v1/tasks/{task_id}/verifications", post(t::verify))
         .route("/v1/tasks/{task_id}/cancel", post(t::cancel))
         .route("/v1/tasks/{task_id}/receipt", get(t::receipt))
+        .route("/v1/tasks/{task_id}/review", post(p::review))
+        .route("/v1/tasks/{task_id}/disputes", post(p::open_dispute))
+        .route("/v1/tasks/{task_id}/settlement", get(p::get_settlement))
+        .route("/v1/disputes/{dispute_id}/resolve", post(p::resolve_dispute))
+        .route("/v1/payments/status", get(p::payments_status))
+        .route("/v1/payments/intents", post(p::create_intent))
+        .route("/v1/payments/webhooks/simulated", post(p::provider_webhook))
+        .route("/v1/sandbox/payments/config", post(p::sandbox_payments_config))
+        .route("/v1/sandbox/payments/statement", get(p::sandbox_statement))
+        .route("/v1/sandbox/reconcile", post(p::sandbox_reconcile))
+        .route("/v1/sandbox/run-settlements", post(p::sandbox_run_settlements))
         .route("/v1/wallets/{wallet_id}", get(r::get_wallet))
         .route("/v1/audit", get(r::list_audit))
         .route("/v1/audit/verify", get(r::verify_audit));

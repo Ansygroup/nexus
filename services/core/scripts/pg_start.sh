@@ -20,12 +20,12 @@ if [ "$(id -u)" = 0 ]; then
   fi
   PG_BIN=$C/pgserver/pginstall/bin
 fi
-"${AS[@]}" "$PG_BIN/pg_ctl" -D "$DATA" stop -m fast >/dev/null 2>&1 || true
+"${AS[@]}" "$PG_BIN/pg_ctl" -D "$DATA" stop -m fast >"${NULLDEV:-/dev/null}" 2>&1 || true
 rm -rf "$DATA" "$DATA.log"
 mkdir -p "$DATA"; touch "$DATA.log"
 if [ "$(id -u)" = 0 ]; then chown nobody "$DATA" "$DATA.log"; fi
-"${AS[@]}" "$PG_BIN/initdb" -D "$DATA" -U nexus -A trust --no-sync >/dev/null
-"${AS[@]}" "$PG_BIN/pg_ctl" -D "$DATA" -o "-p $PORT -k /tmp -c listen_addresses=127.0.0.1 -c fsync=off -c TimeZone=UTC" -l "$DATA.log" -w start >/dev/null
+"${AS[@]}" "$PG_BIN/initdb" -D "$DATA" -U nexus -A trust --no-sync >"${NULLDEV:-/dev/null}"
+"${AS[@]}" "$PG_BIN/pg_ctl" -D "$DATA" -o "-p $PORT -k /tmp -c listen_addresses=127.0.0.1 -c fsync=off -c TimeZone=UTC" -l "$DATA.log" -w start >"${NULLDEV:-/dev/null}"
 "$PG_BIN/createdb" -h 127.0.0.1 -p "$PORT" -U nexus nexus
 "$PG_BIN/postgres" --version
 echo "postgres://nexus@127.0.0.1:$PORT/nexus"

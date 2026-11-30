@@ -15,18 +15,18 @@ use uuid::Uuid;
 
 pub const MAX_ATTEMPTS: i32 = 3;
 
-struct TaskRow { requester: Uuid, requester_org: Uuid, capability: String, input: Value, criteria: Value, budget: i64, state: String, version: i32, delegation: Option<Uuid> }
+pub(crate) struct TaskRow { pub requester: Uuid, pub requester_org: Uuid, pub capability: String, pub input: Value, pub criteria: Value, pub budget: i64, pub state: String, pub version: i32, pub delegation: Option<Uuid> }
 
-async fn load_task(tx: &mut Tx<'_>, id: Uuid) -> ApiResult<TaskRow> {
+pub(crate) async fn load_task(tx: &mut Tx<'_>, id: Uuid) -> ApiResult<TaskRow> {
     let r = sqlx::query("SELECT t.requester_agent, a.org_id, t.capability_key, t.input, t.acceptance_criteria, t.budget_max_micro, t.state, t.state_version, t.delegation_id \
                          FROM task_requests t JOIN agents a ON a.id=t.requester_agent WHERE t.id=$1 FOR UPDATE OF t")
         .bind(id).fetch_optional(&mut **tx).await?.ok_or_else(ApiError::not_found)?;
     Ok(TaskRow { requester: r.get(0), requester_org: r.get(1), capability: r.get(2), input: r.get(3), criteria: r.get(4), budget: r.get(5), state: r.get(6), version: r.get(7), delegation: r.get(8) })
 }
 
-struct ContractRow { id: Uuid, provider: Uuid, provider_org: Uuid, verifier: Option<Uuid>, amount: i64, terms_hash: String }
+pub(crate) struct ContractRow { pub id: Uuid, pub provider: Uuid, pub provider_org: Uuid, pub verifier: Option<Uuid>, pub amount: i64, pub terms_hash: String }
 
-async fn load_contract(tx: &mut Tx<'_>, task: Uuid) -> ApiResult<Option<ContractRow>> {
+pub(crate) async fn load_contract(tx: &mut Tx<'_>, task: Uuid) -> ApiResult<Option<ContractRow>> {
     Ok(sqlx::query("SELECT c.id, c.provider_agent, a.org_id, c.verifier_agent, c.amount_micro, c.terms_hash FROM task_contracts c JOIN agents a ON a.id=c.provider_agent WHERE c.task_id=$1")
         .bind(task).fetch_optional(&mut **tx).await?
         .map(|r| ContractRow { id: r.get(0), provider: r.get(1), provider_org: r.get(2), verifier: r.get(3), amount: r.get(4), terms_hash: r.get(5) }))
@@ -73,7 +73,13 @@ pub async fn refund_escrow(tx: &mut Tx<'_>, task: Uuid) -> ApiResult<Option<Uuid
     let org: Uuid = sqlx::query("SELECT a.org_id FROM task_requests t JOIN agents a ON a.id=t.requester_agent WHERE t.id=$1").bind(task).fetch_one(&mut **tx).await?.get(0);
     let escrow = db::wallet(tx, org, "org_escrow").await?;
     let avail = db::wallet(tx, org, "org_available").await?;
-    Ok(Some(db::post_txn(tx, "refund", Some(task), &format!("task:{}:refund", task), &[(escrow, -c.amount), (avail, c.amount)]).await?))
+    // Payment seam: every refund goes through the (simulated) provider and is audited.
+    use crate::payments::PaymentProvider;
+    let ext = crate::payments::SimulatedProvider.refund(&crate::payments::Intent { task_id: task.to_string(), currency: crate::payments::SANDBOX_CURRENCY.into(), amount_micro: c.amount, fee_micro: 0 })
+        .map_err(|e| ApiError::conflict("PROVIDER_REFUSED", format!("{:?}", e)))?.external_ref;
+    let txn = db::post_txn(tx, "refund", Some(task), &format!("task:{}:refund", task), &[(escrow, -c.amount), (avail, c.amount)]).await?;
+    db::audit(tx, Some(org), "system", "payments", "payment.refund", &task.to_string(), json!({"provider": "simulated", "external_ref": ext, "amount": money(c.amount), "ledger_txn": txn})).await?;
+    Ok(Some(txn))
 }
 
 fn task_json(id: Uuid, t: &TaskRow, state: &str, version: i32) -> Value {
@@ -310,26 +316,57 @@ pub async fn a2a_status(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: Hea
 /// Deterministic checks NEXUS runs itself before accepting any verdict (05 §4): required fields present and,
 /// when evidence is required, every finding cites a valid evidence index. A verifier "pass" that contradicts
 /// these is refused (E2E-8: injected text can't talk its way past missing fields).
-fn deterministic_checks(criteria: &Value, result: &Value, evidence: &Value) -> (bool, Value) {
+/// Server-side copy of verifier C's automated checks (M2 rubric). A `pass` verdict is refused if any fails:
+/// 1. JSON-schema subset of `acceptance_criteria.output_schema` (type object, required keys, property types);
+/// 2. required sections (`required_fields`) present;
+/// 3. every finding (claim) cites evidence by index, and every evidence item is a page fetched from the task's
+///    own local target (127.0.0.1/localhost, same origin) with a sha256;
+/// 4. the report's `target` equals the task target (no non-local or foreign targets).
+pub(crate) fn deterministic_checks(criteria: &Value, result: &Value, evidence: &Value, target: &str) -> (bool, Value) {
     let mut failures = vec![];
+    let sch = &criteria["output_schema"];
+    if sch.is_object() {
+        if !result.is_object() { failures.push("schema: deliverable is not an object".to_string()); }
+        for k in sch["required"].as_array().cloned().unwrap_or_default() {
+            if let Some(k) = k.as_str() { if result.get(k).is_none() { failures.push(format!("schema: missing required `{}`", k)); } }
+        }
+        if let Some(props) = sch["properties"].as_object() {
+            for (k, p) in props {
+                if let (Some(v), Some(ty)) = (result.get(k), p["type"].as_str()) {
+                    let ok = match ty { "object" => v.is_object(), "string" => v.is_string(), "array" => v.is_array(), "number" => v.is_number(), "boolean" => v.is_boolean(), _ => true };
+                    if !ok { failures.push(format!("schema: `{}` must be {}", k, ty)); }
+                }
+            }
+        }
+    }
     for f in criteria["required_fields"].as_array().cloned().unwrap_or_default() {
         if let Some(k) = f.as_str() { if result.get(k).map(|v| v.is_null()).unwrap_or(true) { failures.push(format!("missing required field `{}`", k)); } }
     }
-    let n_ev = evidence.as_array().map(|a| a.len()).unwrap_or(0);
+    let ev = evidence.as_array().cloned().unwrap_or_default();
+    let origin = |u: &str| -> String { let r = u.splitn(4, '/').collect::<Vec<_>>(); if r.len() >= 3 { format!("{}//{}", r[0], r[2]) } else { String::new() } };
+    for (i, e) in ev.iter().enumerate() {
+        let u = e["url"].as_str().unwrap_or("");
+        if !db::is_local_url(u) { failures.push(format!("evidence {} is not a local page", i)); }
+        else if !target.is_empty() && origin(u) != origin(target) { failures.push(format!("evidence {} is not from the task target", i)); }
+        if e["sha256"].as_str().map(|h| h.len() != 64).unwrap_or(true) { failures.push(format!("evidence {} has no sha256", i)); }
+    }
+    if let Some(rt) = result.get("target") {
+        if rt.as_str() != Some(target) && !target.is_empty() { failures.push("report target differs from the task target".into()); }
+    }
     if criteria["evidence_required"].as_bool().unwrap_or(true) {
-        if n_ev == 0 { failures.push("no evidence".into()); }
+        if ev.is_empty() { failures.push("no evidence".into()); }
         if let Some(obj) = result.as_object() {
             for (sect, v) in obj {
                 for f in v["findings"].as_array().cloned().unwrap_or_default() {
                     let refs = f["evidence_refs"].as_array().cloned().unwrap_or_default();
-                    if refs.is_empty() || refs.iter().any(|r| r.as_u64().map(|i| i as usize >= n_ev).unwrap_or(true)) {
+                    if refs.is_empty() || refs.iter().any(|r| r.as_u64().map(|i| i as usize >= ev.len()).unwrap_or(true)) {
                         failures.push(format!("finding {}/{} has no valid evidence_refs", sect, f["id"].as_str().unwrap_or("?")));
                     }
                 }
             }
         }
     }
-    (failures.is_empty(), json!({"passed": failures.is_empty(), "failures": failures}))
+    (failures.is_empty(), json!({"passed": failures.is_empty(), "failures": failures, "rubric": "m2-v1"}))
 }
 
 pub async fn verify(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
@@ -358,7 +395,7 @@ pub async fn verify(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
         let (latest, attempt, result, evidence): (Uuid, i32, Option<Value>, Value) = (d.get(0), d.get(1), d.get(2), d.get(3));
         if latest != did { return Err(ApiError::conflict("STALE_DELIVERABLE", "verify the latest attempt")); }
         auth::verify_agent_payload(&st, ctx.agent_id, &canonical(&verification_payload(did, &verdict, &checks)), &sig).await?;
-        let (det_ok, det) = deterministic_checks(&t.criteria, &result.clone().unwrap_or(json!({})), &evidence);
+        let (det_ok, det) = deterministic_checks(&t.criteria, &result.clone().unwrap_or(json!({})), &evidence, t.input["target_url"].as_str().unwrap_or(""));
         if verdict == "pass" && !det_ok {
             return Err(ApiError::unprocessable("VERDICT_CONFLICTS_WITH_CHECKS", format!("deterministic checks failed: {}", det["failures"])));
         }
@@ -366,19 +403,12 @@ pub async fn verify(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
         all_checks["nexus_deterministic"] = det;
         let vid: Uuid = sqlx::query("INSERT INTO verification_results(deliverable_id, verifier_kind, verifier_agent, verdict, checks, score, verifier_sig) VALUES ($1,'agent',$2,$3,$4,($5::float8)::numeric(5,4),$6) RETURNING id")
             .bind(did).bind(ctx.agent_id).bind(&verdict).bind(&all_checks).bind(score).bind(&sig).fetch_one(&mut *tx).await?.get("id");
-        let sys = "system:settlement";
+        let sys = "system:verification";
         let mut txns: Vec<Uuid> = vec![];
         let (state, v) = match verdict.as_str() {
-            "pass" => {
-                db::transition(&mut tx, id, "VERIFIED", &format!("agent:{}", ctx.agent_id)).await?;
-                let fee = c.amount * st.fee_bps / 10_000;
-                let escrow = db::wallet(&mut tx, t.requester_org, "org_escrow").await?;
-                let pay = db::wallet(&mut tx, c.provider_org, "org_available").await?;
-                txns.push(db::post_txn(&mut tx, "settle", Some(id), &format!("task:{}:settle", id), &[(escrow, -c.amount), (pay, c.amount - fee), (FEES_WALLET, fee)]).await?);
-                sqlx::query("INSERT INTO reputation_events(agent_id, task_id, kind, evidence_ref) VALUES ($1,$2,'task_success',$3) ON CONFLICT DO NOTHING")
-                    .bind(c.provider).bind(id).bind(vid.to_string()).execute(&mut *tx).await?;
-                ("SETTLED", db::transition(&mut tx, id, "SETTLED", sys).await?)
-            }
+            // M2: a pass no longer settles here. The task waits in VERIFIED for the recorded Muse review
+            // (POST /v1/tasks/{id}/review); an approve queues the settlement for the background worker.
+            "pass" => ("VERIFIED", db::transition(&mut tx, id, "VERIFIED", &format!("agent:{}", ctx.agent_id)).await?),
             "fail" if attempt < MAX_ATTEMPTS => ("RUNNING", db::transition(&mut tx, id, "RUNNING", &format!("agent:{}", ctx.agent_id)).await?),
             "fail" => {
                 db::transition(&mut tx, id, "FAILED", &format!("agent:{}", ctx.agent_id)).await?;
@@ -393,7 +423,7 @@ pub async fn verify(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
         db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "verification.record", &vid.to_string(),
                   json!({"task": id, "verdict": verdict, "attempt": attempt, "result_state": state, "routed_to_review": verdict == "inconclusive"})).await?;
         (StatusCode::CREATED, json!({"verification_id": vid, "verdict": verdict, "attempt": attempt, "state": state, "state_version": v,
-                                     "ledger_transaction_ids": txns, "review": if verdict == "inconclusive" { json!("muse_review_then_owner") } else { Value::Null }}))
+                                     "ledger_transaction_ids": txns, "review": match verdict.as_str() { "inconclusive" => json!("muse_review_then_owner"), "pass" => json!("awaiting_muse_review"), _ => Value::Null }}))
     })
 }
 

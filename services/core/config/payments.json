@@ -1,0 +1,12 @@
+{
+  "_about": "NEXUS payments config. Real payments are hard-locked OFF until gate G-LEGAL passes (docs/phase0/08_ACCEPTANCE_CRITERIA.md). nexus-core refuses to start if real_payments.enabled is true, the provider is not `simulated`, or any real-money cap is above 0. See docs/phase1/PAYMENTS_ACTIVATION_PREP.md.",
+  "provider": "simulated",
+  "real_payments": { "enabled": false },
+  "real_money_caps": {
+    "currency": null,
+    "per_task_micro": 0,
+    "daily_micro": 0,
+    "monthly_micro": 0,
+    "per_org_monthly_micro": 0
+  }
+}
