@@ -1,0 +1,239 @@
+//! Shared state, caller authentication (RFC 9421-subset request signatures for agents, bearer for orgs/root),
+//! and the in-memory rate limiter.
+use crate::canon::{b64_dec, jwk_to_key, sha256_b64, sha256_hex, verify};
+use crate::error::{ApiError, ApiResult};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use ed25519_dalek::SigningKey;
+use sqlx::{PgPool, Row};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+pub struct AppState {
+    pub pool: PgPool,
+    pub root_token_sha: String,
+    pub nexus_key: SigningKey,
+    pub nexus_kid: String,
+    pub fee_bps: i64,
+    pub rl_writes_per_min: usize,
+    pub rl_discovery_per_min: usize,
+    pub rl: Mutex<HashMap<(Uuid, &'static str), VecDeque<Instant>>>,
+}
+
+pub const NEXUS_ORG: Uuid = Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_00f1);
+pub const MINT_WALLET: Uuid = Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_f001);
+pub const FEES_WALLET: Uuid = Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_f002);
+
+#[derive(Clone, Debug)]
+pub struct AgentCtx {
+    pub agent_id: Uuid,
+    pub org_id: Uuid,
+}
+
+/// Who is calling: a signed agent, an org admin (bearer token), or the sandbox root.
+#[derive(Clone, Debug)]
+pub enum Caller {
+    Agent(AgentCtx),
+    Org(Uuid),
+}
+impl Caller {
+    pub fn org(&self) -> Uuid {
+        match self { Caller::Agent(a) => a.org_id, Caller::Org(o) => *o }
+    }
+}
+
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    let v = headers.get("authorization")?.to_str().ok()?;
+    v.strip_prefix("Bearer ").map(|s| s.trim().to_string())
+}
+
+pub fn is_root(st: &AppState, headers: &HeaderMap) -> bool {
+    bearer(headers).map(|t| sha256_hex(t.as_bytes()) == st.root_token_sha).unwrap_or(false)
+}
+
+pub fn require_root(st: &AppState, headers: &HeaderMap) -> ApiResult<()> {
+    if is_root(st, headers) { Ok(()) } else { Err(ApiError::unauth("UNAUTHORIZED", "sandbox root token required")) }
+}
+
+pub async fn bearer_org(st: &AppState, headers: &HeaderMap) -> ApiResult<Uuid> {
+    let t = bearer(headers).ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "bearer token required"))?;
+    let row = sqlx::query("SELECT org_id FROM org_tokens WHERE token_sha256 = $1")
+        .bind(sha256_hex(t.as_bytes()))
+        .fetch_optional(&st.pool)
+        .await?;
+    row.map(|r| r.get::<Uuid, _>("org_id")).ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "unknown token"))
+}
+
+/// Parsed `Signature-Input: sig1=("@method" "@target-uri" "content-digest");created=..;nonce="..";keyid="<agent>:<kid>";alg="ed25519"`
+#[derive(Debug, PartialEq)]
+pub struct SigInput {
+    pub params_raw: String,
+    pub components: Vec<String>,
+    pub created: i64,
+    pub nonce: String,
+    pub keyid: String,
+    pub alg: String,
+}
+
+pub fn parse_sig_input(v: &str) -> Option<SigInput> {
+    let raw = v.strip_prefix("sig1=")?.to_string();
+    let open = raw.find('(')?;
+    let close = raw.find(')')?;
+    let components: Vec<String> = raw[open + 1..close].split_whitespace().map(|c| c.trim_matches('"').to_string()).collect();
+    let (mut created, mut nonce, mut keyid, mut alg) = (None, None, None, None);
+    for p in raw[close + 1..].split(';').filter(|s| !s.is_empty()) {
+        let (k, val) = p.split_once('=')?;
+        let val = val.trim_matches('"').to_string();
+        match k {
+            "created" => created = val.parse::<i64>().ok(),
+            "nonce" => nonce = Some(val),
+            "keyid" => keyid = Some(val),
+            "alg" => alg = Some(val),
+            _ => {}
+        }
+    }
+    Some(SigInput { params_raw: raw, components, created: created?, nonce: nonce?, keyid: keyid?, alg: alg? })
+}
+
+pub const COMPONENTS: [&str; 3] = ["@method", "@target-uri", "content-digest"];
+
+pub fn signature_base(method: &str, target_uri: &str, content_digest: &str, params_raw: &str) -> String {
+    format!(
+        "\"@method\": {}\n\"@target-uri\": {}\n\"content-digest\": {}\n\"@signature-params\": {}",
+        method, target_uri, content_digest, params_raw
+    )
+}
+
+pub fn content_digest(body: &[u8]) -> String {
+    format!("sha-256=:{}:", sha256_b64(body))
+}
+
+/// Verify an agent-signed request. `allow_pending` lets a pending agent prove key control (endpoint verify).
+pub async fn agent(
+    st: &AppState, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8], allow_pending: bool,
+) -> ApiResult<AgentCtx> {
+    let h = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(|s| s.to_string());
+    let si = h("signature-input").and_then(|v| parse_sig_input(&v))
+        .ok_or_else(|| ApiError::unauth("SIGNATURE_REQUIRED", "missing or malformed Signature-Input"))?;
+    if si.components != COMPONENTS || si.alg != "ed25519" {
+        return Err(ApiError::unauth("SIGNATURE_INVALID", "covered components must be @method @target-uri content-digest, alg ed25519"));
+    }
+    let now = chrono::Utc::now().timestamp();
+    if now - si.created > 300 || si.created - now > 60 {
+        return Err(ApiError::unauth("SIGNATURE_STALE", "created outside the 300 s window"));
+    }
+    if si.nonce.len() < 16 || si.nonce.len() > 128 {
+        return Err(ApiError::unauth("SIGNATURE_INVALID", "nonce must be 16-128 chars"));
+    }
+    let cd = h("content-digest").ok_or_else(|| ApiError::unauth("SIGNATURE_INVALID", "missing Content-Digest"))?;
+    if cd != content_digest(body) {
+        return Err(ApiError::unauth("DIGEST_MISMATCH", "Content-Digest does not match body"));
+    }
+    let sig_hdr = h("signature").ok_or_else(|| ApiError::unauth("SIGNATURE_REQUIRED", "missing Signature"))?;
+    let sig = sig_hdr.strip_prefix("sig1=:").and_then(|s| s.strip_suffix(':')).and_then(b64_dec)
+        .ok_or_else(|| ApiError::unauth("SIGNATURE_INVALID", "malformed Signature"))?;
+    let (agent_s, kid) = si.keyid.split_once(':').ok_or_else(|| ApiError::unauth("SIGNATURE_INVALID", "keyid must be <agent_id>:<kid>"))?;
+    let agent_id = Uuid::parse_str(agent_s).map_err(|_| ApiError::unauth("SIGNATURE_INVALID", "bad agent id"))?;
+    let row = sqlx::query(
+        "SELECT a.org_id, a.status AS astatus, c.status AS kstatus, c.public_jwk FROM agents a \
+         JOIN agent_credentials c ON c.agent_id = a.id WHERE a.id = $1 AND c.kid = $2",
+    ).bind(agent_id).bind(kid).fetch_optional(&st.pool).await?
+        .ok_or_else(|| ApiError::unauth("SIGNATURE_INVALID", "unknown key"))?;
+    let kstatus: String = row.get("kstatus");
+    if kstatus == "revoked" {
+        return Err(ApiError::unauth("KEY_REVOKED", "key revoked"));
+    }
+    let astatus: String = row.get("astatus");
+    if astatus != "active" && !(allow_pending && astatus == "pending_verification") {
+        return Err(ApiError::forbidden("AGENT_NOT_ACTIVE", format!("agent status {}", astatus)));
+    }
+    let key = jwk_to_key(&row.get::<serde_json::Value, _>("public_jwk"))
+        .ok_or_else(|| ApiError::unauth("SIGNATURE_INVALID", "stored key unusable"))?;
+    let host = h("host").unwrap_or_default();
+    let target = format!("http://{}{}", host, uri.path_and_query().map(|p| p.as_str()).unwrap_or("/"));
+    let base = signature_base(method.as_str(), &target, &cd, &si.params_raw);
+    if !verify(&key, base.as_bytes(), &sig) {
+        return Err(ApiError::unauth("SIGNATURE_INVALID", "signature does not verify"));
+    }
+    // Replay guard only after a valid signature, so nobody can burn another agent's nonces.
+    let ins = sqlx::query("INSERT INTO request_nonces(agent_id, nonce) VALUES ($1,$2) ON CONFLICT DO NOTHING")
+        .bind(agent_id).bind(&si.nonce).execute(&st.pool).await?;
+    if ins.rows_affected() == 0 {
+        return Err(ApiError::unauth("REPLAY", "nonce already used"));
+    }
+    Ok(AgentCtx { agent_id, org_id: row.get("org_id") })
+}
+
+/// Signed agent, else org bearer.
+pub async fn any_caller(st: &AppState, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) -> ApiResult<Caller> {
+    if headers.contains_key("signature-input") {
+        Ok(Caller::Agent(agent(st, method, uri, headers, body, false).await?))
+    } else {
+        Ok(Caller::Org(bearer_org(st, headers).await?))
+    }
+}
+
+/// Verify a payload signature (b64url Ed25519) against any active key of the agent.
+pub async fn verify_agent_payload(st: &AppState, agent_id: Uuid, msg: &[u8], sig_b64url: &str) -> ApiResult<()> {
+    let sig = crate::canon::b64url_dec(sig_b64url).ok_or_else(|| ApiError::unprocessable("PAYLOAD_SIGNATURE_INVALID", "malformed signature"))?;
+    let rows = sqlx::query("SELECT public_jwk FROM agent_credentials WHERE agent_id = $1 AND status = 'active'")
+        .bind(agent_id).fetch_all(&st.pool).await?;
+    for r in rows {
+        if let Some(k) = jwk_to_key(&r.get::<serde_json::Value, _>("public_jwk")) {
+            if verify(&k, msg, &sig) { return Ok(()); }
+        }
+    }
+    Err(ApiError::unprocessable("PAYLOAD_SIGNATURE_INVALID", "payload signature does not verify"))
+}
+
+impl AppState {
+    /// Sliding one-minute window per agent and bucket. 429 with Retry-After (03 "Rate limits", T-RL-1).
+    pub fn rate(&self, agent: Uuid, bucket: &'static str) -> ApiResult<()> {
+        let limit = if bucket == "discovery" { self.rl_discovery_per_min } else { self.rl_writes_per_min };
+        let mut m = self.rl.lock().unwrap();
+        let q = m.entry((agent, bucket)).or_default();
+        let now = Instant::now();
+        while let Some(t) = q.front() {
+            if now.duration_since(*t) > Duration::from_secs(60) { q.pop_front(); } else { break; }
+        }
+        if q.len() >= limit {
+            let wait = 60 - now.duration_since(*q.front().unwrap()).as_secs().min(59);
+            let mut e = ApiError::new(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED", format!("{} limit {}/min", bucket, limit));
+            e.retry_after = Some(wait);
+            return Err(e);
+        }
+        q.push_back(now);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn parses_signature_input() {
+        let si = parse_sig_input(r#"sig1=("@method" "@target-uri" "content-digest");created=1700000000;nonce="abcdefghijklmnop";keyid="u:k1";alg="ed25519""#).unwrap();
+        assert_eq!(si.components, COMPONENTS);
+        assert_eq!(si.created, 1700000000);
+        assert_eq!(si.keyid, "u:k1");
+    }
+
+    /// T-SIG fixed vector: fixed key + fixed request -> fixed signature (same vector is checked by sim/e2e.mjs).
+    #[test]
+    fn signature_vector() {
+        let k = SigningKey::from_bytes(&[1u8; 32]);
+        let body = br#"{"hello":"nexus"}"#;
+        let cd = content_digest(body);
+        assert_eq!(cd, "sha-256=:Dn/oM9bEbjQ91PhneyK9v0pW31ApGFDnlVkLcNYCaR4=:");
+        let params = r#"("@method" "@target-uri" "content-digest");created=1700000000;nonce="vector-nonce-0001";keyid="00000000-0000-0000-0000-000000000001:k1";alg="ed25519""#;
+        let base = signature_base("POST", "http://127.0.0.1:8080/v1/tasks", &cd, params);
+        let sig = crate::canon::b64url(&k.sign(base.as_bytes()).to_bytes());
+        assert!(crate::canon::verify(&k.verifying_key(), base.as_bytes(), &crate::canon::b64url_dec(&sig).unwrap()));
+        let tampered = signature_base("POST", "http://127.0.0.1:8080/v1/tasks", &content_digest(b"{}"), params);
+        assert!(!crate::canon::verify(&k.verifying_key(), tampered.as_bytes(), &crate::canon::b64url_dec(&sig).unwrap()));
+        println!("VECTOR_SIG={}", sig);
+    }
+}
