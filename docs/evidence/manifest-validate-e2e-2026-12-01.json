@@ -1,0 +1,106 @@
+{
+  "date": "2026-12-01T12:32:57.143Z",
+  "pinned_commit": "ddd4ef8f981a2eb02415e24fea53b82daed8d108",
+  "checks": [
+    {
+      "name": "registered as claimed at the pinned commit",
+      "ok": true
+    },
+    {
+      "name": "invoke refused while only claimed",
+      "ok": true
+    },
+    {
+      "name": "contract test passed on Actions -> tested",
+      "ok": true
+    },
+    {
+      "name": "invocation succeeded; a shipped manifest validates clean",
+      "ok": true
+    },
+    {
+      "name": "invalid manifest gets valid=false with errors (a verdict, not a crash)",
+      "ok": true
+    },
+    {
+      "name": "output bound to pinned commit; capability now executed",
+      "ok": true
+    },
+    {
+      "name": "input with extra field refused before any run",
+      "ok": true
+    },
+    {
+      "name": "non-object manifest refused by the input schema",
+      "ok": true
+    }
+  ],
+  "passed": 8,
+  "total": 8,
+  "evidence": [
+    {
+      "type": "contract_test",
+      "ok": true,
+      "execution_id": "0bcc6364-93d0-4c82-878d-4dbdfd2b99e3",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46647044037",
+      "pinned_commit_sha": "ddd4ef8f981a2eb02415e24fea53b82daed8d108",
+      "at": "2026-12-01T12:32:07.571Z",
+      "error": null
+    },
+    {
+      "type": "invocation",
+      "execution_id": "8123f7a1-2ebb-42a9-833e-0c246d3b80b8",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46647120695",
+      "pinned_commit_sha": "ddd4ef8f981a2eb02415e24fea53b82daed8d108",
+      "at": "2026-12-01T12:32:35.458Z"
+    },
+    {
+      "type": "invocation",
+      "execution_id": "9879f495-4c69-4c19-ba2e-6252c0003477",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46647180750",
+      "pinned_commit_sha": "ddd4ef8f981a2eb02415e24fea53b82daed8d108",
+      "at": "2026-12-01T12:32:57.142Z"
+    }
+  ],
+  "execution": {
+    "execution_id": "8123f7a1-2ebb-42a9-833e-0c246d3b80b8",
+    "capability": "manifest.validate",
+    "purpose": "invocation",
+    "repo": "Ansygroup/nexus",
+    "pinned_commit_sha": "ddd4ef8f981a2eb02415e24fea53b82daed8d108",
+    "started_at": "2026-12-01T12:32:13.905Z",
+    "finished_at": "2026-12-01T12:32:35.458Z",
+    "runtime": "github_actions",
+    "run_id": 46647120695,
+    "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46647120695",
+    "run_commit_sha": "6c98cd2b4557fe8ebbf9d7841f1bbe47f34dec09",
+    "runtime_status": "succeeded",
+    "duration_ms": 20773,
+    "events": [
+      {
+        "name": "provision",
+        "at": "2026-12-01T12:32:13.905Z"
+      },
+      {
+        "name": "prepare",
+        "at": "2026-12-01T12:32:15.511Z"
+      },
+      {
+        "name": "submitted",
+        "at": "2026-12-01T12:32:16.267Z"
+      },
+      {
+        "name": "completed",
+        "at": "2026-12-01T12:32:33.773Z"
+      },
+      {
+        "name": "collected",
+        "at": "2026-12-01T12:32:34.678Z"
+      }
+    ],
+    "ok": true,
+    "error": null,
+    "input_sha256": "d5f15cc71a58415f89f2a557f296f9efb5254bb998dd8bfa37f0754b2d14c6bd",
+    "output_sha256": "08bce273902d7e4433d271c88314f7fd38770854af1e80fd6d4c21c5952ff6c4"
+  }
+}

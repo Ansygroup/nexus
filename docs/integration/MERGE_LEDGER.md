@@ -24,3 +24,11 @@ Remaining work: CI result for the merged tip is recorded in the final report, no
 | PR #7 planner | services/gateway/planner.mjs, MCP run_plan, 12 offline tests | Merged (fast-forward) into integration after green CI |
 | PR #8 second capability | manifest.draft, workflow dispatch by capability, real 2-step plan E2E 9/9 (docs/evidence/plan-2step-e2e-2026-12-01.json) | Merged |
 | PR #9 Rust bridge | services/gateway/rust_registry.mjs (one-way mirror), sim/gateway_bridge.mjs 7/7 in CI | Merged. Limits: gateway keeps run evidence; Rust does not consume it (its own evidence level stays unchanged). Mirror is one-way and file-backed gateway is still the runtime path. |
+
+## 2026-12-01 14:30 additions (PRs #13-#16 on main)
+| Source | Content | Decision |
+|---|---|---|
+| PR #13 analyzer v1.1 | analyzer emits manifest v1.1 (CI commands as data in setup); 16 drafts regenerated offline, 12 validate | Merged (7bfcf7b), CI green |
+| PR #14 ripgrep capability | DispatchRuntime, text.search manifest, third-party-run workflow; ripgrep 14.1.1 pinned sha built and run sandboxed on Actions; real E2E 7/7 (docs/evidence/ripgrep-capability-*.json) | Merged (e148229), CI green |
+| PR #15 evidence to core | gateway pushes tested evidence (test_run) to the Rust core via sandbox evidence/level endpoints; bridge 13/13 in CI. Limit: `executed` not pushed (core has no import endpoint yet) | Merged (3b9465f), CI green |
+| PR #16 planner retry + autoplan | bounded retries on runtime failures only; deterministic goal planning by required-field matching; planner tests 20/20; real autoplan E2E 11/11 on Actions (docs/evidence/) | Merged (b73de6c), CI green |

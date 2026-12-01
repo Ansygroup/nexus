@@ -1,0 +1,18 @@
+{
+  "manifest_version": "1",
+  "project": "nexus-gateway",
+  "commit_sha": "0000000000000000000000000000000000000000",
+  "license": "UNLICENSED",
+  "capabilities": [
+    {
+      "key": "manifest.validate",
+      "description": "Validates a candidate capability manifest against the pinned NEXUS contract schema (capability-manifest.schema.json). Fully offline: no network, no project code is run. Returns the verdict, the error count and the first errors.",
+      "input_schema": { "type": "object", "required": ["manifest"], "additionalProperties": false, "properties": { "manifest": { "type": "object", "description": "the candidate capability manifest" } } },
+      "output_schema": { "type": "object", "required": ["schema_id", "valid", "error_count", "errors"], "properties": { "schema_id": { "type": "string" }, "valid": { "type": "boolean" }, "error_count": { "type": "integer", "minimum": 0 }, "errors": { "type": "array", "maxItems": 20, "items": { "type": "string" } } } },
+      "runtime": { "kinds": ["github_actions"], "gpu": false, "vram_mb": 0, "memory_mb": 256, "region": "any" },
+      "permissions": { "network": "none", "secrets": [], "filesystem": "none" },
+      "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+      "entrypoint": { "kind": "command", "argv": ["node", "services/gateway/capability-entry-validate.mjs"] }
+    }
+  ]
+}

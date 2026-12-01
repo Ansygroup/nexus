@@ -31,6 +31,7 @@ jobs:
           case "$CAP" in
             repo.analyze) ENTRY=services/analyzer/capability-entry.mjs ;;
             manifest.draft) ENTRY=services/analyzer/capability-entry-draft.mjs ;;
+            manifest.validate) ENTRY=services/gateway/capability-entry-validate.mjs ;;
             *) echo "unknown capability"; exit 4 ;;
           esac
           jq -c '.input' .nexus-run/request.json > /tmp/cap/input.json
