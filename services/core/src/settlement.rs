@@ -214,10 +214,11 @@ pub async fn submit_dispute_evidence(st: S, Path(did): Path<Uuid>, m: Method, ur
     idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
         let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
         let status: String = d.get("status");
-        if status != "open" { return Err(ApiError::conflict("DISPUTE_CLOSED", "evidence only while the dispute is open")); }
+        if status != "open" && status != "appealed" { return Err(ApiError::conflict("DISPUTE_CLOSED", "evidence only while the dispute is open or under arbitration")); }
         let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
         if ctx.agent_id != req && Some(ctx.agent_id) != prov { return Err(ApiError::forbidden("NOT_PARTY", "only the requester or the provider can submit evidence")); }
         if d.get::<chrono::DateTime<chrono::Utc>, _>("evidence_deadline_at") < chrono::Utc::now() { return Err(ApiError::conflict("EVIDENCE_CLOSED", "the evidence deadline has passed")); }
+        // (an appeal resets the deadline to a fresh 24h arbitration window, so no special case is needed here)
         let eid: i64 = sqlx::query("INSERT INTO dispute_evidence(dispute_id, submitted_by, kind, body) VALUES ($1,$2,$3,$4) RETURNING id")
             .bind(did).bind(ctx.agent_id).bind(&kind).bind(&evbody).fetch_one(&mut *tx).await?.get(0);
         db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "dispute.evidence", &eid.to_string(), json!({"dispute": did, "kind": kind})).await?;
@@ -236,7 +237,18 @@ pub async fn get_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: H
         if ctx.agent_id != req && Some(ctx.agent_id) != prov { return Err(ApiError::forbidden("NOT_PARTY", "only a party or root can read a dispute")); }
     }
     let ev = sqlx::query("SELECT id, submitted_by, kind, body, created_at FROM dispute_evidence WHERE dispute_id=$1 ORDER BY created_at DESC, id DESC LIMIT 100").bind(did).fetch_all(&st.pool).await?;
+    let ap = sqlx::query("SELECT appealed_by_agent, original_resolution, reason, arbitration_notes, arbitrated_at, created_at FROM dispute_appeals WHERE dispute_id=$1").bind(did).fetch_optional(&st.pool).await?;
+    let appeal = match ap {
+        Some(a) => json!({
+            "appealed_by_agent": a.get::<Uuid, _>("appealed_by_agent"), "original_resolution": a.get::<String, _>("original_resolution"),
+            "reason": a.get::<String, _>("reason"), "arbitration_notes": a.get::<Option<String>, _>("arbitration_notes"),
+            "arbitrated_at": a.get::<Option<chrono::DateTime<chrono::Utc>>, _>("arbitrated_at").map(|t| t.to_rfc3339()),
+            "created_at": a.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+        }),
+        None => Value::Null,
+    };
     Ok(reply(StatusCode::OK, json!({
+        "appeal": appeal,
         "dispute_id": d.get::<Uuid, _>("id"), "task_id": d.get::<Uuid, _>("task_id"), "opened_by_agent": d.get::<Uuid, _>("opened_by_agent"),
         "reason": d.get::<String, _>("reason"), "status": d.get::<String, _>("status"),
         "resolution_notes": d.get::<Option<String>, _>("resolution_notes"),
@@ -281,6 +293,100 @@ pub async fn resolve_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: HeaderMa
             out["state"] = json!(t.state); out["settlement"] = json!("pending");
         }
         db::audit(&mut tx, None, "human", &actor, "dispute.resolve", &did.to_string(), json!({"task": task, "resolution": resolution})).await?;
+        (StatusCode::OK, out)
+    })
+}
+
+// ---------- dispute appeals + arbitration (M3) ----------
+const APPEAL_WINDOW_HOURS: i64 = 48;
+
+/// A party appeals a resolved dispute once, within 48h of resolution. The appeal re-opens the dispute
+/// for arbitration with a fresh 24h evidence window. Money is never reversed silently: an appealed
+/// `settle` puts the still-pending settlement back on hold; an executed refund is final and is only
+/// recorded for arbitration (arbitration can then uphold, never re-charge the client).
+pub async fn appeal_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
+    st.rate(ctx.agent_id, "write")?;
+    let b = jbody(&body)?;
+    let reason = s(&b, "reason")?;
+    if reason.is_empty() || reason.len() > 2000 { return Err(ApiError::bad("BAD_FIELD", "reason 1..2000 chars")); }
+    idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
+        let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let status: String = d.get("status");
+        if status != "resolved_refund" && status != "resolved_settle" { return Err(ApiError::conflict("DISPUTE_NOT_RESOLVED", "only a resolved dispute can be appealed")); }
+        let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
+        if ctx.agent_id != req && Some(ctx.agent_id) != prov { return Err(ApiError::forbidden("NOT_PARTY", "only the requester or the provider can appeal")); }
+        let resolved_at = d.get::<Option<chrono::DateTime<chrono::Utc>>, _>("resolved_at").ok_or_else(ApiError::not_found)?;
+        if resolved_at + chrono::Duration::hours(APPEAL_WINDOW_HOURS) < chrono::Utc::now() { return Err(ApiError::conflict("APPEAL_CLOSED", "the 48h appeal window has passed")); }
+        let aid: Uuid = sqlx::query("INSERT INTO dispute_appeals(dispute_id, appealed_by_agent, original_resolution, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (dispute_id) DO NOTHING RETURNING id")
+            .bind(did).bind(ctx.agent_id).bind(&status).bind(&reason).fetch_optional(&mut *tx).await?
+            .ok_or_else(|| ApiError::conflict("APPEAL_EXISTS", "this dispute was already appealed"))?.get(0);
+        let deadline = chrono::Utc::now() + chrono::Duration::hours(24);
+        sqlx::query("UPDATE disputes SET status='appealed', evidence_deadline_at=$2 WHERE id=$1").bind(did).bind(deadline).execute(&mut *tx).await?;
+        let mut held = false;
+        if status == "resolved_settle" {
+            let task: Uuid = d.get("task_id");
+            held = sqlx::query("UPDATE payment_settlements SET status='cancelled' WHERE task_id=$1 AND status IN ('pending','settlement_pending') RETURNING id")
+                .bind(task).fetch_optional(&mut *tx).await?.is_some();
+        }
+        db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "dispute.appeal", &aid.to_string(), json!({"dispute": did, "original_resolution": status})).await?;
+        (StatusCode::CREATED, json!({"appeal_id": aid, "dispute_id": did, "status": "appealed", "original_resolution": status,
+            "refund_executed_final": status == "resolved_refund", "settlement_held": held, "evidence_deadline_at": deadline.to_rfc3339()}))
+    })
+}
+
+/// Root arbitration of an appealed dispute: the final ruling. `uphold` (or a ruling equal to the original
+/// resolution) restores the original outcome and re-queues a held settlement. `refund` on an appealed
+/// settle executes the real refund path (provider refund, REFUNDED, dispute_lost). An executed refund
+/// can never be reversed: ruling `settle` on an appealed refund is refused (409 REFUND_FINAL).
+pub async fn arbitrate_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let b = jbody(&body)?;
+    let ruling = s(&b, "ruling")?;
+    if !["uphold", "refund", "settle"].contains(&ruling.as_str()) { return Err(ApiError::bad("BAD_FIELD", "ruling must be uphold|refund|settle")); }
+    let reviewer = s(&b, "reviewer")?;
+    let notes = b["notes"].as_str().unwrap_or("").to_string();
+    idem_tx!(st, NEXUS_ORG, h, uri, body, |tx| {
+        let r = sqlx::query("SELECT task_id, status FROM disputes WHERE id=$1 FOR UPDATE").bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let (task, status): (Uuid, String) = (r.get(0), r.get(1));
+        if status != "appealed" { return Err(ApiError::conflict("NOT_APPEALED", "only an appealed dispute can be arbitrated")); }
+        let a = sqlx::query("SELECT id, original_resolution FROM dispute_appeals WHERE dispute_id=$1 FOR UPDATE").bind(did).fetch_one(&mut *tx).await?;
+        let (appeal_id, original): (Uuid, String) = (a.get(0), a.get(1));
+        if ruling == "settle" && original == "resolved_refund" {
+            return Err(ApiError::conflict("REFUND_FINAL", "the refund was already executed; re-charging the client is not supported, only uphold is possible"));
+        }
+        let actor = format!("reviewer:{}", reviewer);
+        let mut out = json!({"dispute_id": did, "task_id": task, "appeal_id": appeal_id, "ruling": ruling});
+        let final_status;
+        if ruling == "refund" && original == "resolved_settle" {
+            // The settlement is still held (cancelled at appeal), so the escrow can go back for real.
+            let c = load_contract(&mut tx, task).await?.ok_or_else(ApiError::not_found)?;
+            let rf = refund_via_provider(&mut tx, task, c.amount, &actor).await?;
+            sqlx::query("INSERT INTO reputation_events(agent_id, task_id, kind, evidence_ref) VALUES ($1,$2,'dispute_lost',$3) ON CONFLICT DO NOTHING")
+                .bind(c.provider).bind(task).bind(did.to_string()).execute(&mut *tx).await?;
+            let v = db::transition(&mut tx, task, "REFUNDED", &actor).await?;
+            sqlx::query("UPDATE payment_settlements SET status='cancelled' WHERE task_id=$1 AND status<>'settled'").bind(task).execute(&mut *tx).await?;
+            final_status = "resolved_refund";
+            out["state"] = json!("REFUNDED"); out["state_version"] = json!(v); out["refund_transaction_id"] = json!(rf);
+        } else {
+            // uphold (or a ruling equal to the original resolution): the original outcome stands.
+            final_status = if original == "resolved_refund" { "resolved_refund" } else { "resolved_settle" };
+            if final_status == "resolved_settle" {
+                let c = load_contract(&mut tx, task).await?.ok_or_else(ApiError::not_found)?;
+                let fee = payments::fee_for(c.amount, st.fee_bps);
+                sqlx::query("INSERT INTO payment_settlements(task_id, amount_micro, fee_micro) VALUES ($1,$2,$3) ON CONFLICT (task_id) DO UPDATE SET status='pending' WHERE payment_settlements.status='cancelled'")
+                    .bind(task).bind(c.amount).bind(fee).execute(&mut *tx).await?;
+                audit_pay(&mut tx, None, &actor, "payment.settlement_queued", &task.to_string(), json!({"task": task, "after": "appeal_upheld"})).await?;
+                out["settlement"] = json!("pending");
+            }
+            out["state"] = json!("unchanged");
+        }
+        sqlx::query("UPDATE disputes SET status=$2 WHERE id=$1").bind(did).bind(final_status).execute(&mut *tx).await?;
+        sqlx::query("UPDATE dispute_appeals SET arbitrated_at=now(), arbitration_notes=$2 WHERE id=$1").bind(appeal_id).bind(&notes).execute(&mut *tx).await?;
+        db::audit(&mut tx, None, "human", &actor, "dispute.arbitrate", &did.to_string(), json!({"task": task, "ruling": ruling, "final": final_status})).await?;
+        out["status"] = json!(final_status);
         (StatusCode::OK, out)
     })
 }

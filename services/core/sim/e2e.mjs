@@ -581,6 +581,65 @@ async function main() {
       && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_won'`)) === 1, `${dp.text} held=${held} ${rs.text} ${fin}`);
   }
   {
+    // Appeal + arbitration (M3): a settled ruling is appealed while the settlement is still pending.
+    const xBefore = await bal(oX.token, oX.avail);
+    const r = await toVerified(x);
+    await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'appeal path' });
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'worker wins round 1' });
+    sql(`UPDATE payment_settlements SET pending_rounds=10 WHERE task_id='${r.task.id}'`); // sandbox knob: keep the provider pending so the appeal is deterministic
+    const apC = await c.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'not a party' });
+    const apB = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'new evidence: the crawl log was truncated' });
+    const gd = await nx.rootCall('GET', `/v1/disputes/${dp.json.dispute_id}`);
+    check('M2-APL-1', 'appeal: non-party refused (403); provider appeals a settled ruling -> appealed, settlement held again, fresh 24h evidence window, appeal recorded',
+      rs.status === 200 && apC.status === 403 && apC.json.code === 'NOT_PARTY' && apB.status === 201
+      && apB.json.status === 'appealed' && apB.json.original_resolution === 'resolved_settle' && apB.json.settlement_held === true && !!apB.json.evidence_deadline_at
+      && sql(`SELECT status FROM payment_settlements WHERE task_id='${r.task.id}'`) === 'cancelled'
+      && gd.json.status === 'appealed' && gd.json.appeal?.appealed_by_agent === b.id, `${rs.text} ${apC.text} ${apB.text} ${gd.text}`);
+    const ap2 = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'me too' });
+    check('M2-APL-2', 'one appeal per dispute (409 APPEAL_EXISTS)', ap2.status === 409 && ap2.json.code === 'APPEAL_EXISTS', ap2.text);
+    const ev = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'artifact', body: 'full page capture attached' });
+    check('M2-APL-3', 'evidence re-opens during arbitration (201)', ev.status === 201, ev.text);
+    const arbC = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: 'mallory' });
+    const arb0 = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: MUSE.reviewer, notes: 'the new evidence flips it' });
+    check('M2-APL-4', 'arbitration is root-only (agent 403); ruling refund on an appealed settle -> real refund, REFUNDED, requester whole, dispute_lost, final resolved_refund',
+      arbC.status === 403 && arb0.status === 200 && arb0.json.state === 'REFUNDED' && arb0.json.status === 'resolved_refund' && !!arb0.json.refund_transaction_id
+      && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_lost'`)) === 1, `${arbC.text} ${arb0.text}`);
+    const apLate = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'again' });
+    check('M2-APL-5', 'an arbitrated dispute cannot be appealed again (409 APPEAL_EXISTS)', apLate.status === 409 && apLate.json.code === 'APPEAL_EXISTS', apLate.text);
+  }
+  {
+    // Appeal of an executed refund: recorded for arbitration, but the money is final; only uphold is possible.
+    const r = await toVerified(x);
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'refund then appeal' });
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer });
+    const ap = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'the work was complete' });
+    check('M2-APL-6', 'appeal of an executed refund is accepted but flagged final (refund_executed_final, no settlement touched)',
+      rs.status === 200 && ap.status === 201 && ap.json.original_resolution === 'resolved_refund' && ap.json.refund_executed_final === true && ap.json.settlement_held === false, `${rs.text} ${ap.text}`);
+    const arbSettle = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'settle', reviewer: MUSE.reviewer });
+    check('M2-APL-7', 'arbitration cannot reverse an executed refund (409 REFUND_FINAL, no settle queued)',
+      arbSettle.status === 409 && arbSettle.json.code === 'REFUND_FINAL' && settleCount(r.task.id) === 0, arbSettle.text);
+    const arbUp = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer, notes: 'refund stands' });
+    check('M2-APL-8', 'uphold closes the appeal: status back to resolved_refund, arbitrated_at recorded',
+      arbUp.status === 200 && arbUp.json.status === 'resolved_refund' && arbUp.json.ruling === 'uphold'
+      && sql(`SELECT arbitrated_at IS NOT NULL FROM dispute_appeals WHERE dispute_id='${dp.json.dispute_id}'`) === 't', arbUp.text);
+  }
+  {
+    // Window and state guards.
+    const r = await toVerified(x);
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'guards' });
+    const apOpen = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too early' });
+    const arbOpen = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer });
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
+    sql(`UPDATE payment_settlements SET status='cancelled', pending_rounds=0 WHERE task_id='${r.task.id}'`); // keep the queued settlement from ever running (determinism for later suites)
+    sql(`UPDATE disputes SET resolved_at = now() - interval '49 hours' WHERE id='${dp.json.dispute_id}'`);
+    const apExp = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too late' });
+    check('M2-APL-9', 'guards: appeal of an open dispute 409 DISPUTE_NOT_RESOLVED, arbitration of a non-appealed dispute 409 NOT_APPEALED, appeal past 48h 409 APPEAL_CLOSED',
+      apOpen.status === 409 && apOpen.json.code === 'DISPUTE_NOT_RESOLVED' && arbOpen.status === 409 && arbOpen.json.code === 'NOT_APPEALED'
+      && rs.status === 200 && apExp.status === 409 && apExp.json.code === 'APPEAL_CLOSED', `${apOpen.text} ${arbOpen.text} ${apExp.text}`);
+  }
+  {
     // Reconciliation against the simulated provider statement file: clean, then tampered (flagged, never fixed).
     const stmt = (await nx.rootCall('GET', '/v1/sandbox/payments/statement')).json;
     const file = path.join(os.tmpdir(), `nexus_sim_statement_${process.pid}.json`);

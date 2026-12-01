@@ -29,7 +29,7 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 8] = [
+const MIGRATIONS: [(&str, &str); 9] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -38,6 +38,7 @@ const MIGRATIONS: [(&str, &str); 8] = [
     ("0006_a2a_agent_cards", include_str!("../migrations/0006_a2a_agent_cards.sql")),
     ("0007_m3_approvals", include_str!("../migrations/0007_m3_approvals.sql")),
     ("0008_m3_dispute_evidence", include_str!("../migrations/0008_m3_dispute_evidence.sql")),
+    ("0009_m3_appeals", include_str!("../migrations/0009_m3_appeals.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -128,6 +129,8 @@ async fn main() {
         .route("/v1/disputes/{dispute_id}/evidence", post(p::submit_dispute_evidence))
         .route("/v1/tasks/{task_id}/settlement", get(p::get_settlement))
         .route("/v1/disputes/{dispute_id}/resolve", post(p::resolve_dispute))
+        .route("/v1/disputes/{dispute_id}/appeal", post(p::appeal_dispute))
+        .route("/v1/disputes/{dispute_id}/arbitrate", post(p::arbitrate_dispute))
         .route("/v1/payments/status", get(p::payments_status))
         .route("/v1/payments/intents", post(p::create_intent))
         .route("/v1/payments/webhooks/simulated", post(p::provider_webhook))
