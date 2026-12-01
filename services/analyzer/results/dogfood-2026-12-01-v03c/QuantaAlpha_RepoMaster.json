@@ -1,11 +1,11 @@
 {
   "report_version": "0.3-ref",
-  "generated_at": "2026-12-01T07:48:22.158Z",
+  "generated_at": "2026-12-01T13:13:03.112Z",
   "project": {
     "full_name": "QuantaAlpha/RepoMaster",
     "html_url": "https://github.com/QuantaAlpha/RepoMaster",
     "default_branch": "main",
-    "pinned_ref": "main",
+    "pinned_ref": "9cf59930102970d61d6eb2f702fd936d3cda7f11",
     "commit_sha": "9cf59930102970d61d6eb2f702fd936d3cda7f11",
     "tree_sha": "f49daa1c2547ace34bdf739a68e92048ac49bb26",
     "repo_id": 1039478079,
@@ -72,7 +72,20 @@
       ]
     }
   ],
-  "capabilities": [],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "Python entry script: launcher.py",
+      "evidence": [
+        {
+          "path": "launcher.py",
+          "blob_sha": "3863819f11491ae4e13fbdcc269517cbdcdf823d",
+          "hint": "python entry script with __main__/CLI parser"
+        }
+      ]
+    }
+  ],
   "readme_claims": [
     {
       "claim": "documents pip install",
@@ -112,21 +125,21 @@
   },
   "trust_summary": {
     "claimed": 1,
-    "detected": 2,
+    "detected": 3,
     "tested": 0,
     "executed": 0,
     "note": "tested/executed stay 0: this engine never runs project code"
   },
   "safety": {
     "code_executed": false,
-    "files_read": 3,
-    "bytes_read": 13051,
+    "files_read": 4,
+    "bytes_read": 35820,
     "api_calls": 3,
     "stored_code_bytes": 0
   },
   "wrapper_suggestion": {
-    "kind": "none",
-    "reason": "no wrappable entry point detected",
+    "kind": "cli_harness",
+    "reason": "CLI entry point detected",
     "trust": "detected",
     "max_listable_trust": "detected",
     "note": "a wrapper is not callable by others until tested"

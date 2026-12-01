@@ -84,7 +84,7 @@ export async function analyze(fullName, ref) {
     const p = t.path; const depth = p.split('/').length;
     const agentish = /(^|\/)(SKILL\.md|agent(-card)?\.json|\.well-known\/agent(-card)?\.json|HARNESS\.md|AGENTS\.md|mcp\.json|server\.json|openapi[^/]*\.(ya?ml|json)|Dockerfile)$/i.test(p);
     if (depth > (agentish ? 4 : 3)) return false;
-    return /(^|\/)(package\.json|pyproject\.toml|requirements[^/]*\.txt|Cargo\.toml|go\.mod|Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|openapi[^/]*\.(ya?ml|json)|swagger[^/]*\.(ya?ml|json)|README(\.md|\.rst)?|setup\.py|setup\.cfg|Makefile|mcp\.json|server\.json|\.nvmrc|SKILL\.md|agent(-card)?\.json|HARNESS\.md|AGENTS\.md)$/i.test(p) || LIC_FILES.test(p) || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p);
+    return /(^|\/)(package\.json|pyproject\.toml|requirements[^/]*\.txt|Cargo\.toml|go\.mod|Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|openapi[^/]*\.(ya?ml|json)|swagger[^/]*\.(ya?ml|json)|README(\.md|\.rst)?|setup\.py|setup\.cfg|Makefile|mcp\.json|server\.json|\.nvmrc|SKILL\.md|agent(-card)?\.json|HARNESS\.md|AGENTS\.md)$/i.test(p) || /(^|\/)(main|__main__|cli|run|app|launcher)\.py$/i.test(p) || LIC_FILES.test(p) || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p);
   }).sort((a, b) => a.path.split('/').length - b.path.split('/').length).slice(0, MAX_FILES);
   const texts = {};
   for (const t of want) { const x = await file(owner, repo, sha, t.path); if (x != null) texts[t.path] = x; }
@@ -114,6 +114,8 @@ export async function analyze(fullName, ref) {
   const pkg = texts['package.json'] && (() => { try { return JSON.parse(texts['package.json']); } catch { return null; } })();
   if (pkg?.bin) cap('cli', 'detected', [ev('package.json', 'bin field')], 'npm bin entry: ' + (typeof pkg.bin === 'string' ? pkg.bin : Object.keys(pkg.bin).join(',')));
   if (/console_scripts|\[project\.scripts\]|\[tool\.poetry\.scripts\]/.test((texts['setup.py'] || '') + (texts['setup.cfg'] || '') + (texts['pyproject.toml'] || ''))) cap('cli', 'detected', [ev(byPath.has('pyproject.toml') ? 'pyproject.toml' : 'setup.py', 'scripts entry')], 'Python console script');
+  const pyEntry = Object.entries(texts).find(([p, t]) => /(^|\/)(main|__main__|cli|run|app|launcher)\.py$/i.test(p) && (/if\s+__name__\s*==\s*['"]__main__['"]/.test(t) || /\b(argparse|click|typer|fire)\b/.test(t)));
+  if (pyEntry && !caps.some((c) => c.kind === 'cli')) cap('cli', 'detected', [ev(pyEntry[0], 'python entry script with __main__/CLI parser')], 'Python entry script: ' + pyEntry[0]);
   if (/^\[\[bin\]\]/m.test(texts['Cargo.toml'] || '') || tree.some((t) => t.path === 'src/main.rs')) cap('cli', 'detected', [ev(byPath.has('src/main.rs') ? 'src/main.rs' : 'Cargo.toml')], 'Rust binary target');
   if (tree.some((t) => /^cmd\/[^/]+\/main\.go$/.test(t.path) || t.path === 'main.go')) cap('cli', 'detected', [ev(tree.find((t) => /^cmd\/[^/]+\/main\.go$/.test(t.path) || t.path === 'main.go').path)], 'Go main package');
   if (frameworks.some((f) => ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'].includes(f.name))) cap('http_service', 'detected', frameworks.filter((f) => ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'].includes(f.name)).flatMap((f) => f.evidence), 'web framework dependency (a framework does not prove an exposed API)');

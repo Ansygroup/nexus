@@ -1,5 +1,47 @@
 {
-  "manifest": null,
+  "manifest": {
+    "manifest_version": "1",
+    "project": "repomaster",
+    "commit_sha": "9cf59930102970d61d6eb2f702fd936d3cda7f11",
+    "license": "UNKNOWN",
+    "capabilities": [
+      {
+        "key": "cli.run",
+        "description": "Runs the command line tool (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "repomaster"
+          ]
+        }
+      }
+    ]
+  },
   "sidecar": {
     "source_report": {
       "full_name": "QuantaAlpha/RepoMaster",
@@ -7,8 +49,8 @@
       "report_version": "0.3-ref"
     },
     "wrapper_suggestion": {
-      "kind": "none",
-      "reason": "no wrappable entry point detected",
+      "kind": "cli_harness",
+      "reason": "CLI entry point detected",
       "trust": "detected",
       "max_listable_trust": "detected",
       "note": "a wrapper is not callable by others until tested"
@@ -21,7 +63,10 @@
       "output_mode": "unknown",
       "output_path": null
     },
-    "notes": []
+    "notes": [
+      "cli.run: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "license unknown: manifest uses UNKNOWN and the project stays private"
+    ]
   },
-  "reason": "no wrappable entry point detected"
+  "reason": null
 }
