@@ -4,14 +4,14 @@ import { Gateway } from '../gateway.mjs'; import { Planner } from '../planner.mj
 let n = 0, f = 0; const t = (name, ok) => { n++; if (!ok) f++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
 const SHA = 'a'.repeat(40);
 const cap = (key, inp, outp) => ({ key, description: key, input_schema: { type: 'object', required: Object.keys(inp), properties: inp }, output_schema: { type: 'object', required: Object.keys(outp), properties: outp }, runtime: { kinds: ['github_actions'] }, permissions: {}, execution_policy: {}, entrypoint: {} });
-const man = { capabilities: [cap('a.fetch', { q: { type: 'string' } }, { text: { type: 'string' } }), cap('b.count', { text: { type: 'string' } }, { n: { type: 'integer' } }), cap('c.lowtrust', { n: { type: 'integer' } }, { ok: { type: 'boolean' } })] };
+const man = { capabilities: [cap('a.fetch', { q: { type: 'string' } }, { text: { type: 'string' } }), cap('b.count', { text: { type: 'string' } }, { n: { type: 'integer' } }), cap('c.lowtrust', { n: { type: 'integer' } }, { ok: { type: 'boolean' } }), cap('d.typed', { code: { type: 'string', pattern: '^[0-9a-f]{40}$' } }, { ok: { type: 'boolean' } }), cap('e.numb', {}, { code: { type: 'integer' } }), cap('f.hasher', { digest: { type: 'string', minLength: 64, maxLength: 64 } }, { ok: { type: 'boolean' } }), cap('g.hash', {}, { hex: { type: 'string', minLength: 64, maxLength: 64 } })] };
 const log = []; let boom = false;
 const rt = { async execute({ capability, commitSha, input }) { log.push(capability); if (boom && capability === 'b.count') return { status: 'failed', events: [] };
-  const output = capability === 'a.fetch' ? { text: 'hello ' + input.q } : capability === 'b.count' ? { n: input.text.length } : { ok: true };
+  const output = capability === 'a.fetch' ? { text: 'hello ' + input.q } : capability === 'b.count' ? { n: input.text.length } : capability === 'e.numb' ? { code: 7 } : capability === 'g.hash' ? { hex: 'a'.repeat(64) } : capability === 'h.hash2' ? { hex2: 'b'.repeat(64) } : { ok: true };
   return { status: 'succeeded', output, meta: { pinned_commit_sha: commitSha }, run_id: 1, run_url: 'https://example.invalid/1', events: [] }; } };
 const gw = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pl-')), runtime: rt });
-gw.register({ manifest: man, repo: 'o/r', commitSha: SHA, examples: { 'a.fetch': [{ input: { q: 'x' } }], 'b.count': [{ input: { text: 'xy' } }] } });
-await gw.verify('a.fetch'); await gw.verify('b.count'); // c.lowtrust stays claimed
+gw.register({ manifest: man, repo: 'o/r', commitSha: SHA, examples: { 'a.fetch': [{ input: { q: 'x' } }], 'b.count': [{ input: { text: 'xy' } }], 'd.typed': [{ input: { code: 'a'.repeat(40) } }], 'e.numb': [{ input: {} }], 'f.hasher': [{ input: { digest: 'a'.repeat(64) } }], 'g.hash': [{ input: {} }] } });
+await gw.verify('a.fetch'); await gw.verify('b.count'); await gw.verify('d.typed'); await gw.verify('e.numb'); await gw.verify('f.hasher'); await gw.verify('g.hash'); // c.lowtrust stays claimed
 const P = new Planner(gw); const chain = [{ id: 's1', capability: 'a.fetch', input: { q: 'world' } }, { id: 's2', capability: 'b.count', input: { text: { $ref: 's1.text' } } }];
 log.length = 0; const r = await P.run(chain);
 t('chain runs in order, ref wired (hello world = 11)', r.ok && r.outputs.s2.n === 11 && log.join() === 'a.fetch,b.count');
@@ -43,4 +43,12 @@ const apr = await P.run(ap.steps); t('autoplan result runs and produces the righ
 t('autoplan refuses when a required field has no verified producer', !P.autoplan({ target: 'a.fetch', provided: {} }).ok);
 t('autoplan refuses an unverified (claimed) target even when its inputs could be produced', !P.autoplan({ target: 'c.lowtrust', provided: {} }).ok);
 t('autoplan unknown target refused', !P.autoplan({ target: 'zzz.none' }).ok);
+// shape-aware producer matching
+t('autoplan refuses a same-named field of the wrong type (d.typed.code string vs e.numb.code integer)', !P.autoplan({ target: 'd.typed', provided: {} }).ok);
+const aph = P.autoplan({ target: 'f.hasher', provided: {} });
+t('autoplan wires a uniquely shape-compatible field (f.hasher.digest <- g.hash.hex)', aph.ok && aph.steps.length === 2 && aph.steps[0].capability === 'g.hash' && aph.steps[1].input.digest.$ref === 's1.hex');
+gw.register({ manifest: { capabilities: [cap('h.hash2', {}, { hex2: { type: 'string', minLength: 64, maxLength: 64 } })] }, repo: 'o/r', commitSha: SHA, examples: { 'h.hash2': [{ input: {} }] } });
+await gw.verify('h.hash2');
+const amb = P.autoplan({ target: 'f.hasher', provided: {} });
+t('autoplan refuses an ambiguous shape match instead of guessing', !amb.ok && /refusing to guess/.test(amb.errors[0]));
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
