@@ -2,8 +2,10 @@
 //! Never clones, never downloads source, never runs anything.
 //!
 //! - `FakeGitHub` (default): answers from local fixture files `<dir>/<owner>/<repo>.json`. Used by every test.
-//! - `LiveGitHub` (cargo feature `live-github` AND `NEXUS_GITHUB_MODE=live`): unauthenticated, read-only GETs to
-//!   api.github.com for ONE optional smoke test. Off by default; no token is ever sent.
+//! - `LiveGitHub` (cargo feature `live-github` AND `NEXUS_GITHUB_MODE=live`): read-only GETs to api.github.com.
+//!   Off by default. Unauthenticated by default (no token is ever sent); when `NEXUS_GITHUB_TOKEN` is set the
+//!   requests carry it as `Authorization: Bearer` purely to raise the anonymous rate limit (e.g. CI runners
+//!   sharing an egress IP). The token is never logged and never sent anywhere but api.github.com.
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -122,7 +124,7 @@ impl GitHubClient for FakeGitHub {
 
 // ---------------------------------------------------------------- live (opt-in smoke only)
 #[cfg(feature = "live-github")]
-pub struct LiveGitHub { pub base: String }
+pub struct LiveGitHub { pub base: String, pub token: Option<String> }
 
 #[cfg(feature = "live-github")]
 impl LiveGitHub {
@@ -130,8 +132,10 @@ impl LiveGitHub {
         let url = format!("{}{}", self.base, path);
         // Honour HTTPS_PROXY/ALL_PROXY (this VM's egress goes through a proxy). Errors never echo the proxy URL.
         let agent = ureq::AgentBuilder::new().try_proxy_from_env(true).build();
-        match agent.get(&url).set("User-Agent", "nexus-core-smoke (read-only)").set("Accept", accept)
-            .timeout(std::time::Duration::from_secs(10)).call() {
+        let mut req = agent.get(&url).set("User-Agent", "nexus-core-smoke (read-only)").set("Accept", accept)
+            .timeout(std::time::Duration::from_secs(10));
+        if let Some(t) = &self.token { req = req.set("Authorization", &format!("Bearer {}", t)); }
+        match req.call() {
             Ok(r) => r.into_string().map_err(|e| GhError::BadResponse(e.to_string())),
             Err(ureq::Error::Status(404, _)) | Err(ureq::Error::Status(422, _)) => Err(GhError::NotFound),
             Err(ureq::Error::Status(code, _)) => Err(GhError::Unavailable(format!("api.github.com answered {}", code))),
@@ -146,13 +150,13 @@ impl GitHubClient for LiveGitHub {
     fn mode(&self) -> &'static str { "live" }
     async fn repo(&self, owner: &str, repo: &str) -> Result<RepoInfo, GhError> {
         let (b, p) = (self.base.clone(), format!("/repos/{}/{}", owner, repo));
-        let me = LiveGitHub { base: b };
+        let me = LiveGitHub { base: b, token: self.token.clone() };
         let t = tokio::task::spawn_blocking(move || me.get(&p, "application/vnd.github+json")).await.map_err(|e| GhError::Unavailable(e.to_string()))??;
         parse_repo(&serde_json::from_str(&t).map_err(|e| GhError::BadResponse(e.to_string()))?)
     }
     async fn resolve_branch(&self, owner: &str, repo: &str, branch: &str) -> Result<String, GhError> {
         let (b, p) = (self.base.clone(), format!("/repos/{}/{}/commits/{}", owner, repo, branch));
-        let me = LiveGitHub { base: b };
+        let me = LiveGitHub { base: b, token: self.token.clone() };
         let t = tokio::task::spawn_blocking(move || me.get(&p, "application/vnd.github.sha")).await.map_err(|e| GhError::Unavailable(e.to_string()))?
             .map_err(|e| if e == GhError::NotFound { GhError::BranchNotFound } else { e })?;
         checked_sha(&t)
@@ -164,7 +168,8 @@ pub fn from_env(mode: &str, fixture_dir: &str) -> Result<Box<dyn GitHubClient>, 
     match mode {
         "fake" => Ok(Box::new(FakeGitHub { dir: fixture_dir.to_string() })),
         #[cfg(feature = "live-github")]
-        "live" => Ok(Box::new(LiveGitHub { base: "https://api.github.com".into() })),
+        "live" => Ok(Box::new(LiveGitHub { base: "https://api.github.com".into(),
+            token: std::env::var("NEXUS_GITHUB_TOKEN").ok().filter(|s| !s.is_empty()) })),
         "live" => Err("NEXUS_GITHUB_MODE=live needs a build with --features live-github".into()),
         other => Err(format!("unknown NEXUS_GITHUB_MODE `{}` (fake|live)", other)),
     }
