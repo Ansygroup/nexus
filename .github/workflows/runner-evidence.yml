@@ -93,6 +93,7 @@ jobs:
           RESULT_OUT: /tmp/wrapper-contract-result.json
         run: |
           set -euo pipefail
+          export IMAGE="$IMG"   # the digest-pinned sandbox image from the negative-test step
           node services/analyzer/wrapper_emit.mjs --manifest capabilities/ripgrep-search/nexus.manifest.json --out wrapper --sha "$SHA" --owner BurntSushi
           find wrapper -type f | sort
           node "wrapper/BurntSushi__ripgrep@${SHA:0:7}/tests/contract.test.mjs"
