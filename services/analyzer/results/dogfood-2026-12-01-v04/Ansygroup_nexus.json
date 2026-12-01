@@ -1,0 +1,566 @@
+{
+  "report_version": "0.4-ref",
+  "generated_at": "2026-12-01T17:50:21.638Z",
+  "project": {
+    "full_name": "Ansygroup/nexus",
+    "html_url": "https://github.com/Ansygroup/nexus",
+    "default_branch": "main",
+    "pinned_ref": "45a39e3e39a7da2960e8f186b086054df6314e97",
+    "commit_sha": "45a39e3e39a7da2960e8f186b086054df6314e97",
+    "tree_sha": "b7409665f037e1bf7f61b819dd7d187dd2ea42e8",
+    "repo_id": 1477182747,
+    "stars": 0,
+    "archived": false,
+    "pushed_at": "2026-12-01T17:42:12Z"
+  },
+  "tree": {
+    "files": 294,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "JavaScript",
+      "bytes": 370601
+    },
+    {
+      "name": "Rust",
+      "bytes": 289473
+    },
+    {
+      "name": "Python",
+      "bytes": 83254
+    },
+    {
+      "name": "Shell",
+      "bytes": 12223
+    }
+  ],
+  "dependencies": {
+    "count": 16,
+    "ecosystems": [
+      "crates"
+    ],
+    "sample": [
+      "axum",
+      "tokio",
+      "sqlx",
+      "serde",
+      "serde_json",
+      "uuid",
+      "chrono",
+      "ed25519-dalek",
+      "p256",
+      "rand",
+      "sha2",
+      "base64"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Axum",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "services/core/Cargo.toml",
+          "blob_sha": "508e5023b19d8ad90708a54006c81484de5fed39",
+          "hint": "dependency: axum"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "tests/e2e/fixtures/container-service/Dockerfile",
+          "blob_sha": "6fc8fd816d6ee736a96c201047e6be96ae395d80"
+        },
+        {
+          "path": "tests/e2e/fixtures/unsafe-project/Dockerfile",
+          "blob_sha": "5fb4d63b333ab8703b29169b5019b56dee1d1cb9"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/capability-run.yml",
+          "blob_sha": "72e4907fd1fee4a1dfbce1895dc65f3512a2fcad"
+        },
+        {
+          "path": ".github/workflows/ci.yml",
+          "blob_sha": "33f4e7179cc856f82ef243eec01ed4f8e34307a1"
+        },
+        {
+          "path": ".github/workflows/third-party-run.yml",
+          "blob_sha": "0d438e8a681a3cc24d167742ba06491252504214"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "services/core/Cargo.toml",
+          "blob_sha": "508e5023b19d8ad90708a54006c81484de5fed39"
+        },
+        {
+          "path": "tests/e2e/fixtures/node-cli/package.json",
+          "blob_sha": "bd39690f0360dc6a514d50752e209a01bf1e9d1b"
+        },
+        {
+          "path": "tests/e2e/fixtures/python-cli/pyproject.toml",
+          "blob_sha": "16a5de0c8513f986f4e8f7f0e053c65b850f922a"
+        },
+        {
+          "path": "tests/e2e/fixtures/rust-cli/Cargo.toml",
+          "blob_sha": "9de9c49346cd27318e2fecef99a305f1061a3d5a"
+        },
+        {
+          "path": "tests/e2e/fixtures/unsafe-project/package.json",
+          "blob_sha": "8168827b2d1a5a81e8e619f7c8298bc307fe2010"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/phase0/tests/a2a_card_test.py",
+          "blob_sha": "ee5d796fe69d6dca80c21c23856198e663f4be43"
+        },
+        {
+          "path": "docs/phase0/tests/schema_test.py",
+          "blob_sha": "93c3926e1c5ddbd1915a19511d847e590043b18f"
+        },
+        {
+          "path": "sandbox/tests/negative_test.py",
+          "blob_sha": "12e607aa0867caa8e895b6822689d4f0b5820049"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/phase0/03_openapi.yaml",
+          "blob_sha": "7b5d1d782369d5c20d1b93285347b8f0505db616"
+        },
+        {
+          "path": "services/analyzer/results/dogfood-2026-12-01-v03c/harsha-iiiv_openapi-mcp-generator.json",
+          "blob_sha": "5d39e20c0a23676a89c7b40a65b8dfed46f4f08b"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "services/core/Cargo.toml",
+          "blob_sha": "508e5023b19d8ad90708a54006c81484de5fed39",
+          "hint": "dependency: axum"
+        }
+      ]
+    },
+    {
+      "kind": "skill_card",
+      "trust": "detected",
+      "note": "4 SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)",
+      "evidence": [
+        {
+          "path": "docs/skills/nexus-broker/SKILL.md",
+          "blob_sha": "9c3548716106ef696191c8471299cbcbe7373483"
+        },
+        {
+          "path": "docs/skills/nexus-requester/SKILL.md",
+          "blob_sha": "e0dccf5c8edf425df8e59694fa1fa94fc5c06196"
+        },
+        {
+          "path": "docs/skills/nexus-verifier/SKILL.md",
+          "blob_sha": "27b1d80a93775d15693366dee85401171d30538b"
+        }
+      ]
+    },
+    {
+      "kind": "openapi_api",
+      "trust": "detected",
+      "note": "OpenAPI/Swagger document present: operations can become tools",
+      "evidence": [
+        {
+          "path": "services/analyzer/results/dogfood-2026-12-01-v03c/harsha-iiiv_openapi-mcp-generator.json",
+          "blob_sha": "5d39e20c0a23676a89c7b40a65b8dfed46f4f08b"
+        },
+        {
+          "path": "services/analyzer/results/dogfood-2026-12-01/harsha-iiiv_openapi-mcp-generator.json",
+          "blob_sha": "b013bea95c50bd5467bf64f0b878d6b39ed78a34"
+        }
+      ]
+    }
+  ],
+  "entry_points": [
+    {
+      "kind": "cli",
+      "command": "nexus-core",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "services/core/src/main.rs",
+          "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+          "hint": "default binary = package name"
+        }
+      ],
+      "note": "cargo default binary (src/main.rs)"
+    }
+  ],
+  "http_routes": {
+    "count": 50,
+    "sample": [
+      {
+        "method": "GET",
+        "path": "/v1/health",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/nexus/key",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sandbox/orgs",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sandbox/credits",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/sandbox/sweep-deadlines",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/policies",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/delegations",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/agents/{agent_id}",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/agents/{agent_id}/reputation",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}/keys/{kid}/revoke",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}/endpoints/{endpoint_id}/verify",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/agents/{agent_id}/capabilities",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/a2a/agent-cards/import",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/a2a/agent-cards/{card_id}",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/a2a/agent-cards/{card_id}/export",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/offers",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/discovery/search",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "POST",
+        "path": "/v1/tasks",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v1/tasks/{task_id}",
+        "evidence": [
+          {
+            "path": "services/core/src/main.rs",
+            "blob_sha": "78460203eb793cd6583ecc6a4f24b75a80de319d",
+            "hint": "axum/actix route"
+          }
+        ]
+      }
+    ],
+    "trust": "detected",
+    "note": "static regex extraction over route-shaped files only; not exhaustive, routes registered dynamically are missed"
+  },
+  "lockfiles": [
+    "services/core/Cargo.lock"
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e9a071cc0aa30d337e2223d24207f980d20e22d9"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e9a071cc0aa30d337e2223d24207f980d20e22d9"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "readme_pipe_to_shell",
+      "severity": "review",
+      "message": "README tells the reader to pipe a download into a shell; never followed",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "tests/e2e/README.md",
+          "blob_sha": "0eb93c33c457edaafd4fe5906b3a51fa413e080a"
+        }
+      ]
+    },
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": []
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": null,
+    "trust": "unknown",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 9,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 18,
+    "bytes_read": 98623,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "http_adapter",
+    "reason": "OpenAPI document gives operations and schemas",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": [
+    {
+      "command": "pip install jsonschema",
+      "source": {
+        "path": ".github/workflows/ci.yml",
+        "blob_sha": "33f4e7179cc856f82ef243eec01ed4f8e34307a1"
+      }
+    },
+    {
+      "command": "cargo test --locked 2>&1 | tee /tmp/cargo-test.log",
+      "source": {
+        "path": ".github/workflows/ci.yml",
+        "blob_sha": "33f4e7179cc856f82ef243eec01ed4f8e34307a1"
+      }
+    },
+    {
+      "command": "cargo build --locked",
+      "source": {
+        "path": ".github/workflows/ci.yml",
+        "blob_sha": "33f4e7179cc856f82ef243eec01ed4f8e34307a1"
+      }
+    },
+    {
+      "command": "pip install jsonschema",
+      "source": {
+        "path": ".github/workflows/ci.yml",
+        "blob_sha": "33f4e7179cc856f82ef243eec01ed4f8e34307a1"
+      }
+    }
+  ]
+}

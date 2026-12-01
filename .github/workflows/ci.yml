@@ -142,6 +142,7 @@ jobs:
           echo "== manifest parity"; python3 services/core/contracts/manifest_parity_test.py || FAILS=$((FAILS+1))
           echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
           echo "== analyzer io detection tests"; node services/analyzer/tests/manifest_io_test.mjs || FAILS=$((FAILS+1))
+          echo "== analyzer engine tests (fixtures, offline)"; node services/analyzer/tests/analyze_test.mjs || FAILS=$((FAILS+1))
           echo "== deps.audit entry tests (fixtures, offline)"; node services/analyzer/tests/deps_entry_test.mjs || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
           echo "== jsonschema parity (node validator vs python verdicts)"; node services/gateway/tests/jsonschema_parity.mjs || FAILS=$((FAILS+1))
