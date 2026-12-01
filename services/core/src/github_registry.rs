@@ -330,7 +330,7 @@ pub async fn request_repin(st: S, Path(project_id): Path<Uuid>, h: HeaderMap, bo
     }
     let payload = json!({"project_id": project_id, "repo": repo, "old_sha": old_sha, "new_head_sha": new_sha,
         "compare_url": repo.as_ref().map(|r| format!("https://github.com/{r}/compare/{old_sha}...{new_sha}"))});
-    let id = crate::approvals::request_approval(&st, Some(org), crate::approvals::REPIN_KIND, payload, "system", "source-check").await?;
+    let id = crate::approvals::request_approval(&st, Some(org), crate::approvals::REPIN_KIND, payload, "root", "source-check").await?;
     Ok(reply(StatusCode::ACCEPTED, json!({"approval_id": id, "action_kind": crate::approvals::REPIN_KIND, "status": "pending", "old_sha": old_sha, "new_head_sha": new_sha})))
 }
 
