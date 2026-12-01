@@ -12,17 +12,22 @@ const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const C1 = 1_000_000;
 
-async function org(name, mint) {
+async function org(name, mint, policy) {
   const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available };
   if (mint) await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
+  if (policy) await nx.orgCall(o.token, 'POST', '/v1/policies', {
+    per_task_max: { currency: 'NXC_SANDBOX', amount_micro: policy[0] },
+    daily_max: { currency: 'NXC_SANDBOX', amount_micro: policy[1] },
+    monthly_max: { currency: 'NXC_SANDBOX', amount_micro: policy[2] },
+  });
   return o;
 }
 
 const site = await startFixtureSite(39711);
 try {
-  const oA = await org('Org SDK-A', 10 * C1);
+  const oA = await org('Org SDK-A', 10 * C1, [5 * C1, 20 * C1, 100 * C1]);
   const oB = await org('Org SDK-B', 0);
   const oC = await org('Org SDK-C', 0);
   const a = await new Agent(nx, { handle: 'sdk-client-a', name: 'SDK Client A' }).register(oA.id, oA.token);
