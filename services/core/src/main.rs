@@ -134,6 +134,7 @@ async fn main() {
         .route("/v1/sandbox/runtime/stats", get(gr::runtime_stats))
         .route("/v1/sandbox/capabilities/{capability_id}/evidence", post(gr::add_evidence))
         .route("/v1/sandbox/capabilities/{capability_id}/evidence/import", post(gr::import_evidence))
+        .route("/v1/sandbox/runtime/isolated-adapters", post(gr::approve_isolated_adapter))
         .route("/v1/sandbox/capabilities/{capability_id}/level", post(gr::set_level))
         .route("/v1/projects/{project_id}/analyze", post(c::analyze_project))
         .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))

@@ -21,7 +21,7 @@ const RUN_URL = 'https://github.com/Ansygroup/nexus/actions/runs/46647180750';
 // Canonical JSON matching the Rust canon::canonical (serde_json: sorted keys, compact).
 const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
 const sign = (privJwk, msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
-const envelope = (id, over = {}) => ({ artifact_sha256: ART, capability_id: id, details: {}, kind: 'executed_run', level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL, ...over });
+const envelope = (id, over = {}) => ({ artifact_sha256: ART, capability_id: id, details: {}, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL, ...over });
 
 async function org(name) {
   const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
@@ -66,9 +66,14 @@ async function main() {
   const plainTested = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: ART });
   check('T-EVIMP-7', 'plain evidence endpoint still accepts tested (unchanged path)', plainTested.status === 201, j(plainTested));
 
+  const env0 = envelope(cap.id);
+  const noAdapter = await imp(cap.id, { ...env0, signature: sign(privJwk, env0) });
+  check('T-EVIMP-8a', 'signed executed evidence is still refused while github_actions is not an approved isolated adapter', noAdapter.status === 409 && noAdapter.json?.code === 'ADAPTER_NOT_APPROVED', j(noAdapter));
+  const ap = await nx.rootCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
+  check('T-EVIMP-8b', 'root approves github_actions as an isolated adapter (audited, deliberate step)', ap.status === 201, j(ap));
   const env = envelope(cap.id);
   const okImp = await imp(cap.id, { ...env, signature: sign(privJwk, env) });
-  check('T-EVIMP-8', 'correctly signed executed evidence at the registered sha is accepted', okImp.status === 201 && okImp.json?.level === 'executed', j(okImp));
+  check('T-EVIMP-8', 'correctly signed executed evidence at the registered sha is accepted (execution row recorded)', okImp.status === 201 && okImp.json?.level === 'executed' && !!okImp.json?.execution_id, j(okImp));
   const lvl = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'executed' });
   check('T-EVIMP-9', 'level rises to executed on imported evidence (runnable=true)', lvl.status === 200 && lvl.json?.evidence_level === 'executed' && lvl.json?.runnable === true, j(lvl));
   const g = await nx.orgCall(A.token, 'GET', `/v1/capabilities/${cap.id}`);

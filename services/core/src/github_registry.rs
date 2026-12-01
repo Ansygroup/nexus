@@ -243,7 +243,6 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
     if level != "tested" && level != "executed" {
         return Err(ApiError::bad("BAD_FIELD", "level must be tested|executed"));
     }
-    let kind = s(&b, "kind")?;
     let sha = s(&b, "pinned_commit_sha")?;
     if sha.len() != 40 || !sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
         return Err(ApiError::bad("BAD_FIELD", "pinned_commit_sha must be 40 lowercase hex"));
@@ -257,9 +256,9 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
     if art.len() != 64 || !art.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
         return Err(ApiError::bad("BAD_FIELD", "artifact_sha256 must be 64 lowercase hex"));
     }
-    let exec = b.get("execution_id").and_then(|v| v.as_str()).map(Uuid::parse_str).transpose().map_err(|_| ApiError::bad("BAD_FIELD", "execution_id"))?;
     let sig = crate::canon::b64url_dec(&s(&b, "signature")?).ok_or_else(|| ApiError::bad("BAD_FIELD", "signature must be base64url"))?;
-    let envelope = json!({"artifact_sha256": art, "capability_id": id, "details": b.get("details").cloned().unwrap_or(json!({})), "kind": kind, "level": level, "pinned_commit_sha": sha, "run_url": run_url});
+    let details = b.get("details").cloned().unwrap_or(json!({}));
+    let envelope = json!({"artifact_sha256": art, "capability_id": id, "details": details, "level": level, "pinned_commit_sha": sha, "run_url": run_url});
     let msg = crate::canon::canonical(&envelope);
     if !st.evidence_import_keys.iter().any(|k| crate::canon::verify(k, &msg, &sig)) {
         return Err(ApiError::unauth("EVIDENCE_UNTRUSTED", "signature does not verify against any configured trusted-runner key; the evidence is refused"));
@@ -270,14 +269,46 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
     if csha != sha {
         return Err(ApiError::conflict("SHA_MISMATCH", format!("evidence pinned to {} but the capability is registered at {}; refused", sha, csha)));
     }
+    // The DB trigger still guards `executed`: it needs a succeeded execution of this capability on an APPROVED
+    // isolated adapter. Importing one therefore requires github_actions to be approved first (approve_isolated_adapter),
+    // and records the external run as a real executions row (adapter github_actions, marked imported in `routing`).
+    let kind = if level == "executed" { "isolated_execution" } else { "test_run" };
     let mut tx = st.pool.begin().await?;
+    let mut exec_id: Option<Uuid> = None;
+    if level == "executed" {
+        let approved = sqlx::query("SELECT 1 FROM isolated_adapters WHERE adapter='github_actions'").fetch_optional(&mut *tx).await?.is_some();
+        if !approved {
+            return Err(ApiError::conflict("ADAPTER_NOT_APPROVED", "github_actions is not an approved isolated runtime; approve it via /v1/sandbox/runtime/isolated-adapters first"));
+        }
+        let req_hash = crate::canon::sha256_hex(&msg);
+        let er = sqlx::query("INSERT INTO executions(org_id, capability_id, adapter, provider_execution_id, idempotency_key, request_hash, input, timeout_seconds, status, result, estimated_cost_micro, routing) VALUES ($1,$2,'github_actions',$3,$4,$5,$6,60,'succeeded',$7,0,$8) RETURNING id")
+            .bind(id_org_helper(&org)).bind(id).bind(run_url.rsplit('/').next().unwrap_or("")).bind(format!("import:{}", &req_hash[..32])).bind(&req_hash).bind(&details).bind(json!({"run_url": run_url})).bind(json!({"imported": true, "run_url": run_url, "pinned_commit_sha": sha}))
+            .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
+        exec_id = Some(er.get("id"));
+    }
     let r = sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,'trusted-runner-import') RETURNING id")
-        .bind(id).bind(org).bind(&level).bind(&kind).bind(exec).bind(&art).bind(b.get("details").cloned().unwrap_or(json!({})))
+        .bind(id).bind(org).bind(&level).bind(kind).bind(exec_id).bind(&art).bind(&details)
         .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
     let eid: Uuid = r.get("id");
-    db::audit(&mut tx, Some(org), "system", "trusted-runner-import", "capability.evidence_import", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind, "pinned_commit_sha": sha, "run_url": run_url})).await?;
+    db::audit(&mut tx, Some(org), "system", "trusted-runner-import", "capability.evidence_import", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind, "pinned_commit_sha": sha, "run_url": run_url, "execution_id": exec_id})).await?;
     tx.commit().await?;
-    Ok(reply(StatusCode::CREATED, json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind, "pinned_commit_sha": sha})))
+    Ok(reply(StatusCode::CREATED, json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind, "pinned_commit_sha": sha, "execution_id": exec_id})))
+}
+
+fn id_org_helper(org: &Uuid) -> Uuid { *org }
+
+/// Root only: approve a runtime adapter as isolated for `executed` evidence (ADR-020). Deliberate, audited step;
+/// the trigger on capability_evidence refuses executed evidence on unapproved adapters.
+pub async fn approve_isolated_adapter(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let b = jbody(&body)?;
+    let adapter = s(&b, "adapter")?;
+    let mut tx = st.pool.begin().await?;
+    sqlx::query("INSERT INTO isolated_adapters(adapter, approved_by) VALUES ($1,'sandbox-root') ON CONFLICT (adapter) DO NOTHING").bind(&adapter).execute(&mut *tx).await.map_err(|e| db_refusal(e, "BAD_FIELD"))?;
+    db::audit(&mut tx, None, "system", "sandbox-root", "runtime.isolated_adapter_approve", &adapter, json!({"adapter": adapter})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::CREATED, json!({"adapter": adapter, "approved": true})))
 }
 
 #[cfg(test)]
@@ -287,11 +318,11 @@ mod tests {
     fn import_envelope_sign_verify() {
         let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
         let other = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
-        let env = json!({"artifact_sha256":"a","capability_id":"c","details":{},"kind":"executed_run","level":"executed","pinned_commit_sha":"b","run_url":"u"});
+        let env = json!({"artifact_sha256":"a","capability_id":"c","details":{},"level":"executed","pinned_commit_sha":"b","run_url":"u"});
         let msg = crate::canon::canonical(&env);
         let sig = crate::canon::b64url_dec(&crate::canon::sign_b64url(&sk, &msg)).unwrap();
         assert!(crate::canon::verify(&sk.verifying_key(), &msg, &sig));
-        let tampered = crate::canon::canonical(&json!({"artifact_sha256":"a","capability_id":"c","details":{},"kind":"executed_run","level":"executed","pinned_commit_sha":"DIFFERENT","run_url":"u"}));
+        let tampered = crate::canon::canonical(&json!({"artifact_sha256":"a","capability_id":"c","details":{},"level":"executed","pinned_commit_sha":"DIFFERENT","run_url":"u"}));
         assert!(!crate::canon::verify(&sk.verifying_key(), &tampered, &sig));
         assert!(!crate::canon::verify(&other.verifying_key(), &msg, &sig));
     }
