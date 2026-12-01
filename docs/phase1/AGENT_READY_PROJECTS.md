@@ -22,3 +22,14 @@ register GitHub ref -> pin SHA -> static analysis (v0.3, no execution) -> draft 
 ## Open items for the owner (non-blocking, defaults chosen)
 - "Pull directly" is read here as: fetch the pinned commit into the isolated runner at run time, not a permanent copy. Default chosen to keep the no-storage rule. Tell me if he wants a cached copy inside NEXUS.
 - Auto-publish threshold: default needs `tested` (automated tests pass in isolation) before other agents can call a capability.
+
+## v0.4+ direction: auto-wrapping (owner, 2026-12-01 08:44)
+The owner wants NEXUS itself to add the layer that turns a project into an agent, automatically, so "ready / not ready" is not the end state. This moves NEXUS from analyzer to agent generator.
+
+Design:
+- The wrapper is generated, not hand-written: from the analysis report NEXUS emits an adapter (entrypoint, input/output mapping, setup steps) plus a capability manifest (`io`, `setup`).
+- The wrapper lives in NEXUS (or a fork/PR branch on the owner's side), never inside the user's source repo, and is pinned to the analyzed commit SHA. The registry still stores references and SHAs only.
+- Generation is static. It never runs project code. Running the wrapper happens only in the isolated runner (v0.5/v0.6), after the negative test and ADR.
+- Trust ladder for a generated wrapper: claimed -> detected (adapter matches code signatures) -> tested (contract test passes in sandbox) -> executed. Only tested+ is callable by other agents or shown in a marketplace.
+- Wrapper kinds by project type: MCP server (libraries/OpenAPI/MCP), CLI harness (CLI tools; stateful, JSON output), HTTP adapter (services), skill (SKILL.md style).
+- Reference: HKUDS/CLI-Anything generates agent-native CLI harnesses for existing software (GUI apps) and has a hub of ready harnesses. Candidate to reuse as a wrapper kind or as prior art; evaluate license and its generation method before depending on it.
