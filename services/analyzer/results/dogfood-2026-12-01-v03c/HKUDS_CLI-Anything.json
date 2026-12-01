@@ -1,0 +1,290 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:54.782Z",
+  "project": {
+    "full_name": "HKUDS/CLI-Anything",
+    "html_url": "https://github.com/HKUDS/CLI-Anything",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "34f519533bc175d2fe287ab8316b0dd99bb9cc43",
+    "tree_sha": "a3035343172e0ec8ae0ce39831b2d15dedeb582a",
+    "repo_id": 1176011916,
+    "stars": 69034,
+    "archived": false,
+    "pushed_at": "2026-11-20T10:05:15Z"
+  },
+  "tree": {
+    "files": 1872,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 11267097
+    },
+    {
+      "name": "C#",
+      "bytes": 177101
+    },
+    {
+      "name": "Shell",
+      "bytes": 68781
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 50834
+    },
+    {
+      "name": "TypeScript",
+      "bytes": 16641
+    },
+    {
+      "name": "Swift",
+      "bytes": 12212
+    }
+  ],
+  "dependencies": {
+    "count": 0,
+    "ecosystems": [],
+    "sample": []
+  },
+  "frameworks": [],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/check-codex-skill.yml",
+          "blob_sha": "829d02bbe788c1851dd422668cf3c84980a4cf88"
+        },
+        {
+          "path": ".github/workflows/check-cursor-plugin.yml",
+          "blob_sha": "408dc15a12dfb77262daaad49b3f96cb4a8600da"
+        },
+        {
+          "path": ".github/workflows/check-root-skills.yml",
+          "blob_sha": "0240172974204859beb64b71f2e9f2a0e054fe1c"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "jumpserver/agent-harness/pyproject.toml",
+          "blob_sha": "f631f5e3d495025cde7bb7cd72391fd0f82103f0"
+        },
+        {
+          "path": "mubu/agent-harness/pyproject.toml",
+          "blob_sha": "09977b5b8e5e4b981daad0523845d81b8ef47c22"
+        },
+        {
+          "path": "n8n/agent-harness/pyproject.toml",
+          "blob_sha": "3f052da1f12c4e9febff8f42b7b4f58b6fe33962"
+        },
+        {
+          "path": "nslogger/agent-harness/pyproject.toml",
+          "blob_sha": "7b959378a48a51c62f6d2c9223638fcbbf1a0629"
+        },
+        {
+          "path": "sketch/agent-harness/package.json",
+          "blob_sha": "9354729e3ba7d19c710c5f7235ebcdded117679d"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/scripts/tests/pr-labeler.test.js",
+          "blob_sha": "6c48a4b210a7ceaf5dde60de9989a602e5f4d94e"
+        },
+        {
+          "path": ".github/scripts/tests/test_update_registry_dates.py",
+          "blob_sha": "a061544f38b4fa02ede1f23a57079eaaaed976c5"
+        },
+        {
+          "path": ".pi-extension/cli-anything/tests/test_extension.test.ts",
+          "blob_sha": "eb3b3006fb7d2062c04fd8b0ec1598767c6437ac"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/hub/openapi.json",
+          "blob_sha": "23a30fbd3f53ce20f4b7615d18f7617a6731a2a4"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "skill_card",
+      "trust": "detected",
+      "note": "151 SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)",
+      "evidence": [
+        {
+          "path": "3MF/agent-harness/cli_anything/threemf/skills/SKILL.md",
+          "blob_sha": "096fea1b7b26e702be2d2fd18d054ae676693477"
+        },
+        {
+          "path": "QGIS/agent-harness/cli_anything/qgis/skills/SKILL.md",
+          "blob_sha": "8df56e8bf0aa4523546f4b13dccf08c6afef2d81"
+        },
+        {
+          "path": "adguardhome/agent-harness/cli_anything/adguardhome/skills/SKILL.md",
+          "blob_sha": "13a9cac7a9fd284da9bc1769e436899d9adcc384"
+        }
+      ]
+    },
+    {
+      "kind": "a2a_agent_card",
+      "trust": "detected",
+      "note": "agent card file present",
+      "evidence": [
+        {
+          "path": "docs/hub/.well-known/agent-card.json",
+          "blob_sha": "3ecad50ade30577f2f7aef7abda0d9328f497b56"
+        },
+        {
+          "path": "docs/hub/.well-known/agent.json",
+          "blob_sha": "9d14c1cefd5f8cd327ae58050c1962ca7ccc54bf"
+        }
+      ]
+    },
+    {
+      "kind": "cli_harness_method",
+      "trust": "detected",
+      "note": "harness-generation method document (CLI-Anything style)",
+      "evidence": [
+        {
+          "path": "browser/agent-harness/HARNESS.md",
+          "blob_sha": "8bd82233b9de0b4c48688270b7b5dcdd6e6837e4"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "8a78b5420911eff5e7cc219bf1ecb2a12b562874"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "8a78b5420911eff5e7cc219bf1ecb2a12b562874"
+        }
+      ]
+    },
+    {
+      "claim": "mentions an HTTP API",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "8a78b5420911eff5e7cc219bf1ecb2a12b562874"
+        }
+      ]
+    },
+    {
+      "claim": "mentions GPU/CUDA",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "8a78b5420911eff5e7cc219bf1ecb2a12b562874"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: DO_SPACES_KEY,DO_SPACES_SECRET,DO_SPACES_BUCKET,DO_SPACES_ENDPOINT)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/deploy-pages.yml",
+          "blob_sha": "8e55a3edc2ddb5b7b9aa40071d4776b1b450d154"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/pr-labeler.yml",
+          "blob_sha": "0214c63e826401beff8674f87ad2840125454657"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "Apache-2.0",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "ee86799f79a1dd41bd82923f4dbf40cfb336684d"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 4,
+    "detected": 7,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 40,
+    "bytes_read": 323929,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "skill_only",
+    "reason": "agent-facing docs exist but no safe adapter can be derived",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": [
+    {
+      "command": "pip install awscli",
+      "source": {
+        "path": ".github/workflows/deploy-pages.yml",
+        "blob_sha": "8e55a3edc2ddb5b7b9aa40071d4776b1b450d154"
+      }
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// NEXUS v0.3c: turn an analyzer report into a DRAFT capability manifest (v1 shape) plus a sidecar.
+// Static only: reads a report JSON, writes JSON. Never runs project code. Every capability is a draft:
+// input/output schemas are generic (unknown), the entrypoint is recorded and never executed in round 1,
+// and nothing here sets an evidence level (the registry starts every capability at `claimed`).
+// Usage: node manifest.mjs report.json > draft.json
+import fs from 'node:fs';
+
+const KIND_MAP = {
+  cli: { key: 'cli.run', desc: 'Runs the command line tool' },
+  http_service: { key: 'http.call', desc: 'Calls the HTTP service' },
+  mcp_server_or_client: { key: 'mcp.call', desc: 'Calls a tool of the MCP server' },
+  openapi_api: { key: 'api.call', desc: 'Calls an operation described by the OpenAPI document' },
+  library: { key: 'library.call', desc: 'Calls a library function' },
+};
+
+export function draftManifest(r) {
+  const sug = r.wrapper_suggestion || { kind: 'none' };
+  const sidecar = { source_report: { full_name: r.project.full_name, commit_sha: r.project.commit_sha, report_version: r.report_version }, wrapper_suggestion: sug, setup: { steps: (r.ci_commands || []).map((c) => ({ command: c.command, from: c.source.path, run_policy: 'isolated_sandbox_only' })) }, io: { input_mode: 'unknown', output_mode: 'unknown', output_path: null }, notes: [] };
+  if (sug.kind === 'not_wrappable' || sug.kind === 'none' || sug.kind === 'skill_only') return { manifest: null, sidecar, reason: sug.kind === 'not_wrappable' ? 'not_wrappable: ' + sug.reasons.join('; ') : sug.kind === 'skill_only' ? 'skill_only: claimed card, no callable capability' : 'no wrappable entry point detected' };
+  const slug = r.project.full_name.split('/')[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'project';
+  const caps = [];
+  for (const c of r.capabilities) {
+    const m = KIND_MAP[c.kind]; if (!m || caps.some((x) => x.key === m.key)) continue;
+    caps.push({
+      key: m.key, description: `${m.desc} (draft, auto-detected, unverified)`.slice(0, 500),
+      input_schema: { type: 'object' },
+      output_schema: { type: 'object' },
+      runtime: { kinds: ['container'], gpu: !!r.runtime?.gpu_likely, vram_mb: r.runtime?.gpu_likely ? 8192 : 0, memory_mb: 512, region: 'any' },
+      permissions: { network: 'none', secrets: [], filesystem: 'scratch' },
+      execution_policy: { max_timeout_seconds: 60, max_cost_micro: 0, idempotent: false },
+      entrypoint: { kind: 'command', argv: [slug] },
+    });
+    sidecar.notes.push(`${m.key}: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted`);
+  }
+  const lic = r.license?.spdx_id;
+  if (!lic) sidecar.notes.push('license unknown: manifest uses UNKNOWN and the project stays private');
+  if (!caps.length) return { manifest: null, sidecar, reason: 'no capability kind maps to a manifest capability' };
+  return { manifest: { manifest_version: '1', project: slug, commit_sha: r.project.commit_sha, license: lic || 'UNKNOWN', capabilities: caps }, sidecar, reason: null };
+}
+
+if (process.argv[1] && process.argv[1].endsWith('manifest.mjs')) {
+  const f = process.argv[2]; if (!f) { console.error('usage: manifest.mjs report.json'); process.exit(2); }
+  console.log(JSON.stringify(draftManifest(JSON.parse(fs.readFileSync(f, 'utf8'))), null, 2));
+}

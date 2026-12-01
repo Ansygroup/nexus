@@ -1,0 +1,290 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:50.213Z",
+  "project": {
+    "full_name": "a2aproject/A2A",
+    "html_url": "https://github.com/a2aproject/A2A",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "34a8c6aa169773f502528ff281a99d2bd34baee4",
+    "tree_sha": "61f641a59e392dc57effc111fbbeb481dbfe3b18",
+    "repo_id": 954873280,
+    "stars": 26763,
+    "archived": false,
+    "pushed_at": "2026-12-01T00:09:51Z"
+  },
+  "tree": {
+    "files": 157,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 26075
+    },
+    {
+      "name": "Shell",
+      "bytes": 21879
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 16275
+    }
+  ],
+  "dependencies": {
+    "count": 11,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "mkdocs-material",
+      "mkdocs-redirects",
+      "a2a-sdk",
+      "mike",
+      "mkdocs-macros-plugin",
+      "click",
+      "sphinx",
+      "furo",
+      "myst-parser",
+      "proto-schema-parser",
+      "tabulate"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Click/Typer CLI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "requirements-docs.txt",
+          "blob_sha": "38503160f0343e7383a0d684edc44a76f436aae7",
+          "hint": "dependency: click"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/check-linked-issues.yml",
+          "blob_sha": "cdef33bc39f71e33f8cc07e966eca15606d2a297"
+        },
+        {
+          "path": ".github/workflows/conventional-commits.yml",
+          "blob_sha": "ae183d560129f2b65b1b3e2691a17f8eb70f4993"
+        },
+        {
+          "path": ".github/workflows/dispatch-a2a-update.yml",
+          "blob_sha": "4181d52989657668a239c6dcce2f8ab7f2a759c7"
+        }
+      ]
+    }
+  ],
+  "capabilities": [],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "d7c621c669e2c2961b9ecff27c79a466680e3084"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "d7c621c669e2c2961b9ecff27c79a466680e3084"
+        }
+      ]
+    },
+    {
+      "claim": "documents npm install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "d7c621c669e2c2961b9ecff27c79a466680e3084"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/check-linked-issues.yml",
+          "blob_sha": "cdef33bc39f71e33f8cc07e966eca15606d2a297"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/conventional-commits.yml",
+          "blob_sha": "ae183d560129f2b65b1b3e2691a17f8eb70f4993"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: A2A_BOT_PAT)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dispatch-a2a-update.yml",
+          "blob_sha": "4181d52989657668a239c6dcce2f8ab7f2a759c7"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: A2A_BOT_PAT)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-notify.yml",
+          "blob_sha": "36c26cdd090b9b4f16ab3e89d1356e16dd7596f2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: A2A_BOT_PAT)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-publish.yml",
+          "blob_sha": "513f5592c64a874135b441ec7a4e17dd5f874186"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/issue-metrics.yml",
+          "blob_sha": "a4e7bfd17f0dcadd8e7b2956c1eec26a19dab0ff"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/links.yaml",
+          "blob_sha": "c01105dd450cb73b8ee008292a6cfd43d632edf4"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/linter.yaml",
+          "blob_sha": "256dfde946c7e91576b7ea97e66029b1aeecc3b9"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: A2A_BOT_PAT)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/release-please.yml",
+          "blob_sha": "c04d65ad64f566fd0bb8285a9a9577d7252e1606"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/stale.yaml",
+          "blob_sha": "fc6d5d09e15c409c3ef00ec48ae01101ca2f32a8"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "Apache-2.0",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "d645695673349e3947e8e5ae42332d0ac3164cd7"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 3,
+    "detected": 2,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 19,
+    "bytes_read": 64327,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "none",
+    "reason": "no wrappable entry point detected",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": [
+    {
+      "command": "uv pip install --system --upgrade -r requirements-docs.txt",
+      "source": {
+        "path": ".github/workflows/links.yaml",
+        "blob_sha": "c01105dd450cb73b8ee008292a6cfd43d632edf4"
+      }
+    }
+  ]
+}

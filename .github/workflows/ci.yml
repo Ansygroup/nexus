@@ -91,3 +91,21 @@ jobs:
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log
             /tmp/nexus-core.log
+
+  analyzer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install jsonschema
+      - name: analyzer + manifest checks (offline, no project code executed)
+        run: |
+          set +e
+          FAILS=0
+          node --check services/analyzer/analyze.mjs || FAILS=$((FAILS+1))
+          node --check services/analyzer/manifest.mjs || FAILS=$((FAILS+1))
+          echo "== manifest parity"; python3 services/core/contracts/manifest_parity_test.py || FAILS=$((FAILS+1))
+          echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
+          echo "failed suites: $FAILS"; exit $FAILS

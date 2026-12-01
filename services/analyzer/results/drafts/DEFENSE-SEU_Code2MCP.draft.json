@@ -1,0 +1,72 @@
+{
+  "manifest": {
+    "manifest_version": "1",
+    "project": "code2mcp",
+    "commit_sha": "81c93f462d5a9b343451a08237e4bcecf7717867",
+    "license": "UNKNOWN",
+    "capabilities": [
+      {
+        "key": "mcp.call",
+        "description": "Calls a tool of the MCP server (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "code2mcp"
+          ]
+        }
+      }
+    ]
+  },
+  "sidecar": {
+    "source_report": {
+      "full_name": "DEFENSE-SEU/Code2MCP",
+      "commit_sha": "81c93f462d5a9b343451a08237e4bcecf7717867",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "mcp_passthrough",
+      "reason": "already MCP-based",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": []
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": [
+      "mcp.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "license unknown: manifest uses UNKNOWN and the project stays private"
+    ]
+  },
+  "reason": null
+}
