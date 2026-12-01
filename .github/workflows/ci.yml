@@ -52,14 +52,16 @@ jobs:
           NEXUS_SERVER_LOG: /tmp/nexus-core.log
           NEXUS_BIN: ${{ github.workspace }}/services/core/target/debug/nexus-core
         run: |
+          set +e
           set -uo pipefail
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           export NEXUS_GITHUB_WEBHOOK_SECRET="whsec-ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           rm -rf /tmp/nexus-gh-fixtures; cp -r fixtures/github /tmp/nexus-gh-fixtures
           export NEXUS_GITHUB_MODE=fake NEXUS_GITHUB_FIXTURES=/tmp/nexus-gh-fixtures
           FAILS=0
-          start() { # $1 = apply migrations, rest = extra env
+          start() { # fresh database each time (E2E T-AUD-1 deliberately corrupts the audit chain); rest = extra env
             pkill -x nexus-core 2>/dev/null || true; sleep 0.5
+            psql -h 127.0.0.1 -U nexus -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS nexus WITH (FORCE)" -c "CREATE DATABASE nexus" >/dev/null || return 1
             local mig=$1; shift
             env NEXUS_APPLY_MIGRATIONS=$mig "$@" ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 &
             for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && return 0; sleep 0.2; done
@@ -67,11 +69,11 @@ jobs:
           }
           start 1 || exit 1
           echo "== E2E (M1+M2)"; node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
-          start 0 NEXUS_RL_WRITES=100000 || exit 1
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
-          start 0 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
+          start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
           echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           pkill -x nexus-core || true
           echo "failed suites: $FAILS"; exit $FAILS
