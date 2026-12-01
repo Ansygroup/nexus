@@ -1,0 +1,107 @@
+name: runner-evidence
+# P2-2: the real trusted-runner evidence path end to end. ripgrep (owner-approved pinned SHA, executed
+# only on ephemeral GitHub-hosted runners per the owner's delegation 2026-12-01) is built with network,
+# run in the NEXUS sandbox (--network none, read-only, non-root, limits), and the result evidence is
+# signed with an ephemeral per-run key and imported into a live core (NEXUS_GITHUB_MODE=live): the
+# capability's trust must rise to `executed` with this run's URL. sandbox/OWNER_APPROVED is a log the
+# owner asked us to keep checked (2026-12-01, via main: "keep it as a log"), never an authority.
+# No secrets, no persisted code, public-repo minutes only.
+run-name: runner-evidence ${{ github.run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      pattern:
+        description: fixed string to search for in the sandbox corpus
+        default: hello
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      SHA: 4649aa9700619f94cf9c66876e9549d83420e16c
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: approval log gate (exact commit; a log, not an authority)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - name: sandbox negative test first
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)" >> "$GITHUB_ENV"
+          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+      - uses: actions/checkout@v4
+        with:
+          repository: BurntSushi/ripgrep
+          ref: 4649aa9700619f94cf9c66876e9549d83420e16c
+          path: third-party-src
+          persist-credentials: false
+      - name: "verify pinned commit, build ripgrep (network to crates.io only)"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/third-party-src"
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          cargo build --release --locked 2>&1 | tail -3
+      - name: run ripgrep in the NEXUS sandbox
+        env:
+          PATTERN: ${{ inputs.pattern }}   # passed via env, never interpolated into a shell command
+        run: |
+          set -euo pipefail
+          python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json "$PATTERN"
+          cat /tmp/third-party-result.json
+      - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
+        run: |
+          node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ed25519');const fs=require('node:fs');fs.writeFileSync('/tmp/runner_pub.json',JSON.stringify([k.publicKey.export({format:'jwk'})]));fs.writeFileSync('/tmp/runner_priv.json',JSON.stringify(k.privateKey.export({format:'jwk'})));"
+      - name: build the core with live GitHub
+        working-directory: services/core
+        run: cargo build --locked --features live-github
+      - name: boot the core (live GitHub mode, trusted runner = this run's ephemeral key)
+        working-directory: services/core
+        run: |
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
+            ../../target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
+      - name: import the signed evidence and verify the trust climb
+        env:
+          NEXUS_RUNNER_PRIV_JWK_FILE: /tmp/runner_priv.json
+          NEXUS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEXUS_RESULT_FILE: /tmp/third-party-result.json
+          NEXUS_MANIFEST: capabilities/ripgrep-search/nexus.manifest.json
+        working-directory: services/core
+        run: |
+          export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
+          node sim/runner_evidence.mjs
+      - name: teardown (dump core log on failure)
+        if: always()
+        run: |
+          if [ -f /tmp/nexus-core.pid ]; then kill "$(cat /tmp/nexus-core.pid)" 2>/dev/null || true; fi
+          if [ "${{ job.status }}" = "failure" ] && [ -f /tmp/nexus-core.log ]; then tail -50 /tmp/nexus-core.log; fi
