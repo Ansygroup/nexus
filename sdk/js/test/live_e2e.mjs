@@ -37,6 +37,9 @@ try {
     const v = await nx.signed(ag, 'POST', `/v1/agents/${ag.id}/endpoints/${ag.endpointId}/verify`, {});
     check('SDK-REG-' + n, `agent ${n} registered and endpoint verified`, v.status === 200, v.text);
   }
+  const cap = await b.addCapability({ key: 'site-analysis', description: 'Website analysis with evidence', inputSchema: { type: 'object', required: ['target_url'] }, outputSchema: { type: 'object', required: ['performance', 'seo'] } });
+  const offer = await b.addOffer(cap.id, 3 * C1);
+  check('SDK-OFFER', 'worker capability + offer registered through the SDK', Boolean(cap.id) && Boolean(offer.id), JSON.stringify(offer).slice(0, 200));
 
   const task = await a.createTask({ targetUrl: site.base, budgetMicro: 5 * C1 });
   check('SDK-CREATE', 'task created through the SDK', Boolean(task.id) && task.state === 'DISCOVERING', JSON.stringify(task).slice(0, 200));

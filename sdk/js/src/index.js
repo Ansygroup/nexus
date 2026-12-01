@@ -202,6 +202,15 @@ export class Agent {
     const payload = { purpose: 'nexus-verification', deliverable_id: deliverableId, verdict, checks };
     return this.req('POST', `/v1/tasks/${taskId}/verifications`, { deliverable_id: deliverableId, verifier_kind: 'agent', verdict, checks, signature: this.key.signB64url(canonical(payload)) });
   }
+  // Declares a capability this agent provides and lists an offer for it.
+  addCapability({ key, description, tags = [], inputSchema, outputSchema, verifierKind = 'agent' }) {
+    return this.req('POST', `/v1/agents/${this.id}/capabilities`, {
+      key, description, tags, input_schema: inputSchema, output_schema: outputSchema, verifier_kind: verifierKind,
+    });
+  }
+  addOffer(capabilityId, priceMicro, pricingModel = 'per_task') {
+    return this.req('POST', '/v1/offers', { capability_id: capabilityId, pricing_model: pricingModel, price: money(priceMicro) });
+  }
   openDispute(taskId, reason) {
     return this.req('POST', `/v1/tasks/${taskId}/disputes`, { reason });
   }
