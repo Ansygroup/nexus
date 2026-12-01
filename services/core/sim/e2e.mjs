@@ -713,13 +713,18 @@ async function main() {
     const nonSandboxWallets = Number(sql("SELECT count(*) FROM wallets WHERE currency<>'NXC_SANDBOX'"));
     check('M2-RP-3', 'no real-money path ran: DB refuses a non-simulated settlement and a non-sandbox wallet; 0 non-sandbox settlements/wallets exist',
       !dbGuard.ok && dbGuard.out.includes('check constraint') && !curGuard.ok && curGuard.out.includes('check constraint') && nonSim === 0 && nonSandboxWallets === 0, `${dbGuard.out.slice(0, 120)} | ${curGuard.out.slice(0, 120)}`);
+    // Quiesce before counting: the background worker settles asynchronously, and the three counts below are
+    // separate psql snapshots - a settle committing between them straddles and flakes (seen as settle 6/7/7).
+    let pendingLeft = 1;
+    for (let i = 0; i < 100 && pendingLeft > 0; i++) { await sleep(200); pendingLeft = Number(sql("SELECT count(*) FROM payment_settlements WHERE status IN ('pending','settlement_pending')")); }
     const refundTx = Number(sql("SELECT count(*) FROM transactions WHERE kind='refund'"));
     const refundAud = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.refund'"));
     const settled = Number(sql("SELECT count(*) FROM payment_settlements WHERE status='settled'"));
     const capAud = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.capture' AND details->>'status'='settled'"));
     const settleTx = Number(sql("SELECT count(*) FROM transactions WHERE kind='settle'"));
+    const diverge = sqlTry("SELECT id || ':' || status FROM payment_settlements WHERE ledger_txn IS NOT NULL AND status<>'settled'");
     check('M2-AUD-1', 'every payment-path call is audited: refund txns = payment.refund audits; settled settlements = settled capture audits = settle txns',
-      refundTx > 0 && refundTx === refundAud && settled === capAud && settled === settleTx, `refund ${refundTx}/${refundAud} settle ${settled}/${capAud}/${settleTx}`);
+      pendingLeft === 0 && refundTx > 0 && refundTx === refundAud && settled === capAud && settled === settleTx, `pendingLeft=${pendingLeft} refund ${refundTx}/${refundAud} settle ${settled}/${capAud}/${settleTx} diverge=${diverge.out}`);
   }
   }
 
