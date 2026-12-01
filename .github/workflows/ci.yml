@@ -22,6 +22,7 @@ jobs:
           --health-timeout 5s --health-retries 10
     defaults:
       run:
+        shell: bash
         working-directory: services/core
     env:
       # Sandbox credits only. Real payments stay hard-locked OFF.

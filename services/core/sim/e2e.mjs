@@ -381,7 +381,8 @@ async function main() {
          INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) SELECT id,'${oM.avail}',-4000000 FROM transactions WHERE idempotency_key='backdated-${oM.id}';
          INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) SELECT id,'${oM.escrow}',4000000 FROM transactions WHERE idempotency_key='backdated-${oM.id}'; COMMIT;`);
     const tm = await mm.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1 }));
-    check('T-POL-3', 'monthly cap: 4 reserved earlier this month + 5 > 8 -> 403 BUDGET_EXCEEDED (daily 5 alone would pass)', sameMonth && tm.status === 403 && tm.json.code === 'BUDGET_EXCEEDED' && tm.json.detail.includes('monthly'), `${sameMonth} ${tm.text}`);
+    if (!sameMonth) { console.log('SKIP [T-POL-3] first day of the UTC month: no "earlier this month, not today" window exists; not counted as pass or fail'); }
+    else check('T-POL-3', 'monthly cap: 4 reserved earlier this month + 5 > 8 -> 403 BUDGET_EXCEEDED (daily 5 alone would pass)', tm.status === 403 && tm.json.code === 'BUDGET_EXCEEDED' && tm.json.detail.includes('monthly'), `${sameMonth} ${tm.text}`);
     const oL = await org('Org L (allowlist)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1, { allowed_capabilities: ['translation'] }] });
     const l = await agent(oL, 'agent-l', 'Client L');
     const tl = await l.call('POST', '/v1/tasks', A.taskBody(target));
