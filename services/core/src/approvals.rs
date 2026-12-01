@@ -26,7 +26,10 @@ pub async fn request_approval(st: &AppState, org: Option<Uuid>, kind: &str, payl
     let mut tx = st.pool.begin().await?;
     let id: Uuid = sqlx::query("INSERT INTO approvals(org_id, action_kind, action_payload, requested_by_type, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id")
         .bind(org).bind(kind).bind(&payload).bind(by_type).bind(by).fetch_one(&mut *tx).await?.get(0);
-    db::audit(&mut tx, org, by_type, by, "approval.request", &id.to_string(), json!({"action_kind": kind, "payload": payload})).await?;
+    // approvals.requested_by_type allows agent|root while audit_logs.actor_type allows agent|human|system:
+    // a root-filed request audits as the system acting with root authority (e.g. the automated source check).
+    let audit_type = if by_type == "root" { "system" } else { by_type };
+    db::audit(&mut tx, org, audit_type, by, "approval.request", &id.to_string(), json!({"action_kind": kind, "payload": payload})).await?;
     tx.commit().await?;
     Ok(id)
 }
