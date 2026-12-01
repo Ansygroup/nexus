@@ -3,9 +3,9 @@
 // run evidence (Actions runs). The core validates every mirrored manifest with its own rules, so a manifest the core would reject
 // never reaches its catalogue. Nothing is fetched or executed by either side.
 export class RustRegistry {
-  constructor({ base, orgToken }) { this.base = base; this.token = orgToken; }
-  async call(method, path, body) {
-    const r = await fetch(this.base + path, { method, headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json', 'idempotency-key': 'gw-' + crypto.randomUUID() }, body: body ? JSON.stringify(body) : undefined });
+  constructor({ base, orgToken, rootToken }) { this.base = base; this.token = orgToken; this.root = rootToken; }
+  async call(method, path, body, asRoot = false) {
+    const r = await fetch(this.base + path, { method, headers: { authorization: `Bearer ${asRoot ? this.root : this.token}`, 'content-type': 'application/json', 'idempotency-key': 'gw-' + crypto.randomUUID() }, body: body ? JSON.stringify(body) : undefined });
     const text = await r.text(); let json = null; try { json = JSON.parse(text); } catch { /* */ }
     return { status: r.status, json, text };
   }
@@ -26,4 +26,22 @@ export class RustRegistry {
     return results;
   }
   async list() { return (await this.call('GET', '/v1/capabilities')).json?.items ?? []; }
+  // Push gateway evidence the core can verify structurally. The core keeps its own rules: a level only rises with a stored evidence record.
+  // Only `tested` is pushed (kind test_run, artifact = sha256 of the gateway evidence record). `executed` is NOT pushed: the core only accepts it for
+  // an execution row of its own on an isolated adapter, and has no import for externally executed runs. That gap is reported, not faked.
+  async pushEvidence(gw) {
+    if (!this.root) throw new Error('rootToken required (sandbox root stand-in for NEXUS test runners)');
+    const out = []; const items = await this.list();
+    for (const it of items) {
+      let c; try { c = gw.describe(it.key); } catch { continue; }
+      if (c.commit_sha !== it.commit_sha) continue;
+      const ev = c.evidence.find((e) => e.type === 'contract_test' && e.ok && e.pinned_commit_sha === c.commit_sha);
+      if (!ev || it.evidence_level === 'tested' || it.evidence_level === 'executed') { out.push({ key: it.key, pushed: false, reason: ev ? 'already at or above tested' : 'no passing contract test in gateway' }); continue; }
+      const art = crypto.createHash('sha256').update(JSON.stringify(ev)).digest('hex');
+      const a = await this.call('POST', `/v1/sandbox/capabilities/${it.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: art, details: { run_url: ev.run_url ?? null, pinned_commit_sha: ev.pinned_commit_sha, gateway_execution_id: ev.execution_id ?? null } }, true);
+      const l = a.status === 201 ? await this.call('POST', `/v1/sandbox/capabilities/${it.id}/level`, { level: 'tested' }, true) : null;
+      out.push({ key: it.key, pushed: a.status === 201 && l?.status === 200, evidence_status: a.status, level_status: l?.status ?? null, error: a.status === 201 && l?.status === 200 ? null : (a.status !== 201 ? a.text : l.text).slice(0, 300) });
+    }
+    return out;
+  }
 }

@@ -8,7 +8,7 @@ const man = (d) => JSON.parse(fs.readFileSync(new URL(`../../../capabilities/${d
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 const SHA1 = '1'.repeat(39) + 'a', SHA2 = '2'.repeat(39) + 'b';
 const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: 'gw-bridge-' + crypto.randomBytes(3).toString('hex') });
-const rr = new RustRegistry({ base: process.env.NEXUS_BASE || 'http://127.0.0.1:18080', orgToken: o.json.dev_token });
+const rr = new RustRegistry({ base: process.env.NEXUS_BASE || 'http://127.0.0.1:18080', orgToken: o.json.dev_token, rootToken: process.env.NEXUS_ROOT_TOKEN });
 const gw = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'gwb-')), runtime: null });
 gw.register({ manifest: man('repo-analyze'), repo: 'Ansygroup/nexus', commitSha: SHA1 }); gw.register({ manifest: man('manifest-draft'), repo: 'Ansygroup/nexus', commitSha: SHA1 });
 let r = await rr.sync(gw);
@@ -25,4 +25,17 @@ check('new commit becomes a new version; old version keeps its commit', r.every(
 const bad = man('repo-analyze'); bad.capabilities[0].permissions = { network: 'open', secrets: ['X'] };
 const gw2 = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'gwb2-')), runtime: null }); gw2.register({ manifest: bad, repo: 'Ansygroup/evil', commitSha: SHA1 });
 r = await rr.sync(gw2); check('Rust refuses a manifest asking for open network + secrets (defence in depth beyond the gateway)', !r[0].ok && /POLICY|INVALID/.test(r[0].error || ''), JSON.stringify(r));
+// ---- evidence push (gateway evidence here is a labeled FAKE runtime result; the real runs are in docs/evidence)
+const A = items2.find((c) => c.key === 'repo.analyze' && c.commit_sha === SHA1);
+const none = await rr.call('POST', `/v1/sandbox/capabilities/${A.id}/level`, { level: 'tested' }, true);
+check('core refuses raising to tested without a stored evidence record', none.status === 409, none.text);
+let pe = await rr.pushEvidence(gw); check('no passing contract test in gateway -> nothing pushed', pe.every((x) => !x.pushed), JSON.stringify(pe));
+const cA = gw.describe('repo.analyze'); cA.commit_sha = SHA1; cA.evidence.push({ type: 'contract_test', ok: true, execution_id: 'fake-exec-1', run_url: 'https://example.invalid/fake-run', pinned_commit_sha: SHA1, at: new Date().toISOString() });
+gw.describe('manifest.draft').commit_sha = SHA1;
+pe = await rr.pushEvidence(gw); const pa = pe.find((x) => x.key === 'repo.analyze');
+check('passing contract test pushed as tested evidence, core raised the level', pa?.pushed === true, JSON.stringify(pe));
+const after = (await rr.list()).find((c) => c.id === A.id); check('core catalogue shows tested, still not runnable', after.evidence_level === 'tested' && after.runnable === false, JSON.stringify([after.evidence_level, after.runnable]));
+pe = await rr.pushEvidence(gw); check('second push is a no-op (already at tested)', pe.find((x) => x.key === 'repo.analyze')?.pushed === false);
+const ex = await rr.call('POST', `/v1/sandbox/capabilities/${A.id}/evidence`, { level: 'executed', kind: 'isolated_execution', execution_id: crypto.randomUUID(), artifact_sha256: 'a'.repeat(64) }, true);
+check('core refuses executed evidence without its own isolated execution (no way to fake it from the gateway)', ex.status >= 400, ex.text);
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
