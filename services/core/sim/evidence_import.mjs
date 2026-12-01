@@ -46,7 +46,8 @@ async function main() {
     process.exit(n ? 1 : 0);
   }
 
-  const privJwk = JSON.parse(fs.readFileSync(process.env.NEXUS_EVIDENCE_IMPORT_PRIV_JWK, 'utf8'));
+  const privJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK || 'null');
+  if (!privJwk) { console.error('NEXUS_RUNNER_PRIV_JWK (private JWK JSON, env only) is required'); process.exit(2); }
   const otherJwk = crypto.generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
 
   const noSig = await imp(cap.id, envelope(cap.id));
@@ -78,6 +79,20 @@ async function main() {
   check('T-EVIMP-9', 'level rises to executed on imported evidence (runnable=true)', lvl.status === 200 && lvl.json?.evidence_level === 'executed' && lvl.json?.runnable === true, j(lvl));
   const g = await nx.orgCall(A.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('T-EVIMP-10', 'capability now reads executed', g.status === 200 && g.json?.evidence_level === 'executed', j(g));
+
+  // ---- the gateway's own wiring: RustRegistry.pushExecuted signs and imports a gateway invocation record
+  const { RustRegistry } = await import('../../gateway/rust_registry.mjs');
+  const rr = new RustRegistry({ base: BASE, orgToken: A.token, rootToken: process.env.NEXUS_ROOT_TOKEN });
+  const cap2 = an.json.capabilities.find((c) => c.key === 'text.sha256');
+  const invEv = { type: 'invocation', execution_id: 'bridge-inv-1', run_url: RUN_URL, pinned_commit_sha: SHA, at: new Date().toISOString() };
+  const gwStub = { describe: (k) => { if (k !== 'text.sha256') throw new Error('unknown'); return { key: k, commit_sha: SHA, level: 'executed', evidence: [invEv] }; } };
+  const pe = await rr.pushExecuted(gwStub);
+  const peSha = pe.find((x) => x.key === 'text.sha256');
+  check('T-EVIMP-11', 'RustRegistry.pushExecuted imports signed executed evidence for an invoked capability', peSha?.pushed === true, JSON.stringify(pe));
+  const g2 = await nx.orgCall(A.token, 'GET', `/v1/capabilities/${cap2.id}`);
+  check('T-EVIMP-12', 'core catalogue reads executed (runnable) via the gateway-signed push', g2.status === 200 && g2.json?.evidence_level === 'executed' && g2.json?.runnable === true, j(g2));
+  const pe2 = await rr.pushExecuted(gwStub);
+  check('T-EVIMP-13', 'second pushExecuted is a no-op (already executed in core)', pe2.find((x) => x.key === 'text.sha256')?.pushed === false, JSON.stringify(pe2));
 
   const n = results.filter((x) => !x.ok).length;
   console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);

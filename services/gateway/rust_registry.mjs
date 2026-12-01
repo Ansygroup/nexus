@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+// Canonical JSON matching the core's canon::canonical (serde_json: sorted keys, compact) — the signed envelope bytes.
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 // One-way mirror: gateway registry -> Rust/Postgres core (/v1/projects + /analyze with a caller-supplied manifest).
 // The core stays the source of truth for tenancy, audit and its own validator; the gateway stays the source of truth for
 // run evidence (Actions runs). The core validates every mirrored manifest with its own rules, so a manifest the core would reject
@@ -28,8 +30,8 @@ export class RustRegistry {
   }
   async list() { return (await this.call('GET', '/v1/capabilities')).json?.items ?? []; }
   // Push gateway evidence the core can verify structurally. The core keeps its own rules: a level only rises with a stored evidence record.
-  // Only `tested` is pushed (kind test_run, artifact = sha256 of the gateway evidence record). `executed` is NOT pushed: the core only accepts it for
-  // an execution row of its own on an isolated adapter, and has no import for externally executed runs. That gap is reported, not faked.
+  // `tested` is pushed as test_run (artifact = sha256 of the gateway evidence record). `executed` goes only through the signed
+  // import endpoint (pushExecuted below): the core refuses unsigned executed evidence outright.
   async pushEvidence(gw) {
     if (!this.root) throw new Error('rootToken required (sandbox root stand-in for NEXUS test runners)');
     const out = []; const items = await this.list();
@@ -42,6 +44,33 @@ export class RustRegistry {
       const a = await this.call('POST', `/v1/sandbox/capabilities/${it.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: art, details: { run_url: ev.run_url ?? null, pinned_commit_sha: ev.pinned_commit_sha, gateway_execution_id: ev.execution_id ?? null } }, true);
       const l = a.status === 201 ? await this.call('POST', `/v1/sandbox/capabilities/${it.id}/level`, { level: 'tested' }, true) : null;
       out.push({ key: it.key, pushed: a.status === 201 && l?.status === 200, evidence_status: a.status, level_status: l?.status ?? null, error: a.status === 201 && l?.status === 200 ? null : (a.status !== 201 ? a.text : l.text).slice(0, 300) });
+    }
+    return out;
+  }
+  // Push `executed` for capabilities the gateway has really invoked, through the core's signed import endpoint.
+  // The envelope {artifact_sha256, capability_id, details, level, pinned_commit_sha, run_url} is Ed25519-signed with the
+  // runner key (NEXUS_RUNNER_PRIV_JWK env, a JWK JSON string; never logged, never written to a file). The core verifies
+  // the signature against its configured public keys, checks the pinned commit, records the Actions run as a real
+  // executions row and only then stores executed evidence. Without a signing key this is a reported no-op, not a fake.
+  async pushExecuted(gw) {
+    if (!this.root) throw new Error('rootToken required (sandbox root stand-in for NEXUS test runners)');
+    const jwk = process.env.NEXUS_RUNNER_PRIV_JWK ? JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK) : null;
+    if (!jwk) return [{ pushed: false, reason: 'no runner signing key in env (NEXUS_RUNNER_PRIV_JWK); executed evidence is not pushed without it' }];
+    const key = crypto.createPrivateKey({ key: jwk, format: 'jwk' });
+    const out = []; const items = await this.list();
+    for (const it of items) {
+      let c; try { c = gw.describe(it.key); } catch { continue; }
+      if (c.commit_sha !== it.commit_sha) continue;
+      if (it.evidence_level === 'executed') { out.push({ key: it.key, pushed: false, reason: 'already executed in core' }); continue; }
+      if (c.level !== 'executed') { out.push({ key: it.key, pushed: false, reason: `gateway level is ${c.level}` }); continue; }
+      const ev = c.evidence.find((e) => e.type === 'invocation' && e.pinned_commit_sha === c.commit_sha && e.run_url);
+      if (!ev) { out.push({ key: it.key, pushed: false, reason: 'no invocation evidence at the pinned commit' }); continue; }
+      const art = crypto.createHash('sha256').update(JSON.stringify(ev)).digest('hex');
+      const envelope = { artifact_sha256: art, capability_id: it.id, details: { gateway_execution_id: ev.execution_id ?? null }, level: 'executed', pinned_commit_sha: c.commit_sha, run_url: ev.run_url };
+      const signature = crypto.sign(null, Buffer.from(canon(envelope)), key).toString('base64url');
+      const a = await this.call('POST', `/v1/sandbox/capabilities/${it.id}/evidence/import`, { ...envelope, signature }, true);
+      const l = a.status === 201 ? await this.call('POST', `/v1/sandbox/capabilities/${it.id}/level`, { level: 'executed' }, true) : null;
+      out.push({ key: it.key, pushed: a.status === 201 && l?.status === 200, import_status: a.status, level_status: l?.status ?? null, error: a.status === 201 && l?.status === 200 ? null : (a.status !== 201 ? a.text : l.text).slice(0, 300) });
     }
     return out;
   }
