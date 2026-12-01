@@ -33,7 +33,9 @@ for (const d of uniq) { const e = byEco.get(d.ecosystem) || { kind: d.ecosystem,
 const ecosystems = [...byEco.values()].sort((a, b) => a.kind.localeCompare(b.kind)).map((e) => {
   const dirs = [...e.manifests].map((m) => m.split('/').slice(0, -1).join('/'));
   const lock = lockfiles.find((l) => LOCK_BY_ECO[e.kind]?.test(l) && dirs.some((d) => l.startsWith(d ? d + '/' : ''))) || null;
-  return { kind: e.kind, manifests: [...e.manifests].sort(), dependency_count: e.dependency_count, lockfile: lock };
+  const row = { kind: e.kind, manifests: [...e.manifests].sort(), dependency_count: e.dependency_count };
+  if (lock) row.lockfile = lock; // optional in the output schema: omitted, never null
+  return row;
 });
 const out = {
   repo: input.repo, commit_sha: sha,
