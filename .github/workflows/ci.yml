@@ -1,0 +1,68 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        working-directory: services/core
+    env:
+      # Sandbox credits only. Real payments stay hard-locked OFF.
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      PSQL: psql
+      PGPASSWORD: nexus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: cargo test
+        run: cargo test --locked 2>&1 | tee /tmp/cargo-test.log
+      - name: build
+        run: cargo build --locked
+      - name: run server
+        run: |
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_SERVER_LOG=/tmp/nexus-core.log
+          ./target/debug/nexus-core > "$NEXUS_SERVER_LOG" 2>&1 &
+          for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && break; sleep 0.2; done
+          curl -sf http://127.0.0.1:18080/v1/health
+      - name: E2E (M1+M2)
+        env:
+          NEXUS_SERVER_LOG: /tmp/nexus-core.log
+          NEXUS_BIN: ${{ github.workspace }}/services/core/target/debug/nexus-core
+        run: node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log
+      - name: upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            /tmp/cargo-test.log
+            /tmp/e2e.log
+            /tmp/nexus-core.log
