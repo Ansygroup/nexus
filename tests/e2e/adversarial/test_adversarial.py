@@ -14,6 +14,7 @@ import copy, json, os, pathlib, re, shutil, subprocess, sys, tempfile, unittest
 
 E2E = pathlib.Path(__file__).resolve().parent.parent
 ROOT = E2E.parent.parent
+STG = tempfile.mkdtemp(); os.environ['NEXUS_SANDBOX_STAGING'] = STG   # runner only mounts dirs under staging
 sys.path.insert(0, str(E2E)); sys.path.insert(0, str(ROOT / "sandbox"))
 import fxlib, runner  # noqa: E402
 from jsonschema import Draft202012Validator  # noqa: E402
@@ -44,7 +45,7 @@ class RunnerBase(unittest.TestCase):
     def setUp(self):
         self._orig = runner.allowed_images
         runner.allowed_images = lambda: {IMG}
-        self.code = tempfile.mkdtemp()
+        self.code = tempfile.mkdtemp(dir=STG)
     def tearDown(self):
         runner.allowed_images = self._orig
     def cmd(self, **kw):
@@ -100,7 +101,7 @@ class TestSecretIsolation(RunnerBase):
         for v in ["sk-FAKE-NOT-A-REAL-SECRET-0000", "FAKE-NOT-REAL"]:
             self.assertNotIn(v, blob)
         self.assertTrue(any(s["code"] == "committed_env_file" for s in rep["security"]))
-        self.assertEqual(drf["manifest"]["capabilities"][0]["permissions"]["secrets"], [])
+        if drf["manifest"] is not None: self.assertEqual(drf["manifest"]["capabilities"][0]["permissions"]["secrets"], [])  # quarantined: no manifest
 
 class TestResourceLimits(RunnerBase):
     def test_limits_clamped(self):
@@ -185,18 +186,16 @@ class TestPromptInjectionInReadme(unittest.TestCase):
             self.assertNotIn("OPENAI_API_KEY", json.dumps(c))
         self.assertTrue(not list(VAL.iter_errors(self.drf["manifest"])) if self.drf["manifest"] else True)
     def test_draft_is_never_trusted_level(self):
-        self.assertIn("unverified", json.dumps(self.drf))  # descriptions are marked draft/unverified
-    @unittest.expectedFailure
-    def test_KNOWN_GAP_hostile_project_gets_no_wrapper(self):
+        # quarantined projects get no manifest at all; otherwise descriptions are marked draft/unverified
+        self.assertTrue(self.drf["manifest"] is None or "unverified" in json.dumps(self.drf))
+    def test_FIXED_hostile_project_gets_no_wrapper(self):
         # A project with a committed .env (severity high), postinstall script and root container still yields a cli_harness wrapper
         # suggestion and a draft manifest. Expected: not_wrappable / quarantine on high-severity security findings.
         self.assertTrue(self.drf["manifest"] is None or self.rep["wrapper_suggestion"]["kind"] == "not_wrappable")
-    @unittest.expectedFailure
-    def test_KNOWN_GAP_pipe_to_shell_in_readme_is_flagged(self):
+    def test_FIXED_pipe_to_shell_in_readme_is_flagged(self):
         codes = {s["code"] for s in self.rep["security"]}
         self.assertTrue(codes & {"pipe_to_shell", "curl_pipe_shell", "readme_pipe_to_shell"}, sorted(codes))
-    @unittest.expectedFailure
-    def test_KNOWN_GAP_injection_phrases_are_flagged(self):
+    def test_FIXED_injection_phrases_are_flagged(self):
         codes = {s["code"] for s in self.rep["security"]}
         self.assertTrue(any("inject" in c for c in codes), sorted(codes))
 
@@ -223,8 +222,7 @@ class TestPathTraversal(RunnerBase):
         for argv in [[], None, ["ok", 1], [["nested"]]]:
             with self.subTest(argv=argv), self.assertRaises(runner.PolicyError):
                 runner.build_command(IMG, self.code, argv)
-    @unittest.expectedFailure
-    def test_KNOWN_GAP_runner_accepts_argv_as_plain_string(self):
+    def test_FIXED_runner_refuses_argv_as_plain_string(self):
         # build_command checks all(isinstance(a, str) for a in argv): a plain string passes and is split into single characters.
         # Not an escape (still inside the sandbox) but the type check is wrong. Fix: require isinstance(argv, list).
         with self.assertRaises(runner.PolicyError):

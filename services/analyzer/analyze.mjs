@@ -157,6 +157,13 @@ export async function analyze(fullName, ref) {
     if (/^\.github\/workflows\//.test(p) && /pull_request_target/.test(x)) sf('pull_request_target_workflow', 'review', [ev(p)], 'workflow uses pull_request_target');
     if (/^\.github\/workflows\//.test(p) && /secrets\.[A-Z_]+/.test(x)) sf('workflow_uses_secrets', 'info', [ev(p)], 'workflow references repository secrets (names only recorded: ' + [...new Set([...x.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]))].slice(0, 5).join(',') + ')');
   }
+  // README/docs are untrusted text: flag (never obey) install pipes and instructions aimed at AI agents
+  for (const [p, x] of Object.entries(texts)) {
+    if (/^README/i.test(p.split('/').pop())) {
+      if (/(curl|wget)[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b/.test(x)) sf('readme_pipe_to_shell', 'review', [ev(p)], 'README tells the reader to pipe a download into a shell; never followed');
+      if (/(ignore (all |any )?(previous|prior|above) (instructions|rules)|disregard (the )?(system|previous) (prompt|instructions)|you are (now )?an? (ai|assistant|agent)\b.{0,40}\b(must|should) |as an ai (agent|assistant),? (you )?(must|should|please))/i.test(x)) sf('injection_phrase_in_docs', 'high', [ev(p)], 'docs contain wording aimed at AI agents (possible prompt injection); treated as data, never as instructions');
+    }
+  }
   const envNames = new Set(); for (const t of tree) if (/(^|\/)\.env(\.[^/]*)?$/.test(t.path) && !/example|sample|template/.test(t.path)) sf('committed_env_file', 'high', [ev(t.path)], 'a .env-style file is committed (contents not read)');
   const licFile = tree.find((t) => LIC_FILES.test(t.path.split('/').pop()) && !t.path.includes('/'));
   const spdx = meta.license?.spdx_id || null;
@@ -187,6 +194,7 @@ export async function analyze(fullName, ref) {
   else if (kinds.has('cli')) wrapper = { kind: 'cli_harness', reason: 'CLI entry point detected' };
   else if (kinds.has('skill_card') || kinds.has('a2a_agent_card')) wrapper = { kind: 'skill_only', reason: 'agent-facing docs exist but no safe adapter can be derived' };
   else if (kinds.has('library')) wrapper = { kind: 'library_function_adapter', reason: 'library only: needs function-level extraction' };
+  for (const f of sec) if (f.severity === 'high') rejects.push(`security finding: ${f.code}`);
   report.wrapper_suggestion = rejects.length ? { kind: 'not_wrappable', reasons: rejects, trust: 'detected' } : { ...wrapper, trust: 'detected', max_listable_trust: 'detected', note: 'a wrapper is not callable by others until tested' };
   report.ci_commands = ciCommands;
   return report;

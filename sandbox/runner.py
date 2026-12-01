@@ -45,7 +45,7 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
     code_dir = str(real)
     if ":" in code_dir or "," in code_dir:
         raise PolicyError("bad code_dir")
-    if not argv or not all(isinstance(a, str) for a in argv):
+    if not isinstance(argv, (list, tuple)) or not argv or not all(isinstance(a, str) for a in argv):
         raise PolicyError("argv must be a non-empty list of strings")
     cpus = _clamp("cpus", cpus); mem = int(_clamp("memory_mb", memory_mb)); t = int(_clamp("timeout_s", timeout_s))
     name = name or f"nexus-sbx-{uuid.uuid4().hex[:12]}"

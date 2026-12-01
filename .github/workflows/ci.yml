@@ -110,4 +110,7 @@ jobs:
           echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
           echo "== sandbox policy tests (no Docker)"; python3 sandbox/tests/policy_test.py || FAILS=$((FAILS+1))
+          echo "== e2e fixtures pin"; python3 tests/e2e/pin.py --check || FAILS=$((FAILS+1))
+          echo "== adversarial security tests"; python3 tests/e2e/adversarial/test_adversarial.py || FAILS=$((FAILS+1))
+          echo "== lifecycle E2E (offline tier)"; python3 tests/e2e/lifecycle/e2e_lifecycle.py || FAILS=$((FAILS+1))
           echo "failed suites: $FAILS"; exit $FAILS

@@ -11,3 +11,9 @@ Base: `nexus/v03-analyzer` @ 2a4123b (already contains muse/phase0-docs, nexus/c
 | muse/phase0-docs, nexus/ci-workflow, nexus/v02-registry, nexus/v03-analyzer | 0 (ancestors of base) | already present | | | | no action |
 
 Remaining work: CI result for the merged tip is recorded in the final report, not here. docs/business-model.md was deliberately kept out of the public repo (owner decision).
+
+## 2026-12-01 10:06 additions
+| Source | Content | Decision |
+|---|---|---|
+| e2e agent patch (local branch nexus/e2e-fixtures, 45 files under tests/e2e) | 7 pinned fixtures, 33 adversarial tests, lifecycle E2E (offline tier) | Applied with `git am` on integration; adapted to the new staging-only runner (tests set NEXUS_SANDBOX_STAGING). 3 of its 5 recorded gaps are now fixed (hostile project gets no wrapper, pipe-to-shell and injection phrases flagged, argv must be a list) and their expectedFailure markers were turned into regular tests. Still open: schema alone allows open network/secrets (Rust gate only), container-service and mcp.json detection. Live tier (Rust+Postgres) not run. |
+| gateway (services/gateway) | registry, trust ladder, invoke, MCP stdio server, Actions runtime | Original work on integration; 17 offline unit tests + real E2E 13/13 (docs/evidence/) |

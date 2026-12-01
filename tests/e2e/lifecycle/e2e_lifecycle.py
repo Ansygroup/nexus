@@ -9,6 +9,7 @@ Offline tier runs ONLY the benign fixtures' own tiny code on the host (node/pyth
 Servers are started on 127.0.0.1 with an ephemeral port and killed at the end."""
 import json, os, pathlib, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 HERE = pathlib.Path(__file__).resolve().parent
+STG = tempfile.mkdtemp(); os.environ['NEXUS_SANDBOX_STAGING'] = STG
 sys.path.insert(0, str(HERE.parent)); sys.path.insert(0, str(HERE.parent.parent.parent / "sandbox"))
 import fxlib, runner
 from jsonschema import Draft202012Validator
@@ -66,7 +67,7 @@ def main():
     live_env = bool(os.environ.get("NEXUS_BASE") and os.environ.get("NEXUS_ROOT_TOKEN"))
     live_why = "" if live_env else "no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)"
     benign = [n for n in fxlib.NAMES if n != "unsafe-project"]
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=STG) as tmp:
         plan = {"owner": fxlib.OWNER, "fixtures": []}
         for n in benign:
             # 1 register (live only)
