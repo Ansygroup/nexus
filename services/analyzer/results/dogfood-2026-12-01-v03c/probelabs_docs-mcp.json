@@ -1,11 +1,11 @@
 {
   "report_version": "0.3-ref",
-  "generated_at": "2026-12-01T07:48:23.632Z",
+  "generated_at": "2026-12-01T13:21:08.907Z",
   "project": {
     "full_name": "probelabs/docs-mcp",
     "html_url": "https://github.com/probelabs/docs-mcp",
     "default_branch": "main",
-    "pinned_ref": "main",
+    "pinned_ref": "3b5adac1cefcf51886a57e76a09afa7c375ec0ae",
     "commit_sha": "3b5adac1cefcf51886a57e76a09afa7c375ec0ae",
     "tree_sha": "5a080357590bd6838d0853e20d16717d57d98d3b",
     "repo_id": 962538304,
@@ -98,12 +98,12 @@
     {
       "kind": "mcp_server_or_client",
       "trust": "detected",
-      "note": "depends on an MCP SDK",
+      "note": "mcp-named bin entry: mcp",
       "evidence": [
         {
           "path": "package.json",
           "blob_sha": "f7398b8828a3aff796118ca84cc35e5f57651b78",
-          "hint": "dependency: @modelcontextprotocol/sdk"
+          "hint": "mcp bin entry"
         }
       ]
     }

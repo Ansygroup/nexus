@@ -1,11 +1,11 @@
 {
   "report_version": "0.3-ref",
-  "generated_at": "2026-12-01T07:48:16.653Z",
+  "generated_at": "2026-12-01T13:21:13.934Z",
   "project": {
     "full_name": "nirholas/github-to-mcp",
     "html_url": "https://github.com/nirholas/github-to-mcp",
     "default_branch": "main",
-    "pinned_ref": "main",
+    "pinned_ref": "e0bbf6142cc021cfe8dc0c35d1eedd4f5b9f5a35",
     "commit_sha": "e0bbf6142cc021cfe8dc0c35d1eedd4f5b9f5a35",
     "tree_sha": "88cc0305d909ac2c62021449b2c1e66ef97f14ea",
     "repo_id": 1136417949,
@@ -173,12 +173,12 @@
     {
       "kind": "mcp_server_or_client",
       "trust": "detected",
-      "note": "depends on an MCP SDK",
+      "note": "MCP config file present",
       "evidence": [
         {
-          "path": "apps/web/package.json",
-          "blob_sha": "b203a2cca6869c7a9518eb891e45d3cca8abea37",
-          "hint": "dependency: @modelcontextprotocol/sdk"
+          "path": "server.json",
+          "blob_sha": "52dc92b05e80d0168dd0df39ffd8a745348fa9f8",
+          "hint": "mcp config"
         }
       ]
     },

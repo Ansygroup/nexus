@@ -1,11 +1,11 @@
 {
   "report_version": "0.3-ref",
-  "generated_at": "2026-12-01T07:48:17.799Z",
+  "generated_at": "2026-12-01T13:21:10.117Z",
   "project": {
     "full_name": "DEFENSE-SEU/Code2MCP",
     "html_url": "https://github.com/DEFENSE-SEU/Code2MCP",
     "default_branch": "main",
-    "pinned_ref": "main",
+    "pinned_ref": "81c93f462d5a9b343451a08237e4bcecf7717867",
     "commit_sha": "81c93f462d5a9b343451a08237e4bcecf7717867",
     "tree_sha": "2b700618c57da7f3b8ec246474c9d0119008588b",
     "repo_id": 1053825095,
@@ -96,18 +96,30 @@
           "blob_sha": "73af4ddba85b830a5d90823180a42580dd3b7572"
         }
       ]
-    }
-  ],
-  "capabilities": [
+    },
     {
-      "kind": "mcp_server_or_client",
+      "kind": "mcp_sdk_dependency_only",
       "trust": "detected",
-      "note": "depends on an MCP SDK",
       "evidence": [
         {
           "path": "requirements.txt",
           "blob_sha": "04e52572542516acfd8faaaa84ff486d93fdc723",
           "hint": "dependency: fastmcp"
+        }
+      ],
+      "note": "depends on an MCP SDK but shows no server config, mcp bin entry or server source: likely a generator/client, NOT a callable MCP server"
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "Python entry script: main.py",
+      "evidence": [
+        {
+          "path": "main.py",
+          "blob_sha": "49d25766c2d92faa3f36093221304cfca87ae33b",
+          "hint": "python entry script with __main__/CLI parser"
         }
       ]
     }
@@ -161,21 +173,21 @@
   },
   "trust_summary": {
     "claimed": 2,
-    "detected": 5,
+    "detected": 6,
     "tested": 0,
     "executed": 0,
     "note": "tested/executed stay 0: this engine never runs project code"
   },
   "safety": {
     "code_executed": false,
-    "files_read": 2,
-    "bytes_read": 21447,
+    "files_read": 3,
+    "bytes_read": 30886,
     "api_calls": 3,
     "stored_code_bytes": 0
   },
   "wrapper_suggestion": {
-    "kind": "mcp_passthrough",
-    "reason": "already MCP-based",
+    "kind": "cli_harness",
+    "reason": "CLI entry point detected",
     "trust": "detected",
     "max_listable_trust": "detected",
     "note": "a wrapper is not callable by others until tested"
