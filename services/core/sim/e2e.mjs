@@ -758,6 +758,40 @@ async function main() {
     check('T-RL-1', '61st write in a minute -> 429 with Retry-After', first429 === 59 && last.status === 429 && last.headers.get('retry-after') !== null, `first429=${first429} codes=${[...new Set(codes)]}`);
   }
 
+  // ---------- M4-LOAD: concurrency load + idempotency storm ----------
+  {
+    const oL = await org('Org L (load)', { mint: 80 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
+    const xl = await agent(oL, 'agent-l', 'Client L');
+    const bl = await worker(oB, 'site-analysis-b-load', 3 * C1);
+    const cl = await agent(oC, 'verifier-c-load', 'Verifier C L');
+    const K = 12;
+    const sCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
+    const started = Date.now();
+    const runs = await Promise.all(Array.from({ length: K }, () => (async () => {
+      const r = await toRunning(xl, bl, cl, target);
+      if (r.err) return { err: r.err };
+      const dv = await deliverAndVerify(bl, cl, r.task, 1);
+      return { ...r, dv };
+    })()));
+    const reviews = await Promise.all(runs.map((r) => r.task ? review(r.task.id, 'approve', 'load batch') : Promise.resolve(null)));
+    const states = await Promise.all(runs.map((r) => r.task ? waitState(r.task.id, 'SETTLED', 30000) : 'ERR'));
+    const settles = runs.filter((r) => r.task).map((r) => sCount(r.task.id));
+    const secs = ((Date.now() - started) / 1000).toFixed(1);
+    check('M4-LOAD-1', `load: ${K} concurrent full lifecycles -> all SETTLED in ${secs}s, each task settled exactly once, all reviews 201`,
+      runs.every((r) => !r.err) && reviews.every((rv) => rv && rv.status === 201) && states.every((s) => s === 'SETTLED') && settles.every((n) => n === 1),
+      `errs=${runs.filter((r) => r.err).map((r) => r.err.text).slice(0, 2)} states=${JSON.stringify(states)} settles=${JSON.stringify(settles)}`);
+    const key = 'idem-storm-' + crypto.randomUUID();
+    const body = A.taskBody(target, { budget: 5 * C1 });
+    const storm = await Promise.all(Array.from({ length: 8 }, () => xl.call('POST', '/v1/tasks', body, { idem: key })));
+    const created = new Set(storm.filter((r) => r.status === 201).map((r) => r.json.id));
+    const identical = new Set(storm.filter((r) => r.status === 201).map((r) => r.text)).size <= 1;
+    check('M4-LOAD-2', 'idempotency storm: 8 concurrent same-key creates -> at most ONE task created, 201 replies identical, no 5xx',
+      created.size <= 1 && identical && storm.every((r) => r.status < 500), `statuses=${storm.map((r) => r.status)} created=${created.size}`);
+    for (const t of created) { const rv = await nx.rootCall('POST', `/v1/tasks/${t}/cancel`, {}); }
+    const health = await nx.raw('GET', '/v1/health');
+    check('M4-LOAD-3', 'server healthy after the load and the storm', health.status === 200, health.text);
+  }
+
   // ---------- global invariants + T-LOG-1 + T-AUD-1 ----------
   {
     const neg = Number(sql("SELECT count(*) FROM wallet_balances WHERE kind<>'nexus_mint' AND balance_micro<0"));
