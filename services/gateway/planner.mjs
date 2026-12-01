@@ -6,6 +6,10 @@
 import { validate } from './lib/validate.mjs';
 import { LEVELS } from './gateway.mjs';
 const MAX_STEPS = 20, MAX_PARALLEL = 4;
+// Only runtime-level failures are retried (never invalid input, unverified capability, schema or sha mismatches: those are deterministic).
+const RETRYABLE = new Set(['failed', 'timeout']);
+// Field aliases for goal planning: consumer field -> producer output fields that mean the same thing.
+const ALIASES = { ref: ['commit_sha'] };
 const isRef = (v) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$ref === 'string';
 function* refs(v, p = '') { if (isRef(v)) yield [p, v.$ref]; else if (Array.isArray(v)) for (let i = 0; i < v.length; i++) yield* refs(v[i], `${p}/${i}`); else if (v && typeof v === 'object') for (const k of Object.keys(v)) yield* refs(v[k], `${p}/${k}`); }
 const schemaHas = (s, path) => { let cur = s; for (const k of path) { if (!cur || cur.type !== 'object' || !cur.properties || !(k in cur.properties)) return false; cur = cur.properties[k]; } return true; };
@@ -50,12 +54,39 @@ export class Planner {
           if (failed) { trace.push({ step: id, capability: s.capability, status: 'skipped', reason: `aborted after ${failed}` }); return; }
           const input = JSON.parse(JSON.stringify(s.input ?? {}));
           for (const [at, ref] of refs(s.input ?? {})) { const [sid, ...path] = ref.split('.'); const v = get(out[sid], path); if (v === undefined) { failed = id; trace.push({ step: id, capability: s.capability, status: 'failed', error: { code: 'unresolved_ref', ref } }); return; } setIn(input, at, v); }
-          const r = await this.gw.invoke(s.capability, input);
-          trace.push({ step: id, capability: s.capability, status: r.ok ? 'succeeded' : 'failed', error: r.error ?? null, run_url: r.execution?.run_url ?? null, execution_id: r.execution?.execution_id ?? null });
+          let r = await this.gw.invoke(s.capability, input); let attempts = 1;
+          while (!r.ok && attempts <= Math.min(s.retries ?? 0, 2) && RETRYABLE.has(r.error?.code)) { attempts++; r = await this.gw.invoke(s.capability, input); }
+          trace.push({ step: id, capability: s.capability, status: r.ok ? 'succeeded' : 'failed', attempts, error: r.error ?? null, run_url: r.execution?.run_url ?? null, execution_id: r.execution?.execution_id ?? null });
           if (r.ok) out[id] = r.output; else failed = failed || id;
         }));
       }
     }
     return { ok: !failed, phase: 'run', failed_step: failed, outputs: out, trace, executed: trace.filter((t) => t.status === 'succeeded').length };
+  }
+  // Goal planning (deterministic, no LLM): to call `target`, every required input field must come from `provided` or from the output of a
+  // verified (>= minLevel) capability that has a field with the same name (or an alias). Producers are chosen by key order; chains up to depth 3.
+  autoplan({ target, provided = {} }) {
+    const steps = []; const used = new Set(); let ctr = 0;
+    const build = (key, depth) => {
+      if (depth > 3) return { error: `dependency chain deeper than 3 at ${key}` };
+      const c = this.gw.describe(key); const input = {}; const need = c.input_schema.required || [];
+      for (const f of need) {
+        if (f in provided) { input[f] = provided[f]; continue; }
+        const names = [f, ...(ALIASES[f] || [])];
+        const prod = Object.values(this.gw.reg.capabilities).filter((p) => p.key !== key && LEVELS.indexOf(p.level) >= LEVELS.indexOf(this.minLevel) && !used.has(p.key) && names.some((n) => p.output_schema?.properties && n in p.output_schema.properties)).sort((a, b) => (a.key < b.key ? -1 : 1))[0];
+        if (!prod) return { error: `no verified capability produces required field "${f}" for ${key}` };
+        used.add(prod.key);
+        const sub = build(prod.key, depth + 1); if (sub.error) return sub;
+        input[f] = { $ref: `${sub.id}.${names.find((n) => n in prod.output_schema.properties)}` };
+      }
+      const id = `n${++ctr}`; steps.push({ id, capability: key, input }); return { id };
+    };
+    try { this.gw.describe(target); } catch { return { ok: false, errors: [`unknown capability ${target}`] }; }
+    const r = build(target, 0); if (r.error) return { ok: false, errors: [r.error] };
+    // renumber in execution order
+    const map = {}; steps.forEach((st, i) => { map[st.id] = `s${i + 1}`; });
+    const fix = (v) => (v && typeof v === 'object' ? (v.$ref ? { $ref: v.$ref.replace(/^[^.]+/, (m) => map[m] || m) } : Array.isArray(v) ? v.map(fix) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)]))) : v);
+    const out = steps.map((st) => ({ id: map[st.id], capability: st.capability, input: fix(st.input) }));
+    const v = this.plan(out); return v.ok ? { ok: true, steps: out } : { ok: false, errors: v.errors };
   }
 }

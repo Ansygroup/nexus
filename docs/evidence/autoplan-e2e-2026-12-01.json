@@ -1,0 +1,252 @@
+{
+  "date": "2026-12-01T12:25:56.088Z",
+  "pinned_commit": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+  "target": "BurntSushi/ripgrep",
+  "checks": [
+    {
+      "name": "plan refused while capabilities are only claimed",
+      "ok": true
+    },
+    {
+      "name": "both contract tests passed on Actions (-> tested)",
+      "ok": true
+    },
+    {
+      "name": "plan validates and has 2 layers",
+      "ok": true
+    },
+    {
+      "name": "plan executed, 2/2 steps succeeded",
+      "ok": true
+    },
+    {
+      "name": "step 2 consumed step 1 output (same repo + commit)",
+      "ok": true
+    },
+    {
+      "name": "no code executed, drafts stay unverified",
+      "ok": true
+    },
+    {
+      "name": "each step has a distinct Actions run URL",
+      "ok": true
+    },
+    {
+      "name": "both capabilities now executed",
+      "ok": true
+    },
+    {
+      "name": "autoplan derives repo.analyze -> manifest.draft from the target alone",
+      "ok": true
+    },
+    {
+      "name": "autoplan plan ran for real on Actions (2/2)",
+      "ok": true
+    },
+    {
+      "name": "invalid plan (ref not 40-hex) refused before any run",
+      "ok": true
+    }
+  ],
+  "passed": 11,
+  "total": 11,
+  "plan_result": {
+    "ok": true,
+    "phase": "run",
+    "failed_step": null,
+    "outputs": {
+      "s1": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "stars": 70600,
+        "capability_kinds": [
+          "cli"
+        ],
+        "wrapper_kind": "cli_harness",
+        "draft_manifest_capabilities": [
+          "cli.run"
+        ],
+        "license": "Unlicense",
+        "trust": {
+          "claimed": 1,
+          "detected": 4,
+          "tested": 0,
+          "executed": 0
+        },
+        "code_executed": false
+      },
+      "s2": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "wrappable": true,
+        "wrapper_kind": "cli_harness",
+        "reason": "",
+        "draft_capability_keys": [
+          "cli.run"
+        ],
+        "max_network": "none",
+        "secrets_requested": 0,
+        "trust_level": "claimed",
+        "unverified": true,
+        "code_executed": false
+      }
+    },
+    "trace": [
+      {
+        "step": "s1",
+        "capability": "repo.analyze",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645778119",
+        "execution_id": "b70a805c-18c7-4e80-aa88-560abd81d249"
+      },
+      {
+        "step": "s2",
+        "capability": "manifest.draft",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645851961",
+        "execution_id": "e0597aff-69da-46c5-82c7-37dd0e3c244f"
+      }
+    ],
+    "executed": 2
+  },
+  "autoplan": {
+    "steps": [
+      {
+        "id": "s1",
+        "capability": "repo.analyze",
+        "input": {
+          "repo": "BurntSushi/ripgrep"
+        }
+      },
+      {
+        "id": "s2",
+        "capability": "manifest.draft",
+        "input": {
+          "repo": "BurntSushi/ripgrep",
+          "ref": {
+            "$ref": "s1.commit_sha"
+          }
+        }
+      }
+    ],
+    "result": {
+      "ok": true,
+      "phase": "run",
+      "failed_step": null,
+      "outputs": {
+        "s1": {
+          "repo": "BurntSushi/ripgrep",
+          "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+          "stars": 70600,
+          "capability_kinds": [
+            "cli"
+          ],
+          "wrapper_kind": "cli_harness",
+          "draft_manifest_capabilities": [
+            "cli.run"
+          ],
+          "license": "Unlicense",
+          "trust": {
+            "claimed": 1,
+            "detected": 4,
+            "tested": 0,
+            "executed": 0
+          },
+          "code_executed": false
+        },
+        "s2": {
+          "repo": "BurntSushi/ripgrep",
+          "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+          "wrappable": true,
+          "wrapper_kind": "cli_harness",
+          "reason": "",
+          "draft_capability_keys": [
+            "cli.run"
+          ],
+          "max_network": "none",
+          "secrets_requested": 0,
+          "trust_level": "claimed",
+          "unverified": true,
+          "code_executed": false
+        }
+      },
+      "trace": [
+        {
+          "step": "s1",
+          "capability": "repo.analyze",
+          "status": "succeeded",
+          "attempts": 1,
+          "error": null,
+          "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645938067",
+          "execution_id": "6db2fff5-657c-4a63-a157-f455733d8252"
+        },
+        {
+          "step": "s2",
+          "capability": "manifest.draft",
+          "status": "succeeded",
+          "attempts": 1,
+          "error": null,
+          "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46646013239",
+          "execution_id": "20f0ee2a-1d1f-4fc1-afaf-977743a894a5"
+        }
+      ],
+      "executed": 2
+    }
+  },
+  "caps": {
+    "repo.analyze": [
+      {
+        "type": "contract_test",
+        "ok": true,
+        "execution_id": "cee6ef32-4352-4e97-9a90-ac5b93bc8e9c",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645610291",
+        "pinned_commit_sha": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+        "at": "2026-12-01T12:23:37.359Z",
+        "error": null
+      },
+      {
+        "type": "invocation",
+        "execution_id": "b70a805c-18c7-4e80-aa88-560abd81d249",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645778119",
+        "pinned_commit_sha": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+        "at": "2026-12-01T12:24:37.212Z"
+      },
+      {
+        "type": "invocation",
+        "execution_id": "6db2fff5-657c-4a63-a157-f455733d8252",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645938067",
+        "pinned_commit_sha": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+        "at": "2026-12-01T12:25:34.155Z"
+      }
+    ],
+    "manifest.draft": [
+      {
+        "type": "contract_test",
+        "ok": true,
+        "execution_id": "52ad907a-5bfb-4600-8c96-f34deaada315",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645686372",
+        "pinned_commit_sha": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+        "at": "2026-12-01T12:24:07.692Z",
+        "error": null
+      },
+      {
+        "type": "invocation",
+        "execution_id": "e0597aff-69da-46c5-82c7-37dd0e3c244f",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46645851961",
+        "pinned_commit_sha": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+        "at": "2026-12-01T12:25:07.621Z"
+      },
+      {
+        "type": "invocation",
+        "execution_id": "20f0ee2a-1d1f-4fc1-afaf-977743a894a5",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46646013239",
+        "pinned_commit_sha": "3b9465fe8790b5957dab0a57fdb662cf3b96d4c7",
+        "at": "2026-12-01T12:25:56.087Z"
+      }
+    ]
+  }
+}
