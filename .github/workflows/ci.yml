@@ -108,4 +108,6 @@ jobs:
           node --check services/analyzer/manifest.mjs || FAILS=$((FAILS+1))
           echo "== manifest parity"; python3 services/core/contracts/manifest_parity_test.py || FAILS=$((FAILS+1))
           echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
+          echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
+          echo "== sandbox policy tests (no Docker)"; python3 sandbox/tests/policy_test.py || FAILS=$((FAILS+1))
           echo "failed suites: $FAILS"; exit $FAILS
