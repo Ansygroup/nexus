@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 // Canonical JSON matching the core's canon::canonical (serde_json: sorted keys, compact) — the signed envelope bytes.
-const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+export const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 // One-way mirror: gateway registry -> Rust/Postgres core (/v1/projects + /analyze with a caller-supplied manifest).
 // The core stays the source of truth for tenancy, audit and its own validator; the gateway stays the source of truth for
 // run evidence (Actions runs). The core validates every mirrored manifest with its own rules, so a manifest the core would reject
@@ -31,7 +31,8 @@ export class RustRegistry {
   async list() { return (await this.call('GET', '/v1/capabilities')).json?.items ?? []; }
   // Push gateway evidence the core can verify structurally. The core keeps its own rules: a level only rises with a stored evidence record.
   // `tested` is pushed as test_run (artifact = sha256 of the gateway evidence record). `executed` goes only through the signed
-  // import endpoint (pushExecuted below): the core refuses unsigned executed evidence outright.
+  // import endpoint (pushExecuted below): the core refuses unsigned executed evidence outright. The runner key may be
+  // Ed25519 (OKP) or ECDSA P-256/ES256 (EC) JWK; the core accepts both so keys can rotate across algorithms.
   async pushEvidence(gw) {
     if (!this.root) throw new Error('rootToken required (sandbox root stand-in for NEXUS test runners)');
     const out = []; const items = await this.list();
@@ -67,7 +68,11 @@ export class RustRegistry {
       if (!ev) { out.push({ key: it.key, pushed: false, reason: 'no invocation evidence at the pinned commit' }); continue; }
       const art = crypto.createHash('sha256').update(JSON.stringify(ev)).digest('hex');
       const envelope = { artifact_sha256: art, capability_id: it.id, details: { gateway_execution_id: ev.execution_id ?? null }, level: 'executed', pinned_commit_sha: c.commit_sha, run_url: ev.run_url };
-      const signature = crypto.sign(null, Buffer.from(canon(envelope)), key).toString('base64url');
+      const msgBuf = Buffer.from(canon(envelope));
+      // JWS wire form by key type: Ed25519 signs directly; EC P-256 signs SHA-256 with IEEE-P1363 r||s output.
+      const signature = jwk.kty === 'EC'
+        ? crypto.sign('sha256', msgBuf, { key, dsaEncoding: 'ieee-p1363' }).toString('base64url')
+        : crypto.sign(null, msgBuf, key).toString('base64url');
       const a = await this.call('POST', `/v1/sandbox/capabilities/${it.id}/evidence/import`, { ...envelope, signature }, true);
       const l = a.status === 201 ? await this.call('POST', `/v1/sandbox/capabilities/${it.id}/level`, { level: 'executed' }, true) : null;
       out.push({ key: it.key, pushed: a.status === 201 && l?.status === 200, import_status: a.status, level_status: l?.status ?? null, error: a.status === 201 && l?.status === 200 ? null : (a.status !== 201 ? a.text : l.text).slice(0, 300) });
