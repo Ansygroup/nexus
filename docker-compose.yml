@@ -1,0 +1,52 @@
+# NEXUS sandbox stack: Postgres + core + ops dashboard. Sandbox credits only;
+# real payments are hard-locked OFF server-side (gate G-LEGAL).
+# Usage: NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) docker compose up --build
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:-nexus-dev-only}
+      POSTGRES_DB: nexus
+    volumes:
+      - nexus-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  core:
+    build: services/core
+    environment:
+      NEXUS_DB_URL: postgres://nexus:${NEXUS_DB_PASSWORD:-nexus-dev-only}@db:5432/nexus
+      NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BIND: 0.0.0.0:8080
+      # Explicit opt-in for the in-container bind; the host port below stays on 127.0.0.1.
+      NEXUS_ALLOW_CONTAINER_BIND: "1"
+    ports:
+      - "127.0.0.1:18080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/v1/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  dashboard:
+    build: services/dashboard
+    environment:
+      NEXUS_BASE: http://core:8080
+      DASH_BIND: "0.0.0.0"
+      NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      PORT: "3900"
+    ports:
+      - "127.0.0.1:3900:3900"
+    depends_on:
+      - core
+
+volumes:
+  nexus-db:
