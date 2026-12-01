@@ -52,3 +52,6 @@ Open gates before anything public (each needs the owner's explicit decision via 
 - Putting a public analyzer service online (hosting, abuse limits, rate limits against GitHub API quotas, privacy: no storing code, analyze public repos only).
 - Auto-adding analyzed projects to the registry conflicts with the earlier "no mass import and no marketplace UI until the engine is tested on 10 real repos" rule. Proposed reconciliation: auto-add only as a reference + pinned SHA at `claimed`/`detected`, hidden from any marketplace listing until `tested`.
 - Third-party repo owners' consent for listing their projects publicly (reference only, public repos only; legal question for the owner).
+
+## Known analyzer improvement: generator vs server (2026-12-01)
+The analyzer treats "depends on an MCP SDK" as `mcp_server_or_client` and suggests `mcp_passthrough`. Projects that GENERATE MCP servers (camel-ai/mcpify, DEFENSE-SEU/Code2MCP, nirholas/github-to-mcp) are tools, not servers, so the suggestion is wrong for them. Plan: add a `role` signal (server | client | generator) from entry-point evidence (server start call, tool registration decorators vs. code emitting server files, README claims kept at `claimed`) and only suggest `mcp_passthrough` for `server`.
