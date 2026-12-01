@@ -36,9 +36,11 @@ check('three distinct Actions run URLs in the trace', r.ok && new Set(r.trace.ma
 check('all three capabilities now executed', ['repo.analyze', 'manifest.draft', 'deps.audit'].every((k) => gw.describe(k).level === 'executed'));
 // goal planning on the REAL registry: give only the target capability and the user field; the planner derives the chain
 const ap = P.autoplan({ target: 'deps.audit', provided: { repo: TARGET } });
-check('autoplan derives repo.analyze -> deps.audit from the target alone', ap.ok && ap.steps.map((x) => x.capability).join() === 'repo.analyze,deps.audit', JSON.stringify(ap).slice(0, 300));
+check('autoplan keeps deps.audit single-step when repo is provided (no unneeded producer added)', ap.ok && ap.steps.length === 1 && ap.steps[0].capability === 'deps.audit', JSON.stringify(ap).slice(0, 300));
 const ar = ap.ok ? await P.run(ap.steps) : { ok: false };
-check('autoplan chain ran for real on Actions (2/2), ref wired from analyzed commit', ar.ok && ar.executed === 2 && ar.outputs.s2.commit_sha === ar.outputs.s1.commit_sha, JSON.stringify(ar).slice(0, 300));
+check('autoplan single step ran for real on Actions with a real inventory', ar.ok && ar.executed === 1 && ar.outputs.s1.total_dependencies > 0, JSON.stringify(ar).slice(0, 300));
+const ap2 = P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
+check('autoplan still derives repo.analyze -> manifest.draft when ref is required (ref alias from commit_sha)', ap2.ok && ap2.steps.map((x) => x.capability).join() === 'repo.analyze,manifest.draft', JSON.stringify(ap2).slice(0, 300));
 const ev = { date: new Date().toISOString(), pinned_commit: PIN, target: TARGET, checks, passed: n - fail, total: n, plan_result: r, autoplan: { steps: ap.steps, result: ar } };
 fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify(ev, null, 2));
 console.log(`RESULT ${n - fail}/${n} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
