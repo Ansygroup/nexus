@@ -1,0 +1,91 @@
+{
+  "date": "2026-12-01T11:37:56.382Z",
+  "pinned_commit": "4649aa9700619f94cf9c66876e9549d83420e16c",
+  "checks": [
+    {
+      "name": "registered as claimed at the pinned third-party commit",
+      "ok": true
+    },
+    {
+      "name": "invoke refused while only claimed",
+      "ok": true
+    },
+    {
+      "name": "contract test passed on Actions -> tested",
+      "ok": true
+    },
+    {
+      "name": "invocation succeeded, schema-valid output",
+      "ok": true
+    },
+    {
+      "name": "real result: \"world\" matches exactly 1 line in the corpus",
+      "ok": true
+    },
+    {
+      "name": "output bound to pinned commit; capability now executed",
+      "ok": true
+    },
+    {
+      "name": "input with extra field refused before any run",
+      "ok": true
+    }
+  ],
+  "passed": 7,
+  "total": 7,
+  "evidence": [
+    {
+      "type": "contract_test",
+      "ok": true,
+      "execution_id": "466e019f-bdb2-4d08-b5e7-42d20eb7f70c",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46637995744",
+      "pinned_commit_sha": "4649aa9700619f94cf9c66876e9549d83420e16c",
+      "at": "2026-12-01T11:36:56.511Z",
+      "error": null
+    },
+    {
+      "type": "invocation",
+      "execution_id": "3766683c-53e4-48f4-85f2-4009bc938599",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46638154994",
+      "pinned_commit_sha": "4649aa9700619f94cf9c66876e9549d83420e16c",
+      "at": "2026-12-01T11:37:56.381Z"
+    }
+  ],
+  "execution": {
+    "execution_id": "3766683c-53e4-48f4-85f2-4009bc938599",
+    "capability": "text.search",
+    "purpose": "invocation",
+    "repo": "BurntSushi/ripgrep",
+    "pinned_commit_sha": "4649aa9700619f94cf9c66876e9549d83420e16c",
+    "started_at": "2026-12-01T11:37:01.150Z",
+    "finished_at": "2026-12-01T11:37:56.381Z",
+    "runtime": "github_actions",
+    "run_id": 46638154994,
+    "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46638154994",
+    "run_commit_sha": "74d8265019c36ea33b743d8fb6f2e0eedbd4c60b",
+    "runtime_status": "succeeded",
+    "duration_ms": 55231,
+    "events": [
+      {
+        "name": "provision",
+        "at": "2026-12-01T11:37:01.150Z"
+      },
+      {
+        "name": "submitted",
+        "at": "2026-12-01T11:37:02.716Z"
+      },
+      {
+        "name": "completed",
+        "at": "2026-12-01T11:37:55.554Z"
+      },
+      {
+        "name": "collected",
+        "at": "2026-12-01T11:37:56.381Z"
+      }
+    ],
+    "ok": true,
+    "error": null,
+    "input_sha256": "d80ee586a453f5bf355c144a1f23b0ecb68837536992bd7c912d96bb55db8dee",
+    "output_sha256": "4143284109e631da3a4a995276620652d99253d3f5ddc017b80d587c72d973d9"
+  }
+}

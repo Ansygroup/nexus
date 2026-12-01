@@ -4,14 +4,19 @@ import fs from 'node:fs'; import path from 'node:path';
 import { Gateway } from '../gateway.mjs'; import { DispatchRuntime } from '../runtime_actions.mjs';
 const OUT = process.argv[2] || '/tmp/e2e-rg'; fs.mkdirSync(OUT, { recursive: true });
 const SHA = '4649aa9700619f94cf9c66876e9549d83420e16c';
-const token = fs.readFileSync(process.env.NEXUS_GH_TOKEN_FILE, 'utf8').trim(); const data = path.join(OUT, 'data'); fs.rmSync(data, { recursive: true, force: true });
+const token = fs.readFileSync(process.env.NEXUS_GH_TOKEN_FILE, 'utf8').trim(); const STAGE = process.argv[3] || 'all'; const data = path.join(OUT, 'data'); if (STAGE !== 'invoke') fs.rmSync(data, { recursive: true, force: true });
+const chk = path.join(OUT, 'checks.json'); const prior = STAGE === 'invoke' && fs.existsSync(chk) ? JSON.parse(fs.readFileSync(chk, 'utf8')) : [];
 const manifest = JSON.parse(fs.readFileSync(new URL('../../../capabilities/ripgrep-search/nexus.manifest.json', import.meta.url), 'utf8'));
-let n = 0, fail = 0; const checks = []; const check = (name, ok, d = '') => { n++; if (!ok) fail++; checks.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${ok ? '' : d}`); };
+let n = prior.length, fail = prior.filter((c) => !c.ok).length; const checks = [...prior]; const check = (name, ok, d = '') => { n++; if (!ok) fail++; checks.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${ok ? '' : d}`); };
 const gw = new Gateway({ dataDir: data, runtime: new DispatchRuntime({ owner: 'Ansygroup', repo: 'nexus', token, ref: process.env.DISPATCH_REF || 'main', mapInput: (i) => ({ pattern: i.pattern }) }) });
+if (STAGE !== 'invoke') {
 gw.register({ manifest, repo: 'BurntSushi/ripgrep', commitSha: SHA, examples: { 'text.search': [{ input: { pattern: 'hello' } }] } });
 check('registered as claimed at the pinned third-party commit', gw.describe('text.search').level === 'claimed' && gw.describe('text.search').commit_sha === SHA);
 check('invoke refused while only claimed', (await gw.invoke('text.search', { pattern: 'hello' })).error?.code === 'not_verified');
 const v = await gw.verify('text.search'); check('contract test passed on Actions -> tested', v.ok && v.level === 'tested', JSON.stringify(v));
+  fs.writeFileSync(chk, JSON.stringify(checks));
+}
+if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
 const r = await gw.invoke('text.search', { pattern: 'world' });
 check('invocation succeeded, schema-valid output', r.ok && r.output.version.startsWith('ripgrep 14.1.1'), JSON.stringify(r).slice(0, 400));
 check('real result: "world" matches exactly 1 line in the corpus', r.ok && r.output.match_count === 1 && r.output.matches[0].path === 'a.txt' && r.output.matches[0].line === 1);
