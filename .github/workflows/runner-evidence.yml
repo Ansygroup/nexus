@@ -36,6 +36,9 @@ jobs:
       NEXUS_BIND: 127.0.0.1:18080
       NEXUS_APPLY_MIGRATIONS: "1"
       NEXUS_BASE: http://127.0.0.1:18080
+      # Per-run ephemeral GITHUB_TOKEN (auto-issued, expires with the run, not an owner secret): used only to
+      # raise the anonymous api.github.com rate limit, which shared runner egress IPs exhaust (403 on 60/hr).
+      NEXUS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
