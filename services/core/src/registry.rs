@@ -238,6 +238,25 @@ pub async fn get_agent(State(st): S, Path(id): Path<Uuid>) -> ApiResult<Response
     })))
 }
 
+/// M3: reputation detail beyond the bare aggregate in get_agent — per-kind totals (with weight sums), a
+/// 30-day window, and the most recent events. Open read like get_agent: reputation is discovery-public.
+pub async fn get_reputation(State(st): S, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    sqlx::query("SELECT 1 FROM agents WHERE id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let trust = db::trust(&st.pool, id).await?;
+    let kinds = sqlx::query("SELECT kind, count(*) AS n, sum(weight)::float8 AS w FROM reputation_events WHERE agent_id=$1 GROUP BY kind ORDER BY kind").bind(id).fetch_all(&st.pool).await?;
+    let w30 = sqlx::query("SELECT count(*) FILTER (WHERE kind IN ('task_success','task_fail')) AS n, count(*) FILTER (WHERE kind='task_success') AS ok FROM reputation_events WHERE agent_id=$1 AND at >= now() - interval '30 days'").bind(id).fetch_one(&st.pool).await?;
+    let recent = sqlx::query("SELECT kind, task_id, evidence_ref, weight::float8 AS wt, at FROM reputation_events WHERE agent_id=$1 ORDER BY at DESC, id DESC LIMIT 20").bind(id).fetch_all(&st.pool).await?;
+    let n30: i64 = w30.get("n");
+    let ok30: i64 = w30.get("ok");
+    Ok(reply(StatusCode::OK, json!({
+        "agent_id": id,
+        "trust": trust,
+        "by_kind": kinds.iter().map(|k| json!({"kind": k.get::<String, _>("kind"), "count": k.get::<i64, _>("n"), "weight_sum": k.get::<f64, _>("w")})).collect::<Vec<_>>(),
+        "last_30d": {"sample_size": n30, "success_rate": if n30 > 0 { json!(ok30 as f64 / n30 as f64) } else { Value::Null }},
+        "recent_events": recent.iter().map(|e| json!({"kind": e.get::<String, _>("kind"), "task_id": e.get::<Option<Uuid>, _>("task_id"), "evidence_ref": e.get::<String, _>("evidence_ref"), "weight": e.get::<f64, _>("wt"), "at": e.get::<chrono::DateTime<chrono::Utc>, _>("at").to_rfc3339()})).collect::<Vec<_>>(),
+    })))
+}
+
 pub async fn revoke_key(State(st): S, Path((id, kid)): Path<(Uuid, String)>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let org = auth::bearer_org(&st, &h).await?;
     let b = jbody(&body)?;
