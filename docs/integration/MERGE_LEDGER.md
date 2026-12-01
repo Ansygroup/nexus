@@ -32,3 +32,14 @@ Remaining work: CI result for the merged tip is recorded in the final report, no
 | PR #14 ripgrep capability | DispatchRuntime, text.search manifest, third-party-run workflow; ripgrep 14.1.1 pinned sha built and run sandboxed on Actions; real E2E 7/7 (docs/evidence/ripgrep-capability-*.json) | Merged (e148229), CI green |
 | PR #15 evidence to core | gateway pushes tested evidence (test_run) to the Rust core via sandbox evidence/level endpoints; bridge 13/13 in CI. Limit: `executed` not pushed (core has no import endpoint yet) | Merged (3b9465f), CI green |
 | PR #16 planner retry + autoplan | bounded retries on runtime failures only; deterministic goal planning by required-field matching; planner tests 20/20; real autoplan E2E 11/11 on Actions (docs/evidence/) | Merged (b73de6c), CI green |
+
+## 2026-12-01 15:30 additions (PRs #17-#23 on main)
+| Source | Content | Decision |
+|---|---|---|
+| PR #17 manifest.validate capability | third real capability (no network), CI + real E2E evidence (docs/evidence/manifest-validate-e2e-2026-12-01.json) | Merged, CI green (runs 46647324927/46647771852) |
+| PR #18 live tier in CI | Rust+Postgres live E2E tier runs on Actions: 41 pass / 0 fail / 23 skip, live_tier=ran | Merged, CI green (run 46648412687) |
+| PR #19 signed evidence import | core /evidence/import: Ed25519 envelope + pinned-SHA check + Actions-run-URL check + approved-adapter gate; plain /evidence refuses level=executed; 12/12 + disabled 1/1 | Merged, CI green (run 46651380226) |
+| PR #20 signed push wiring | gateway RustRegistry.pushExecuted signs and imports; runner private key only via env NEXUS_RUNNER_PRIV_JWK generated inside CI, never in files/logs; evidence import 15/15 incl T-EVIMP-11/12/13 | Merged, CI green (run 46652625135) |
+| PR #21 python entry detection | analyzer detects Python entrypoints | Merged, CI green (run 46654181063) |
+| PR #22 MCP server evidence | MCP server evidence wiring | Merged, CI green (run 46655582341) |
+| PR #23 planner shape matching | producer selection requires field compatibility (type + pattern + min/max); constraint-unique shape fallback; ambiguous shape match refused, never guesses; planner tests 20 -> 23 | Merged (b994909), CI green (run 46656621939) |
