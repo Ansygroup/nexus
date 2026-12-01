@@ -29,7 +29,7 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 9] = [
+const MIGRATIONS: [(&str, &str); 10] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -39,6 +39,7 @@ const MIGRATIONS: [(&str, &str); 9] = [
     ("0007_m3_approvals", include_str!("../migrations/0007_m3_approvals.sql")),
     ("0008_m3_dispute_evidence", include_str!("../migrations/0008_m3_dispute_evidence.sql")),
     ("0009_m3_appeals", include_str!("../migrations/0009_m3_appeals.sql")),
+    ("0010_audit_chain_order", include_str!("../migrations/0010_audit_chain_order.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }

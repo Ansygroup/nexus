@@ -178,7 +178,7 @@ pub async fn submit_quote(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: H
             .bind(ctx.agent_id).bind(&t.capability).fetch_optional(&mut *tx).await?
             .ok_or_else(|| ApiError::forbidden("NO_CAPABILITY", "provider has no active offer for this capability"))?;
         let payload = quote_payload(id, ctx.agent_id, amount, sla, &plan, &exp_s);
-        auth::verify_agent_payload(&st, ctx.agent_id, &canonical(&payload), &sig).await?;
+        auth::verify_agent_payload(&mut *tx, ctx.agent_id, &canonical(&payload), &sig).await?;
         let qid: Uuid = sqlx::query("INSERT INTO task_quotes(task_id, provider_agent, amount_micro, sla_seconds, plan, signature_jws, signed_payload, expires_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
             .bind(id).bind(ctx.agent_id).bind(amount).bind(sla as i32).bind(&plan).bind(&sig).bind(&payload).bind(exp).fetch_one(&mut *tx).await?.get("id");
         let v = if t.state == "DISCOVERING" { db::transition(&mut tx, id, "QUOTED", &format!("agent:{}", ctx.agent_id)).await? } else { t.version };
@@ -223,7 +223,7 @@ pub async fn authorize(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: Head
             if amount > t.budget { return Err(ApiError::forbidden("BUDGET_EXCEEDED", "quote above the task budget")); }
             let terms = terms(id, qid, provider, verifier, amount, &t.capability, &t.criteria);
             let th = sha256_hex(&canonical(&terms));
-            auth::verify_agent_payload(&st, ctx.agent_id, th.as_bytes(), &rsig).await?;
+            auth::verify_agent_payload(&mut *tx, ctx.agent_id, th.as_bytes(), &rsig).await?;
             let avail = db::wallet(&mut tx, ctx.org_id, "org_available").await?;
             let escrow = db::wallet(&mut tx, ctx.org_id, "org_escrow").await?;
             let txid = db::post_txn(&mut tx, "reserve", Some(id), &format!("task:{}:reserve", id), &[(avail, -amount), (escrow, amount)]).await?;
@@ -250,7 +250,7 @@ pub async fn accept(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
         if c.provider != ctx.agent_id { return Err(ApiError::forbidden("NOT_PROVIDER", "only the contracted provider can accept")); }
         if_match(&h, t.version)?;
         need_state(&t, &["AUTHORIZED"])?;
-        auth::verify_agent_payload(&st, ctx.agent_id, c.terms_hash.as_bytes(), &psig).await?;
+        auth::verify_agent_payload(&mut *tx, ctx.agent_id, c.terms_hash.as_bytes(), &psig).await?;
         sqlx::query("UPDATE task_contracts SET provider_sig=$2 WHERE id=$1").bind(c.id).bind(&psig).execute(&mut *tx).await?;
         let actor = format!("agent:{}", ctx.agent_id);
         db::transition(&mut tx, id, "ACCEPTED", &actor).await?;
@@ -261,7 +261,7 @@ pub async fn accept(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
 }
 
 /// Shared by the native deliverable endpoint and the A2A status-update mapping (T-A2A-2: COMPLETED -> SUBMITTED only).
-async fn insert_deliverable(st: &AppState, tx: &mut Tx<'_>, ctx: &auth::AgentCtx, id: Uuid, d: &Value) -> ApiResult<(StatusCode, Value)> {
+async fn insert_deliverable(tx: &mut Tx<'_>, ctx: &auth::AgentCtx, id: Uuid, d: &Value) -> ApiResult<(StatusCode, Value)> {
     let t = load_task(tx, id).await?;
     let c = load_contract(tx, id).await?.ok_or_else(ApiError::not_found)?;
     if c.provider != ctx.agent_id { return Err(ApiError::forbidden("NOT_PROVIDER", "only the contracted provider can deliver")); }
@@ -281,7 +281,7 @@ async fn insert_deliverable(st: &AppState, tx: &mut Tx<'_>, ctx: &auth::AgentCtx
     let ch = sha256_hex(&canonical(&result));
     if d["content_hash"].as_str() != Some(ch.as_str()) { return Err(ApiError::unprocessable("CONTENT_HASH_MISMATCH", "content_hash must be sha256 of the canonical inline_result")); }
     let sig = d["signature"].as_str().ok_or_else(|| ApiError::bad("MISSING_FIELD", "signature"))?;
-    auth::verify_agent_payload(st, ctx.agent_id, ch.as_bytes(), sig).await?;
+    auth::verify_agent_payload(&mut *tx, ctx.agent_id, ch.as_bytes(), sig).await?;
     let did: Uuid = sqlx::query("INSERT INTO task_deliverables(contract_id, attempt, inline_result, evidence, content_hash, provider_sig) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id")
         .bind(c.id).bind(attempt as i32).bind(&result).bind(json!(evidence)).bind(&ch).bind(sig).fetch_one(&mut **tx).await?.get("id");
     let v = db::transition(tx, id, "SUBMITTED", &format!("agent:{}", ctx.agent_id)).await?;
@@ -294,7 +294,7 @@ pub async fn deliver(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: Header
     let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
     st.rate(ctx.agent_id, "write")?;
     let b = jbody(&body)?;
-    idem_tx!(st, ctx.org_id, h, uri, body, |tx| { insert_deliverable(&st, &mut tx, &ctx, id, &b).await? })
+    idem_tx!(st, ctx.org_id, h, uri, body, |tx| { insert_deliverable(&mut tx, &ctx, id, &b).await? })
 }
 
 /// Minimal A2A TaskStatusUpdate mapping (05 §6). COMPLETED carries the deliverable and moves the task to
@@ -309,7 +309,7 @@ pub async fn a2a_status(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: Hea
         match state.as_str() {
             "TASK_STATE_COMPLETED" => {
                 let d = b["metadata"]["nexus"]["deliverable"].clone();
-                let (code, mut out) = insert_deliverable(&st, &mut tx, &ctx, id, &d).await?;
+                let (code, mut out) = insert_deliverable(&mut tx, &ctx, id, &d).await?;
                 out["a2a_state"] = json!(state); out["maps_to"] = json!("SUBMITTED");
                 (code, out)
             }
@@ -403,7 +403,7 @@ pub async fn verify(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
         let d = sqlx::query("SELECT id, attempt, inline_result, evidence FROM task_deliverables WHERE contract_id=$1 ORDER BY attempt DESC LIMIT 1").bind(c.id).fetch_one(&mut *tx).await?;
         let (latest, attempt, result, evidence): (Uuid, i32, Option<Value>, Value) = (d.get(0), d.get(1), d.get(2), d.get(3));
         if latest != did { return Err(ApiError::conflict("STALE_DELIVERABLE", "verify the latest attempt")); }
-        auth::verify_agent_payload(&st, ctx.agent_id, &canonical(&verification_payload(did, &verdict, &checks)), &sig).await?;
+        auth::verify_agent_payload(&mut *tx, ctx.agent_id, &canonical(&verification_payload(did, &verdict, &checks)), &sig).await?;
         let (det_ok, det) = deterministic_checks(&t.criteria, &result.clone().unwrap_or(json!({})), &evidence, t.input["target_url"].as_str().unwrap_or(""));
         if verdict == "pass" && !det_ok {
             return Err(ApiError::unprocessable("VERDICT_CONFLICTS_WITH_CHECKS", format!("deterministic checks failed: {}", det["failures"])));
