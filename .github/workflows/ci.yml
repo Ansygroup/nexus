@@ -88,8 +88,14 @@ jobs:
           NEXUS_RUNNER_PRIV_JWK=$(node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(JSON.parse(s).priv)))' <<< "$KEYS")
           PUB=$(node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(JSON.parse(s).pub)))' <<< "$KEYS")
           unset KEYS
-          start 1 NEXUS_EVIDENCE_IMPORT_KEYS="[$PUB]" || exit 1
-          echo "== evidence import (signed trusted-runner evidence + negative tests)"; NEXUS_RUNNER_PRIV_JWK="$NEXUS_RUNNER_PRIV_JWK" node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # Second runner keypair, ECDSA P-256 (ES256): both public keys are configured together, which is the
+          # rotation window; the sim proves both verify on the live server (T-EVIMP-14/15/16).
+          KEYS2=$(node -e 'const c=require("crypto");const {privateKey,publicKey}=c.generateKeyPairSync("ec",{namedCurve:"P-256"});console.log(JSON.stringify({priv:privateKey.export({format:"jwk"}),pub:publicKey.export({format:"jwk"})}))')
+          NEXUS_RUNNER_PRIV_JWK_ES256=$(node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(JSON.parse(s).priv)))' <<< "$KEYS2")
+          PUB2=$(node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>process.stdout.write(JSON.stringify(JSON.parse(s).pub)))' <<< "$KEYS2")
+          unset KEYS2
+          start 1 NEXUS_EVIDENCE_IMPORT_KEYS="[$PUB,$PUB2]" || exit 1
+          echo "== evidence import (signed trusted-runner evidence + negative tests)"; NEXUS_RUNNER_PRIV_JWK="$NEXUS_RUNNER_PRIV_JWK" NEXUS_RUNNER_PRIV_JWK_ES256="$NEXUS_RUNNER_PRIV_JWK_ES256" node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Live tier of the lifecycle E2E against the running core (real server + Postgres; mock runtime stand-in,
           # and the test asserts a mock run does NOT raise the evidence level). Fake GitHub fixtures pin the SHAs.
           python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" --prepare-live /tmp/nexus-gh-live || exit 1

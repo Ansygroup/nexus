@@ -20,7 +20,12 @@ const RUN_URL = 'https://github.com/Ansygroup/nexus/actions/runs/46647180750';
 
 // Canonical JSON matching the Rust canon::canonical (serde_json: sorted keys, compact).
 const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
-const sign = (privJwk, msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
+// JWS wire form by key type: Ed25519 signs directly; EC P-256 signs SHA-256 with IEEE-P1363 r||s output (ES256).
+const sign = (privJwk, msg) => {
+  const key = crypto.createPrivateKey({ key: privJwk, format: 'jwk' });
+  const b = Buffer.from(canon(msg));
+  return (privJwk.kty === 'EC' ? crypto.sign('sha256', b, { key, dsaEncoding: 'ieee-p1363' }) : crypto.sign(null, b, key)).toString('base64url');
+};
 const envelope = (id, over = {}) => ({ artifact_sha256: ART, capability_id: id, details: {}, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL, ...over });
 
 async function org(name) {
@@ -93,6 +98,19 @@ async function main() {
   check('T-EVIMP-12', 'core catalogue reads executed (runnable) via the gateway-signed push', g2.status === 200 && g2.json?.evidence_level === 'executed' && g2.json?.runnable === true, j(g2));
   const pe2 = await rr.pushExecuted(gwStub);
   check('T-EVIMP-13', 'second pushExecuted is a no-op (already executed in core)', pe2.find((x) => x.key === 'text.sha256')?.pushed === false, JSON.stringify(pe2));
+
+  // ---- ES256 (ECDSA P-256) runner key: the live rotation window. The server was started with BOTH the
+  // Ed25519 key above and this ES256 key configured; acceptance here proves the multi-algorithm window end to end.
+  const esJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK_ES256 || 'null');
+  if (!esJwk) { console.error('NEXUS_RUNNER_PRIV_JWK_ES256 (private JWK JSON, env only) is required'); process.exit(2); }
+  const esEnv = envelope(cap2.id, { level: 'tested' });
+  const okEs = await imp(cap2.id, { ...esEnv, signature: sign(esJwk, esEnv) });
+  check('T-EVIMP-14', 'import signed with the configured ES256 key is accepted (rotation window live)', okEs.status === 201 && okEs.json?.level === 'tested', j(okEs));
+  const okEdStill = await imp(cap2.id, { ...esEnv, signature: sign(privJwk, esEnv) });
+  check('T-EVIMP-15', 'the Ed25519 key still verifies alongside ES256 (both configured)', okEdStill.status === 201, j(okEdStill));
+  const otherEs = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'jwk' });
+  const badEs = await imp(cap2.id, { ...esEnv, signature: sign(otherEs, esEnv) });
+  check('T-EVIMP-16', 'ES256 signature from a non-configured P-256 key is refused', badEs.status === 401 && badEs.json?.code === 'EVIDENCE_UNTRUSTED', j(badEs));
 
   const n = results.filter((x) => !x.ok).length;
   console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
