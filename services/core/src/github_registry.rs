@@ -303,6 +303,37 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
 
 fn id_org_helper(org: &Uuid) -> Uuid { *org }
 
+/// Root only: a source check files a pending human re-pin approval after upstream HEAD moved away from the
+/// pinned SHA (P2-5). The registry never re-pins itself: the project stays pinned until an approved decision,
+/// and any climb back needs a manifest plus fresh signed evidence at the new SHA. A repeat check while one
+/// re-pin is pending returns the same approval instead of stacking.
+pub async fn request_repin(st: S, Path(project_id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let b = jbody(&body)?;
+    let new_sha = s(&b, "new_head_sha")?;
+    if new_sha.len() != 40 || !new_sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+        return Err(ApiError::bad("BAD_FIELD", "new_head_sha must be 40 lowercase hex"));
+    }
+    let row = sqlx::query("SELECT p.org_id, p.repo, v.commit_sha FROM projects p JOIN project_versions v ON v.project_id=p.id WHERE p.id=$1 ORDER BY v.created_at DESC LIMIT 1")
+        .bind(project_id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let org: Uuid = row.get("org_id");
+    let repo: Option<String> = row.get("repo");
+    let old_sha: String = row.get("commit_sha");
+    if new_sha == old_sha {
+        return Err(ApiError::conflict("NO_SOURCE_MOVE", "the reported HEAD equals the pinned SHA; nothing to re-pin"));
+    }
+    if let Some(pend) = sqlx::query("SELECT id FROM approvals WHERE org_id=$1 AND action_kind=$2 AND status='pending' AND action_payload->>'project_id'=$3")
+        .bind(org).bind(crate::approvals::REPIN_KIND).bind(project_id.to_string()).fetch_optional(&st.pool).await? {
+        let id: Uuid = pend.get("id");
+        return Ok(reply(StatusCode::OK, json!({"approval_id": id, "action_kind": crate::approvals::REPIN_KIND, "status": "pending", "already_pending": true})));
+    }
+    let payload = json!({"project_id": project_id, "repo": repo, "old_sha": old_sha, "new_head_sha": new_sha,
+        "compare_url": repo.as_ref().map(|r| format!("https://github.com/{r}/compare/{old_sha}...{new_sha}"))});
+    let id = crate::approvals::request_approval(&st, Some(org), crate::approvals::REPIN_KIND, payload, "system", "source-check").await?;
+    Ok(reply(StatusCode::ACCEPTED, json!({"approval_id": id, "action_kind": crate::approvals::REPIN_KIND, "status": "pending", "old_sha": old_sha, "new_head_sha": new_sha})))
+}
+
 /// Root only: approve a runtime adapter as isolated for `executed` evidence (ADR-020). Deliberate, audited step;
 /// the trigger on capability_evidence refuses executed evidence on unapproved adapters.
 pub async fn approve_isolated_adapter(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {

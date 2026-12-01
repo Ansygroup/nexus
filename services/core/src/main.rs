@@ -158,6 +158,7 @@ async fn main() {
         .route("/v1/approvals", get(ap::list_approvals))
         .route("/v1/approvals/{approval_id}/decision", post(ap::decide_approval))
         .route("/v1/sandbox/capabilities/{capability_id}/level", post(gr::set_level))
+        .route("/v1/sandbox/projects/{project_id}/repin-request", post(gr::request_repin))
         .route("/v1/projects/{project_id}/analyze", post(c::analyze_project))
         .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))
         .route("/v1/capabilities", get(c::list_capabilities))
