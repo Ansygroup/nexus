@@ -851,6 +851,34 @@ async function main() {
       `quoted=${st(quoted.json.id)}/${rCount(quoted.json.id)} discovering=${st(discovering.json.id)}/${rCount(discovering.json.id)}`);
   }
 
+  // ---------- M4-CHAOS-3: settle vs dispute race ----------
+  {
+    const oG2 = await org('Org CHAOS2', { mint: 60 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
+    const xg2 = await agent(oG2, 'agent-chaos2', 'Client CHAOS2');
+    const bg2 = await worker(oB, 'site-analysis-b-chaos2', 3 * C1);
+    const cg2 = await agent(oC, 'verifier-c-chaos2', 'Verifier C CH2');
+    const sCount2 = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
+    const outcomes = [];
+    for (let i = 0; i < 6; i++) {
+      const r = await toRunning(xg2, bg2, cg2, target);
+      if (r.err) { outcomes.push({ err: r.err.text }); continue; }
+      await deliverAndVerify(bg2, cg2, r.task, 1);
+      const rv = await review(r.task.id, 'approve', 'chaos2 race');
+      // now a settlement is pending: race the client's dispute against a settlement pass
+      const [dsp] = await Promise.all([
+        xg2.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'race: report incomplete' }),
+        nx.rootCall('POST', '/v1/sandbox/run-settlements', {}),
+      ]);
+      const settled = sCount2(r.task.id);
+      const finalState = sql(`SELECT state FROM task_requests WHERE id='${r.task.id}'`);
+      outcomes.push({ id: r.task.id, dsp: dsp.status, settled, finalState, rv: rv.status });
+    }
+    // exactly one winner per task: money moved and dispute refused, XOR dispute opened and no money moved. Both together = a real defect.
+    const bad = outcomes.filter((o) => o.err || o.rv !== 201 || !((o.settled === 1 && o.dsp !== 201) || (o.settled === 0 && o.dsp === 201 && o.finalState === 'DISPUTED')));
+    check('M4-CHAOS-3', 'settle vs dispute race on 6 VERIFIED tasks: per task exactly ONE winner (settle XOR dispute), never both, no 5xx',
+      bad.length === 0 && outcomes.every((o) => !o.err && o.dsp < 500), JSON.stringify(outcomes));
+  }
+
   // ---------- global invariants + T-LOG-1 + T-AUD-1 ----------
   {
     const neg = Number(sql("SELECT count(*) FROM wallet_balances WHERE kind<>'nexus_mint' AND balance_micro<0"));
