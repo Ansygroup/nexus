@@ -1,6 +1,6 @@
 # ADR-016 Sandbox runner for third-party code
 
-- **Status:** Proposed. Needs owner approval before any real third-party code runs. Supersedes the "no third-party code in v1" line of ADR-011 only after approval.
+- **Status:** Accepted by the main agent (relayed as owner-approved direction, 2026-12-01). Real runs stay blocked by the code gates until a Docker host is ready, the negative test passes and `sandbox/OWNER_APPROVED` exists.
 - **Date:** 2026-12-01
 - **Branch:** `nexus/sandbox-runner` (never merged by this agent; the main agent owns the merge)
 
