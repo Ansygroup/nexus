@@ -101,6 +101,7 @@ async fn main() {
         .route("/v1/delegations", post(r::create_delegation))
         .route("/v1/agents", post(r::register_agent))
         .route("/v1/agents/{agent_id}", get(r::get_agent))
+        .route("/v1/agents/{agent_id}/reputation", get(r::get_reputation))
         .route("/v1/agents/{agent_id}/keys/{kid}/revoke", post(r::revoke_key))
         .route("/v1/agents/{agent_id}/endpoints/{endpoint_id}/verify", post(r::verify_endpoint))
         .route("/v1/agents/{agent_id}/capabilities", post(r::publish_capability).get(r::list_capabilities))
