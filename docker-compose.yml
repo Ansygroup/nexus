@@ -40,6 +40,7 @@ services:
     build: services/dashboard
     environment:
       NEXUS_BASE: http://core:8080
+      DASH_BIND: "0.0.0.0"
       NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       PORT: "3900"
     ports:

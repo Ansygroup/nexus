@@ -25,6 +25,7 @@ The dashboard holds the root token server-side; the browser only ever sees the p
 | `NEXUS_DB_PASSWORD` | db | `nexus-dev-only` | override for anything beyond a laptop |
 | `NEXUS_BIND` | core | `0.0.0.0:8080` in the image | compose publishes on 127.0.0.1:18080 |
 | `NEXUS_ALLOW_CONTAINER_BIND` | core | off | required for any non-loopback bind (dev-grade auth; the host port stays loopback-published) |
+| `DASH_BIND` | dashboard | `127.0.0.1` | `0.0.0.0` inside a container; it holds the root token, so the host port must stay loopback-published |
 | `NEXUS_SETTLE_INTERVAL_MS` | core | 500 | settlement worker tick; 0 disables (use `/v1/sandbox/run-settlements`) |
 | `NEXUS_RL_WRITES` | core | 60/min/agent | write rate limit |
 
