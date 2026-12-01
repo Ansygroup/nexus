@@ -241,7 +241,7 @@ pub async fn get_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: H
         "reason": d.get::<String, _>("reason"), "status": d.get::<String, _>("status"),
         "resolution_notes": d.get::<Option<String>, _>("resolution_notes"),
         "created_at": d.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
-        "resolved_at": d.get::<Option<chrono::DateTime<chrono::Utc>, _>>("resolved_at").map(|t| t.to_rfc3339()),
+        "resolved_at": d.get::<Option<chrono::DateTime<chrono::Utc>>, _>("resolved_at").map(|t| t.to_rfc3339()),
         "evidence_deadline_at": d.get::<chrono::DateTime<chrono::Utc>, _>("evidence_deadline_at").to_rfc3339(),
         "evidence": ev.iter().map(|e| json!({"evidence_id": e.get::<i64, _>("id"), "submitted_by": e.get::<Uuid, _>("submitted_by"), "kind": e.get::<String, _>("kind"), "body": e.get::<String, _>("body"), "created_at": e.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339()})).collect::<Vec<_>>(),
     })))
