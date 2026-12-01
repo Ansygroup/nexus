@@ -1,20 +1,11 @@
 name: capability-run
-# Runs ONE pinned capability of this repository. No secrets are used. Inputs are passed as a file, never interpolated into a shell command.
+# Runs ONE capability of this repository at the exact pinned commit. No secrets are used.
+# Trigger: a push to a branch named cap/<execution-id> whose single commit (parent = the pinned SHA)
+# adds .nexus-run/request.json. Inputs are read from that file, never interpolated into a shell command.
+# (workflow_dispatch is not usable until this file is on the default branch; the push trigger works now.)
 on:
-  workflow_dispatch:
-    inputs:
-      execution_id:
-        description: 'NEXUS execution id (uuid)'
-        required: true
-      capability:
-        description: 'capability key from nexus.manifest.json'
-        required: true
-      commit_sha:
-        description: 'commit to run (40 hex)'
-        required: true
-      input_b64:
-        description: 'base64 of the JSON input'
-        required: true
+  push:
+    branches: ['cap/**']
 permissions:
   contents: read
 jobs:
@@ -24,26 +15,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.commit_sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 20
       - name: run capability
-        env:
-          CAP: ${{ inputs.capability }}
-          INPUT_B64: ${{ inputs.input_b64 }}
-          EXEC_ID: ${{ inputs.execution_id }}
         run: |
           set -euo pipefail
-          [ "$CAP" = "repo.analyze" ] || { echo "unknown capability"; exit 4; }
           mkdir -p /tmp/cap
-          printf '%s' "$INPUT_B64" | base64 -d > /tmp/cap/input.json
+          CAP=$(jq -r '.capability' .nexus-run/request.json)
+          EXEC_ID=$(jq -r '.execution_id' .nexus-run/request.json)
+          [ "$CAP" = "repo.analyze" ] || { echo "unknown capability"; exit 4; }
+          jq -c '.input' .nexus-run/request.json > /tmp/cap/input.json
           node services/analyzer/capability-entry.mjs /tmp/cap/input.json /tmp/cap/output.json
-          printf '{"execution_id":"%s","commit_sha":"%s"}\n' "$EXEC_ID" "$(git rev-parse HEAD)" > /tmp/cap/meta.json
+          jq -n --arg e "$EXEC_ID" --arg c "$(git rev-parse HEAD^)" --arg h "$(git rev-parse HEAD)" '{execution_id:$e, pinned_commit_sha:$c, run_commit_sha:$h}' > /tmp/cap/meta.json
       - uses: actions/upload-artifact@v4
         with:
-          name: result-${{ inputs.execution_id }}
+          name: result
           path: |
             /tmp/cap/output.json
             /tmp/cap/meta.json
