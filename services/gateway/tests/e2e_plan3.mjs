@@ -40,7 +40,7 @@ check('autoplan keeps deps.audit single-step when repo is provided (no unneeded 
 const ar = ap.ok ? await P.run(ap.steps) : { ok: false };
 check('autoplan single step ran for real on Actions with a real inventory', ar.ok && ar.executed === 1 && ar.outputs.s1.total_dependencies > 0, JSON.stringify(ar).slice(0, 300));
 const ap2 = P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
-check('autoplan still derives repo.analyze -> manifest.draft when ref is required (ref alias from commit_sha)', ap2.ok && ap2.steps.map((x) => x.capability).join() === 'repo.analyze,manifest.draft', JSON.stringify(ap2).slice(0, 300));
+check('autoplan derives a 2-step chain into manifest.draft when ref is required (ref wired from a producer commit_sha)', ap2.ok && ap2.steps.length === 2 && ap2.steps[1].capability === 'manifest.draft' && ap2.steps[1].input.ref.$ref === 's1.commit_sha', JSON.stringify(ap2).slice(0, 300));
 const ev = { date: new Date().toISOString(), pinned_commit: PIN, target: TARGET, checks, passed: n - fail, total: n, plan_result: r, autoplan: { steps: ap.steps, result: ar } };
 fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify(ev, null, 2));
 console.log(`RESULT ${n - fail}/${n} passed, ${fail} failed`); process.exit(fail ? 1 : 0);
