@@ -264,8 +264,9 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
     if !st.evidence_import_keys.iter().any(|k| crate::canon::verify_any(k, &msg, &sig)) {
         return Err(ApiError::unauth("EVIDENCE_UNTRUSTED", "signature does not verify against any configured trusted-runner key; the evidence is refused"));
     }
-    let cap = sqlx::query("SELECT c.org_id, v.commit_sha FROM capabilities c JOIN project_versions v ON v.id=c.project_version_id WHERE c.id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let cap = sqlx::query("SELECT c.org_id, c.evidence_level, v.commit_sha FROM capabilities c JOIN project_versions v ON v.id=c.project_version_id WHERE c.id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
     let org: Uuid = cap.get("org_id");
+    let old_level: String = cap.get("evidence_level");
     let csha: String = cap.get("commit_sha");
     if csha != sha {
         return Err(ApiError::conflict("SHA_MISMATCH", format!("evidence pinned to {} but the capability is registered at {}; refused", sha, csha)));
@@ -291,7 +292,11 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
         .bind(id).bind(org).bind(&level).bind(kind).bind(exec_id).bind(&art).bind(&details)
         .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
     let eid: Uuid = r.get("id");
-    db::audit(&mut tx, Some(org), "system", "trusted-runner-import", "capability.evidence_import", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind, "pinned_commit_sha": sha, "run_url": run_url, "execution_id": exec_id})).await?;
+    // The signed envelope carries the level the trusted runner proved; apply the climb atomically with the
+    // evidence record (the capability_level_guard trigger passes because the row exists in this tx). Never
+    // lowers: importing `tested` after `executed` leaves the level at `executed`.
+    sqlx::query("UPDATE capabilities SET evidence_level=$2 WHERE id=$1 AND evidence_rank($2) > evidence_rank(evidence_level)").bind(id).bind(&level).execute(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REQUIRED"))?;
+    db::audit(&mut tx, Some(org), "system", "trusted-runner-import", "capability.evidence_import", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind, "pinned_commit_sha": sha, "run_url": run_url, "execution_id": exec_id, "level_from": old_level, "level_to": level})).await?;
     tx.commit().await?;
     Ok(reply(StatusCode::CREATED, json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind, "pinned_commit_sha": sha, "execution_id": exec_id})))
 }
