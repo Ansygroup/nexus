@@ -36,7 +36,7 @@ fn map_card(card: &Value) -> ApiResult<(Vec<Value>, Vec<Value>, Value)> {
         if k["tags"].as_array().map(|a| a.is_empty()).unwrap_or(true) { return Err(ApiError::bad("MISSING_FIELD", "skill.tags (non-empty array)")); }
     }
     let skills = sk.iter().map(|k| json!({"key": k["id"], "name": k["name"], "description": k["description"], "tags": k["tags"]})).collect::<Vec<_>>();
-    let offer = card["capabilities"]["extensions"].as_array().ok().and_then(|es| es.iter().find(|e| e["uri"] == "urn:nexus:ext:offer:v0")).map(|e| e["params"].clone()).unwrap_or(json!({}));
+    let offer = card["capabilities"]["extensions"].as_array().and_then(|es| es.iter().find(|e| e["uri"] == "urn:nexus:ext:offer:v0")).map(|e| e["params"].clone()).unwrap_or(json!({}));
     Ok((endpoints, skills, offer))
 }
 
