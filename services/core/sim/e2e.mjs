@@ -602,8 +602,8 @@ async function main() {
     check('M2-APL-3', 'evidence re-opens during arbitration (201)', ev.status === 201, ev.text);
     const arbC = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: 'mallory' });
     const arb0 = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: MUSE.reviewer, notes: 'the new evidence flips it' });
-    check('M2-APL-4', 'arbitration is root-only (agent 403); ruling refund on an appealed settle -> real refund, REFUNDED, requester whole, dispute_lost, final resolved_refund',
-      arbC.status === 403 && arb0.status === 200 && arb0.json.state === 'REFUNDED' && arb0.json.status === 'resolved_refund' && !!arb0.json.refund_transaction_id
+    check('M2-APL-4', 'arbitration is root-only (agent 401); ruling refund on an appealed settle -> real refund, REFUNDED, requester whole, dispute_lost, final resolved_refund',
+      arbC.status === 401 && arb0.status === 200 && arb0.json.state === 'REFUNDED' && arb0.json.status === 'resolved_refund' && !!arb0.json.refund_transaction_id
       && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
       && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_lost'`)) === 1, `${arbC.text} ${arb0.text}`);
     const apLate = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'again' });

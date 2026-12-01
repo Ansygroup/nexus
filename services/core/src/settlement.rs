@@ -313,15 +313,16 @@ pub async fn appeal_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h
     if reason.is_empty() || reason.len() > 2000 { return Err(ApiError::bad("BAD_FIELD", "reason 1..2000 chars")); }
     idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
         let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let exists: bool = sqlx::query("SELECT EXISTS(SELECT 1 FROM dispute_appeals WHERE dispute_id=$1)").bind(did).fetch_one(&mut *tx).await?.get(0);
+        if exists { return Err(ApiError::conflict("APPEAL_EXISTS", "this dispute was already appealed")); }
         let status: String = d.get("status");
         if status != "resolved_refund" && status != "resolved_settle" { return Err(ApiError::conflict("DISPUTE_NOT_RESOLVED", "only a resolved dispute can be appealed")); }
         let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
         if ctx.agent_id != req && Some(ctx.agent_id) != prov { return Err(ApiError::forbidden("NOT_PARTY", "only the requester or the provider can appeal")); }
         let resolved_at = d.get::<Option<chrono::DateTime<chrono::Utc>>, _>("resolved_at").ok_or_else(ApiError::not_found)?;
         if resolved_at + chrono::Duration::hours(APPEAL_WINDOW_HOURS) < chrono::Utc::now() { return Err(ApiError::conflict("APPEAL_CLOSED", "the 48h appeal window has passed")); }
-        let aid: Uuid = sqlx::query("INSERT INTO dispute_appeals(dispute_id, appealed_by_agent, original_resolution, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (dispute_id) DO NOTHING RETURNING id")
-            .bind(did).bind(ctx.agent_id).bind(&status).bind(&reason).fetch_optional(&mut *tx).await?
-            .ok_or_else(|| ApiError::conflict("APPEAL_EXISTS", "this dispute was already appealed"))?.get(0);
+        let aid: Uuid = sqlx::query("INSERT INTO dispute_appeals(dispute_id, appealed_by_agent, original_resolution, reason) VALUES ($1,$2,$3,$4) RETURNING id")
+            .bind(did).bind(ctx.agent_id).bind(&status).bind(&reason).fetch_one(&mut *tx).await?.get(0);
         let deadline = chrono::Utc::now() + chrono::Duration::hours(24);
         sqlx::query("UPDATE disputes SET status='appealed', evidence_deadline_at=$2 WHERE id=$1").bind(did).bind(deadline).execute(&mut *tx).await?;
         let mut held = false;
