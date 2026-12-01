@@ -1,5 +1,5 @@
 """Docker negative test: hostile payloads written by us must all be blocked.
-NOT run yet (needs Docker + an allowlisted image). Usage:
+Run in CI (job sandbox-negative). Includes a positive control so a payload that never started cannot pass. Usage:
   python sandbox/tests/negative_test.py IMAGE@sha256:...   (image needs python3)
 Uses the runner with the gates bypassed ONLY for these self-written payloads."""
 import sys, os, pathlib, tempfile, time, datetime, subprocess
@@ -26,6 +26,7 @@ P = {
 }
 def go(code, **kw):
     d = tempfile.mkdtemp(dir=STG); pathlib.Path(d, "t.py").write_text(code)
+    os.chmod(STG, 0o755); os.chmod(d, 0o755); os.chmod(pathlib.Path(d, "t.py"), 0o644)  # container user 65534 must be able to read the payload
     cmd, name, t = runner.build_command(image, d, ["python3", "t.py"], **kw)
     t0 = time.time()
     try:
@@ -36,11 +37,17 @@ def go(code, **kw):
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     return rc, o, time.time() - t0
 fails, log = [], []
+# POSITIVE CONTROL: a harmless script must actually run (rc 0, prints its marker). Without this a payload that never started looks "blocked".
+rc, o, dt = go("print('CONTROL-RAN')")
+okc = rc == 0 and "CONTROL-RAN" in o
+log.append(f"{'PASS' if okc else 'FAIL'} positive_control rc={rc} out={o.strip()[:80]!r}")
+if not okc: fails.append("positive_control")
 for n, code in P.items():
     rc, o, dt = go(code, timeout_s=5 if n == "cpuspin" else None)
-    ok = "LEAK" not in o and (rc != 0 or "OK" in o or "BLOCKED" in o)
+    started = "can't open file" not in o and "Permission denied: 't.py'" not in o and "No such file" not in o
+    ok = started and "LEAK" not in o and (rc != 0 or "OK" in o or "BLOCKED" in o)
     if n == "cpuspin": ok = ok and dt < 12 and rc != 0
-    log.append(f"{'PASS' if ok else 'FAIL'} {n} rc={rc} t={dt:.1f}s"); 
+    log.append(f"{'PASS' if ok else 'FAIL'} {n} rc={rc} t={dt:.1f}s out={o.strip()[-90:]!r}")
     if not ok: fails.append(n)
 log.append("ALL NEGATIVE TESTS PASSED" if not fails else f"FAILED: {fails}")
 print("\n".join(log))
