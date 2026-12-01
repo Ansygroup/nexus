@@ -23,6 +23,8 @@ services:
       NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       NEXUS_APPLY_MIGRATIONS: "1"
       NEXUS_BIND: 0.0.0.0:8080
+      # Explicit opt-in for the in-container bind; the host port below stays on 127.0.0.1.
+      NEXUS_ALLOW_CONTAINER_BIND: "1"
     ports:
       - "127.0.0.1:18080:8080"
     depends_on:

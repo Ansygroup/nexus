@@ -56,7 +56,10 @@ async fn main() {
     let url = std::env::var("NEXUS_DB_URL").expect("NEXUS_DB_URL");
     let root = std::env::var("NEXUS_ROOT_TOKEN").expect("NEXUS_ROOT_TOKEN (local dev only)");
     let bind = env("NEXUS_BIND", "127.0.0.1:8080");
-    if !bind.starts_with("127.0.0.1:") { panic!("sandbox core binds to 127.0.0.1 only"); }
+    // Loopback-only by default (dev-grade auth). A container may bind 0.0.0.0 ONLY with an explicit
+    // opt-in, and the compose file still publishes the port on the host's 127.0.0.1.
+    let container_bind_ok = env("NEXUS_ALLOW_CONTAINER_BIND", "0") == "1";
+    if !bind.starts_with("127.0.0.1:") && !container_bind_ok { panic!("sandbox core binds to 127.0.0.1 only (inside a container, set NEXUS_ALLOW_CONTAINER_BIND=1 and publish on the host loopback)"); }
     let pool = sqlx::postgres::PgPoolOptions::new().max_connections(10).connect(&url).await.expect("db connect");
     if env("NEXUS_APPLY_MIGRATIONS", "0") == "1" {
         for (name, sql) in MIGRATIONS {
