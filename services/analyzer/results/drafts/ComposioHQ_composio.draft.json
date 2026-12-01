@@ -39,6 +39,10 @@
             "composio"
           ]
         },
+        "io": {
+          "input_mode": "http",
+          "output_mode": "http"
+        },
         "setup": {
           "steps": [
             {
@@ -177,6 +181,7 @@
       "output_path": null
     },
     "notes": [
+      "http.call: io http/http (certain from entrypoint kind http_service)",
       "http.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted"
     ]
   },

@@ -14,6 +14,15 @@ const KIND_MAP = {
   library: { key: 'library.call', desc: 'Calls a library function' },
 };
 
+// io modes that follow with certainty from the detected entrypoint KIND alone (protocol facts, not guesses).
+// cli: input argv is certain but the output format is not (a CLI may print text, not JSON) -> io stays omitted.
+// library: no process boundary -> io stays omitted.
+const IO_BY_KIND = {
+  http_service: { input_mode: 'http', output_mode: 'http' },
+  openapi_api: { input_mode: 'http', output_mode: 'http' },
+  mcp_server_or_client: { input_mode: 'stdin_json', output_mode: 'stdout_json' },
+};
+
 export function draftManifest(r) {
   const sug = r.wrapper_suggestion || { kind: 'none' };
   const sidecar = { source_report: { full_name: r.project.full_name, commit_sha: r.project.commit_sha, report_version: r.report_version }, wrapper_suggestion: sug, setup: { steps: (r.ci_commands || []).map((c) => ({ command: c.command, from: c.source.path, run_policy: 'isolated_sandbox_only' })) }, io: { input_mode: 'unknown', output_mode: 'unknown', output_path: null }, notes: [] };
@@ -31,15 +40,19 @@ export function draftManifest(r) {
       execution_policy: { max_timeout_seconds: 60, max_cost_micro: 0, idempotent: false },
       entrypoint: { kind: 'command', argv: [slug] },
     });
+    const io = IO_BY_KIND[c.kind];
+    if (io) { caps[caps.length - 1].io = io; sidecar.notes.push(`${m.key}: io ${io.input_mode}/${io.output_mode} (certain from entrypoint kind ${c.kind})`); }
+    else if (c.kind === 'cli') sidecar.notes.push(`${m.key}: io omitted (input argv certain, output format unknown)`);
     sidecar.notes.push(`${m.key}: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted`);
   }
   const lic = r.license?.spdx_id;
   if (!lic) sidecar.notes.push('license unknown: manifest uses UNKNOWN and the project stays private');
   if (!caps.length) return { manifest: null, sidecar, reason: 'no capability kind maps to a manifest capability' };
-  // v1.1: carry the project's own CI commands as DATA (never executed on add or analysis). io stays omitted while the mode is unknown.
+  // v1.1: carry the project's own CI commands as DATA (never executed on add or analysis), and io modes that are
+  // certain from the entrypoint kind. io stays omitted wherever a mode would be a guess.
   const steps = (r.ci_commands || []).filter((c) => c.command && c.command.length <= 300 && c.source?.path && c.source.path.length <= 200).slice(0, 20).map((c) => ({ command: c.command, from: c.source.path }));
-  const v11 = steps.length > 0;
-  if (v11) for (const c of caps) c.setup = { steps };
+  const v11 = steps.length > 0 || caps.some((c) => c.io);
+  if (steps.length > 0) for (const c of caps) c.setup = { steps };
   return { manifest: { manifest_version: v11 ? '1.1' : '1', project: slug, commit_sha: r.project.commit_sha, license: lic || 'UNKNOWN', capabilities: caps }, sidecar, reason: null };
 }
 
