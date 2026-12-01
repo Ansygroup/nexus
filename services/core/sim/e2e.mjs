@@ -428,7 +428,7 @@ async function main() {
     }
     console.log(`   T-POL-3 branch: ${day1 ? 'day-1 window boundary' : 'monthly cap'} (db timezone ${sql('SHOW timezone')})`);
     const oL = await org('Org L (allowlist)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1, { allowed_capabilities: ['translation'] }] });
-    const l = await agent(oL, 'agent-load', 'Client LOAD');
+    const l = await agent(oL, 'agent-l', 'Client L');
     const tl = await l.call('POST', '/v1/tasks', A.taskBody(target));
     check('T-POL-4', 'capability allowlist: site-analysis not allowed -> 403 POLICY_DENIED', tl.status === 403 && tl.json.code === 'POLICY_DENIED', tl.text);
     const past = new Date(Date.now() - 60_000).toISOString();
