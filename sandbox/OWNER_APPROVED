@@ -1,0 +1,4 @@
+# Per-commit approvals for running third-party code in the sandbox. One 40-hex sha per line.
+# Source of approval: owner's delegated decision relayed by Main at 2026-12-01 11:58 EET (public OSS project, ephemeral GitHub Actions runner only,
+# no secrets or private data, network limits as designed). Scope: ripgrep 14.1.1 only.
+4649aa9700619f94cf9c66876e9549d83420e16c # BurntSushi/ripgrep tag 14.1.1 (Unlicense)

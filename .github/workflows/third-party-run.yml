@@ -1,0 +1,65 @@
+name: third-party-run
+# Runs ONE approved public OSS project in the NEXUS sandbox on an ephemeral GitHub-hosted runner.
+# No secrets, read-only token, nothing persisted. The commit must be listed in sandbox/OWNER_APPROVED (per exact sha).
+# Stage 1: sandbox negative test must pass. Stage 2: build the pinned commit (network: crates.io + github only, no secrets).
+# Stage 3: run the built binary in the sandbox: --network none, read-only, non-root, caps dropped, cpu/mem/pids/time limits.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      REPO: BurntSushi/ripgrep
+      SHA: 4649aa9700619f94cf9c66876e9549d83420e16c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: approval gate (exact commit)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - name: pull sandbox image and run negative test first
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)" >> "$GITHUB_ENV"
+          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+      - uses: actions/checkout@v4
+        with:
+          repository: BurntSushi/ripgrep
+          ref: 4649aa9700619f94cf9c66876e9549d83420e16c
+          path: /tmp/third-party-src
+          persist-credentials: false
+      - name: verify pinned commit, build
+        run: |
+          set -euo pipefail
+          cd /tmp/third-party-src
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          cargo build --release --locked 2>&1 | tail -3
+      - name: run in sandbox
+        run: |
+          set -euo pipefail
+          python3 sandbox/run_third_party.py "$SHA" "$IMG" /tmp/third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json
+      - name: assert results
+        run: |
+          python3 - <<'PY'
+          import json
+          r = json.load(open('/tmp/third-party-result.json'))
+          v, s = r['runs']
+          assert v['exit'] == 0 and 'ripgrep 14.1.1' in v['stdout'], v
+          matches = [json.loads(l) for l in s['stdout'].splitlines() if l.strip()]
+          n = sum(1 for m in matches if m['type'] == 'match')
+          assert s['exit'] == 0 and n == 3, (s['exit'], n)
+          print('OK ripgrep ran in sandbox: version', v['stdout'].splitlines()[0], '| matches', n)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: third-party-result
+          path: |
+            /tmp/third-party-result.json
+            /tmp/negative_test.out

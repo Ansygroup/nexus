@@ -1,0 +1,5 @@
+hello world
+foo bar
+hello again
+nothing here
+HELLO upper
