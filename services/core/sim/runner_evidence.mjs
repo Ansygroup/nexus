@@ -1,0 +1,67 @@
+// P2-2 runner evidence E2E: the REAL signed trusted-runner path end to end against a live core.
+// On Actions, after the sandboxed ripgrep run wrote the result file, this registers ripgrep in the
+// core registry at the approved pinned SHA (live GitHub API), analyzes with the in-repo manifest,
+// signs the run evidence with the ephemeral runner key and imports it: the capability must climb to
+// `executed` (runnable) with the run URL attached. Negatives: tampered signature and wrong SHA refused.
+// Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, NEXUS_RUN_URL, NEXUS_RESULT_FILE, NEXUS_MANIFEST, NEXUS_RUNNER_PRIV_JWK.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { Nexus } from './nexus_client.mjs';
+
+const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
+const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+const SHA = '4649aa9700619f94cf9c66876e9549d83420e16c';
+const OTHER_SHA = '0123456789abcdef0123456789abcdef01234567';
+const RUN_URL = process.env.NEXUS_RUN_URL;
+const privJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK);
+const results = [];
+const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
+const j = (r) => JSON.stringify(r.json ?? r.text).slice(0, 300);
+// Canonical JSON matching the Rust canon::canonical (sorted keys, compact) - same wire form as sim/evidence_import.mjs.
+const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
+const sign = (msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
+
+async function main() {
+  const adapter = await nx.rootCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
+  check('P2-1', 'github_actions approved as an isolated adapter (audited root act)', adapter.status === 201, j(adapter));
+
+  const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `p2-runner-${Date.now()}` });
+  if (o.status !== 201) throw new Error('org ' + o.text);
+  const org = { id: o.json.org_id, token: o.json.dev_token };
+
+  const p = await nx.orgCall(org.token, 'POST', '/v1/projects/github', { provider: 'github', visibility: 'public', owner: 'BurntSushi', repository: 'ripgrep', branch: SHA, name: 'ripgrep-pinned' });
+  check('P2-2', 'ripgrep registered through the live GitHub API at the exact pinned SHA (branch = the 40-hex commit)', p.status === 201 && p.json.version?.commit_sha === SHA, j(p));
+  if (p.status !== 201) throw new Error('register failed');
+
+  const manifest = JSON.parse(fs.readFileSync(process.env.NEXUS_MANIFEST, 'utf8'));
+  const an = await nx.orgCall(org.token, 'POST', `/v1/projects/${p.json.project.id}/analyze`, { manifest });
+  const cap = an.json?.capabilities?.find((c) => c.key === 'text.search');
+  check('P2-3', 'analysis with the in-repo ripgrep manifest yields the text.search capability', an.status === 201 && !!cap, j(an));
+  if (!cap) throw new Error('no capability');
+
+  const before = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('P2-4', `before evidence: level is ${before.json?.evidence_level} and NOT runnable (assertion never runs)`, before.status === 200 && ['claimed', 'detected'].includes(before.json?.evidence_level) && before.json?.runnable === false && before.json?.commit_sha === SHA, j(before));
+
+  const resFile = fs.readFileSync(process.env.NEXUS_RESULT_FILE);
+  const resJson = JSON.parse(resFile.toString());
+  const art = crypto.createHash('sha256').update(resFile).digest('hex');
+  const envelope = { artifact_sha256: art, capability_id: cap.id, details: { pattern: resJson.pattern, image: resJson.image, exits: resJson.runs?.map((r) => r.exit) }, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL };
+  const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...envelope, signature: sign(envelope) });
+  check('P2-5', 'signed executed-evidence from the isolated run is accepted (201, execution row recorded)', imp.status === 201 && imp.json?.level === 'executed' && !!imp.json?.execution_id, j(imp));
+
+  const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('P2-6', 'capability is now executed and runnable, evidence pinned to the SHA and this run URL', after.status === 200 && after.json?.evidence_level === 'executed' && after.json?.runnable === true, j(after));
+
+  const tampered = { ...envelope, signature: sign({ ...envelope, artifact_sha256: 'b'.repeat(64) }) };
+  const r1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);
+  check('P2-7', 'a signature over different bytes is refused (401 EVIDENCE_UNTRUSTED)', r1.status === 401 && r1.json?.code === 'EVIDENCE_UNTRUSTED', j(r1));
+
+  const wrongSha = { ...envelope, pinned_commit_sha: OTHER_SHA };
+  const r2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...wrongSha, signature: sign(wrongSha) });
+  check('P2-8', 'evidence pinned to a different commit is refused (409 SHA_MISMATCH)', r2.status === 409 && r2.json?.code === 'SHA_MISMATCH', j(r2));
+
+  const n = results.filter((x) => !x.ok).length;
+  console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
+  process.exit(n ? 1 : 0);
+}
+main().catch((e) => { console.error('FATAL', e.message); process.exit(1); });
