@@ -281,7 +281,7 @@ async fn insert_deliverable(tx: &mut Tx<'_>, ctx: &auth::AgentCtx, id: Uuid, d: 
     let ch = sha256_hex(&canonical(&result));
     if d["content_hash"].as_str() != Some(ch.as_str()) { return Err(ApiError::unprocessable("CONTENT_HASH_MISMATCH", "content_hash must be sha256 of the canonical inline_result")); }
     let sig = d["signature"].as_str().ok_or_else(|| ApiError::bad("MISSING_FIELD", "signature"))?;
-    auth::verify_agent_payload(&mut *tx, ctx.agent_id, ch.as_bytes(), sig).await?;
+    auth::verify_agent_payload(&mut *txmut **tx, ctx.agent_id, ch.as_bytes(), sig).await?;
     let did: Uuid = sqlx::query("INSERT INTO task_deliverables(contract_id, attempt, inline_result, evidence, content_hash, provider_sig) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id")
         .bind(c.id).bind(attempt as i32).bind(&result).bind(json!(evidence)).bind(&ch).bind(sig).fetch_one(&mut **tx).await?.get("id");
     let v = db::transition(tx, id, "SUBMITTED", &format!("agent:{}", ctx.agent_id)).await?;
