@@ -118,3 +118,28 @@ jobs:
           echo "== adversarial security tests"; python3 tests/e2e/adversarial/test_adversarial.py || FAILS=$((FAILS+1))
           echo "== lifecycle E2E (offline tier)"; python3 tests/e2e/lifecycle/e2e_lifecycle.py || FAILS=$((FAILS+1))
           echo "failed suites: $FAILS"; exit $FAILS
+
+  sandbox-negative:
+    # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
+    # No secrets, read-only token. Nothing from a third party runs here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: negative test
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          echo "image: $IMG"
+          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: negative-test-log
+          path: |
+            /tmp/negative_test.out
+            sandbox/tests/logs/
