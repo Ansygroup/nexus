@@ -88,7 +88,7 @@ jobs:
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
-            ../../target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
+            ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
       - name: import the signed evidence and verify the trust climb
         env:
