@@ -1,4 +1,12 @@
-# NEXUS Phase 1 — status (2026-11-30)
+# NEXUS Phase 1 — status (2026-12-01: COMPLETE)
+
+**Phase 1 is complete.** M1-M4 merged and green in CI on every PR: core suite 106/106, SDK live 12/12, dashboard smoke 4/4, docker-deploy green. The 500-task pilot (workflow `pilot.yml`, run 46743048158) passed 4/4: 500/500 full lifecycles settled, zero errors, 39s (12.7 tasks/s, p50 1575ms, p95 2058ms); exactly-once settlement across 500 concurrent tasks; exact money (client 2500cr -> 1000cr, workers +1425cr, fees +75cr at the 5% placeholder fee, ledger sums 0); server healthy after load. Real defects found by load/CI and fixed this phase: 2 concurrency bugs in the settle path (#44: pool hold-and-wait in `verify_agent_payload`/`discover`; audit-chain id ordering, migration 0010), the M2-AUD-1 divergent-row root cause (#54: the sim's unguarded direct UPDATE flipped a settled row; plus migration 0011 making `settled <=> ledger_txn` a DB-enforced invariant), 2 container bind defects (#52: core loopback guard vs in-container bind, dashboard loopback bind) and 1 pilot harness bug (#55: mint over the 1000cr/call sandbox cap, silently ignored).
+
+**Remaining after Phase 1: only real payments, hard-locked OFF until the owner's G-LEGAL decision** (caps + provider, `PAYMENTS_ACTIVATION_PREP.md`). Phase 2 plan: `docs/phase2/PLAN.md`.
+
+---
+
+# Phase 1 — original log (2026-11-30)
 
 **Phase 1 is in progress. M1 (the local sandbox core with the 3-agent scenario) and M2 (the website-analysis pilot flow with Muse review, background settlement and the payment seams) are built and tested locally.** On 2026-11-30 at 08:52 EET the owner confirmed NEXUS as a real project with real money as the goal. Real payments still stay **hard-locked OFF** until G-LEGAL passes (see `PAYMENTS_ACTIVATION_PREP.md`). Nothing is deployed or published. All amounts are NXC_SANDBOX test credits. Real payment stays blocked by **G-LEGAL** (`../phase0/08_ACCEPTANCE_CRITERIA.md`).
 
