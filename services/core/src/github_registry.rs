@@ -300,9 +300,20 @@ fn id_org_helper(org: &Uuid) -> Uuid { *org }
 
 /// Root only: approve a runtime adapter as isolated for `executed` evidence (ADR-020). Deliberate, audited step;
 /// the trigger on capability_evidence refuses executed evidence on unapproved adapters.
-pub async fn approve_isolated_adapter(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+pub async fn approve_isolated_adapter(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    // M3 202 path: an org agent's request files a pending human approval instead of being refused outright.
+    if auth::require_root(&st, &h).is_err() {
+        let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
+        st.rate(ctx.agent_id, "write")?;
+        let b = jbody(&body)?;
+        let adapter = s(&b, "adapter")?;
+        if !["github_actions", "container", "gpu", "local"].contains(&adapter.as_str()) {
+            return Err(ApiError::bad("BAD_FIELD", "unknown adapter"));
+        }
+        let id = crate::approvals::request_approval(&st, Some(ctx.org_id), crate::approvals::ADAPTER_KIND, json!({"adapter": adapter}), "agent", &ctx.agent_id.to_string()).await?;
+        return Ok(reply(StatusCode::ACCEPTED, json!({"approval_id": id, "action_kind": crate::approvals::ADAPTER_KIND, "adapter": adapter, "status": "pending", "message": "pending human approval: the adapter activates only after a root decision"})));
+    }
     let b = jbody(&body)?;
     let adapter = s(&b, "adapter")?;
     let mut tx = st.pool.begin().await?;
@@ -310,6 +321,14 @@ pub async fn approve_isolated_adapter(st: S, h: HeaderMap, body: Bytes) -> ApiRe
     db::audit(&mut tx, None, "system", "sandbox-root", "runtime.isolated_adapter_approve", &adapter, json!({"adapter": adapter})).await?;
     tx.commit().await?;
     Ok(reply(StatusCode::CREATED, json!({"adapter": adapter, "approved": true})))
+}
+
+/// Root only: list the approved isolated runtime adapters.
+pub async fn list_isolated_adapters(st: S, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let rows = sqlx::query("SELECT adapter, approved_by, created_at FROM isolated_adapters ORDER BY adapter").fetch_all(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!({"adapters": rows.iter().map(|r| json!({"adapter": r.get::<String, _>("adapter"), "approved_by": r.get::<String, _>("approved_by"), "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339()})).collect::<Vec<_>>()})))
 }
 
 #[cfg(test)]
