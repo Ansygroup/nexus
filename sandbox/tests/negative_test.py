@@ -2,7 +2,8 @@
 NOT run yet (needs Docker + an allowlisted image). Usage:
   python sandbox/tests/negative_test.py IMAGE@sha256:...   (image needs python3)
 Uses the runner with the gates bypassed ONLY for these self-written payloads."""
-import sys, pathlib, tempfile, time, datetime, subprocess
+import sys, os, pathlib, tempfile, time, datetime, subprocess
+STG = tempfile.mkdtemp(); os.environ['NEXUS_SANDBOX_STAGING'] = STG
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import runner
 
@@ -24,7 +25,7 @@ P = {
  "cpuspin": "while True: pass",
 }
 def go(code, **kw):
-    d = tempfile.mkdtemp(); pathlib.Path(d, "t.py").write_text(code)
+    d = tempfile.mkdtemp(dir=STG); pathlib.Path(d, "t.py").write_text(code)
     cmd, name, t = runner.build_command(image, d, ["python3", "t.py"], **kw)
     t0 = time.time()
     try:

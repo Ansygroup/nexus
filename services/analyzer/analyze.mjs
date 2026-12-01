@@ -22,9 +22,12 @@ async function get(url, accept) {
     if (!fs.existsSync(p)) return { status: 404, text: '' };
     return { status: 200, text: fs.readFileSync(p, 'utf8') };
   }
-  const r = await fetch(url, { headers: { 'User-Agent': 'nexus-analyzer/0.3 (read-only)', ...(accept ? { Accept: accept } : {}) }, redirect: 'follow' });
-  const text = await r.text();
-  return { status: r.status, text, rate: r.headers.get('x-ratelimit-remaining') };
+  const maxBytes = url.startsWith(RAW) ? MAX_FILE : 8 * 1024 * 1024;   // transport limit: stop reading the body at the cap
+  const r = await fetch(url, { headers: { 'User-Agent': 'nexus-analyzer/0.3 (read-only)', ...(accept ? { Accept: accept } : {}), ...(process.env.GITHUB_TOKEN && url.startsWith(API) ? { Authorization: 'Bearer ' + process.env.GITHUB_TOKEN } : {}) }, redirect: 'follow', signal: AbortSignal.timeout(20000) });
+  const chunks = []; let got = 0;
+  if (r.body) for await (const c of r.body) { chunks.push(c); got += c.length; if (got > maxBytes) { try { await r.body.cancel(); } catch {} break; } }
+  const buf = Buffer.concat(chunks).subarray(0, maxBytes);
+  return { status: r.status, text: buf.toString('utf8'), truncated: got > maxBytes, rate: r.headers.get('x-ratelimit-remaining') };
 }
 const api = async (path) => { apiCalls++; const r = await get(API + path, 'application/vnd.github+json'); if (r.status !== 200) throw new Error(`GitHub ${path} -> ${r.status}`); return JSON.parse(r.text); };
 async function file(owner, repo, sha, path) {

@@ -21,6 +21,8 @@ jobs:
         with:
           node-version: 20
       - name: run capability
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # job-scoped, contents:read, used only for api.github.com rate limit
         run: |
           set -euo pipefail
           mkdir -p /tmp/cap

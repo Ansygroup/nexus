@@ -1,11 +1,12 @@
 """No Docker needed. Verifies the runner builds only locked-down commands and refuses loosening."""
-import sys, pathlib, tempfile
+import sys, os, pathlib, tempfile
+STG = tempfile.mkdtemp(); os.environ['NEXUS_SANDBOX_STAGING'] = STG
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import runner
 
 IMG = "python@sha256:" + "a" * 64
 runner.allowed_images = lambda: {IMG}
-d = tempfile.mkdtemp()
+d = tempfile.mkdtemp(dir=STG)
 fails = []
 def check(n, c):
     print(("PASS " if c else "FAIL ") + n)
@@ -14,6 +15,21 @@ def refuses(n, **kw):
     try:
         runner.build_command(kw.pop("image", IMG), d, ["python", "x.py"], **kw); check(n, False)
     except runner.PolicyError: check(n, True)
+
+def refuses_dir(n, p):
+    try:
+        runner.build_command(IMG, p, ["python", "x.py"]); check(n, False)
+    except runner.PolicyError: check(n, True)
+refuses_dir("code_dir outside staging (/etc)", "/etc")
+refuses_dir("code_dir outside staging (..)", os.path.join(d, "..", ".."))
+refuses_dir("code_dir is staging root", STG)
+refuses_dir("code_dir missing", os.path.join(STG, "nope"))
+os.symlink("/etc", os.path.join(STG, "link")); refuses_dir("code_dir symlink escaping staging", os.path.join(STG, "link"))
+# output cap while running (no Docker needed): a process printing endlessly is killed at the cap
+r = runner._run_capped(["python3", "-c", "import sys\nwhile True: sys.stdout.write('x'*65536)"], 10)
+check("stdout capped while running and process killed", r.get("output_truncated") and len(r["stdout"]) <= runner.MAX_OUT)
+r = runner._run_capped(["python3", "-c", "import time; time.sleep(30)"], 1)
+check("wall-clock timeout kills process", r.get("timeout") is True)
 
 cmd, _, _ = runner.build_command(IMG, d, ["python", "x.py"])
 s = " ".join(cmd)
