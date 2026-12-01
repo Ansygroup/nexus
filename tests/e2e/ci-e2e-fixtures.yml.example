@@ -1,0 +1,21 @@
+# NOT ACTIVE and NOT YET RUN. Copy to .github/workflows/ to enable. Offline tier + adversarial tests need only python, node, jsonschema.
+name: e2e-fixtures
+on: { pull_request: {}, push: { branches: [main] } }
+permissions: { contents: read }
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: pip install jsonschema
+      - run: python3 tests/e2e/pin.py --check
+      - run: python3 tests/e2e/adversarial/test_adversarial.py -v
+      - run: python3 tests/e2e/lifecycle/e2e_lifecycle.py
+  docker-negative:   # needs a digest-pinned image on sandbox/images.allowlist first (owner step, see sandbox/README.md)
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 sandbox/tests/negative_test.py "$IMAGE"

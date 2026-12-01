@@ -1,0 +1,33 @@
+{
+  "note": "deterministic fixture commits; regenerate with pin.py --write",
+  "fixtures": {
+    "node-cli": {
+      "commit_sha": "c205f6997d0310637813e3c7f06dc8b4f5367b9e",
+      "tree_sha": "767982cc5352259163e391c22c15217db19a35c6"
+    },
+    "python-cli": {
+      "commit_sha": "ada6a5cdb19ad3cebff314e71935d63622470fc4",
+      "tree_sha": "1659d8abbfdd5fc8746d6cd078645203ffbe002b"
+    },
+    "rust-cli": {
+      "commit_sha": "5274e3f43c68d2f798c0d9d0363601ce2aedfd72",
+      "tree_sha": "110a5e51b6d31e192ed448c145ab1754e9427a68"
+    },
+    "openapi-service": {
+      "commit_sha": "222a963567fa240bcd00c8906b8d1b8b03112f0a",
+      "tree_sha": "8a1a9100b7cbb76f3e0d8544a9ae2ac7d23d55c9"
+    },
+    "mcp-server": {
+      "commit_sha": "1d70a1c91bcd76de9519023889b6deb8cf1bf94e",
+      "tree_sha": "6da48aff7509aacff6bdc05b621b7e49369dfcfe"
+    },
+    "container-service": {
+      "commit_sha": "629753d2d401670a5d22029f6bb7be1f9cafcd18",
+      "tree_sha": "f805db62e2f74a92b7115edbbef9bc1e02e718ef"
+    },
+    "unsafe-project": {
+      "commit_sha": "37e9c91d8c383642bba33f6c4720beeacacb3ae7",
+      "tree_sha": "501fd49214055c27d086146c10099e4a87a96356"
+    }
+  }
+}

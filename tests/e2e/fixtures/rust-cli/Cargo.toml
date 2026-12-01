@@ -1,0 +1,10 @@
+[package]
+name = "fx-rs-rev"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+[[bin]]
+name = "fx-rev"
+path = "src/main.rs"
+[dependencies]
+clap = "4"

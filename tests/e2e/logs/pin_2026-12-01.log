@@ -1,0 +1,8 @@
+OK    node-cli c205f6997d0310637813e3c7f06dc8b4f5367b9e
+OK    python-cli ada6a5cdb19ad3cebff314e71935d63622470fc4
+OK    rust-cli 5274e3f43c68d2f798c0d9d0363601ce2aedfd72
+OK    openapi-service 222a963567fa240bcd00c8906b8d1b8b03112f0a
+OK    mcp-server 1d70a1c91bcd76de9519023889b6deb8cf1bf94e
+OK    container-service 629753d2d401670a5d22029f6bb7be1f9cafcd18
+OK    unsafe-project 37e9c91d8c383642bba33f6c4720beeacacb3ae7
+RESULT pinned

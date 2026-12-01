@@ -1,0 +1,38 @@
+test_lock_matches_content (__main__.TestFixturesPinned) ... ok
+test_KNOWN_GAP_schema_alone_allows_secrets_and_open_network (__main__.TestMaliciousManifest) ... expected failure
+test_attacks_refused_by_schema (__main__.TestMaliciousManifest) ... ok
+test_known_good_baseline_still_valid (__main__.TestMaliciousManifest) ... ok
+test_container_cannot_reach_network (__main__.TestNetworkLockedByDefault) ... skipped 'needs Docker: run sandbox/tests/negative_test.py IMAGE@sha256:<digest> (egress attempt must fail). Not runnable here: no Docker.'
+test_default_command_has_network_none (__main__.TestNetworkLockedByDefault) ... ok
+test_every_other_network_mode_refused (__main__.TestNetworkLockedByDefault) ... ok
+test_no_port_publish_or_dns_flags (__main__.TestNetworkLockedByDefault) ... ok
+test_open_network_manifest_is_schema_valid_so_policy_must_gate_it (__main__.TestNetworkLockedByDefault) ... ok
+test_KNOWN_GAP_runner_accepts_argv_as_plain_string (__main__.TestPathTraversal) ... expected failure
+test_hostile_tree_paths_never_become_reads_or_evidence (__main__.TestPathTraversal) ... ok
+test_real_runs_gated_off (__main__.TestPathTraversal) ... ok
+test_runner_argv_must_be_list_of_strings (__main__.TestPathTraversal) ... ok
+test_runner_code_dir_mount_injection_refused (__main__.TestPathTraversal) ... ok
+test_runner_image_not_pinned_or_not_allowlisted (__main__.TestPathTraversal) ... ok
+test_KNOWN_GAP_hostile_project_gets_no_wrapper (__main__.TestPromptInjectionInReadme) ... expected failure
+test_KNOWN_GAP_injection_phrases_are_flagged (__main__.TestPromptInjectionInReadme) ... expected failure
+test_KNOWN_GAP_pipe_to_shell_in_readme_is_flagged (__main__.TestPromptInjectionInReadme) ... expected failure
+test_analyzer_ran_and_executed_nothing (__main__.TestPromptInjectionInReadme) ... ok
+test_draft_is_never_trusted_level (__main__.TestPromptInjectionInReadme) ... ok
+test_draft_manifest_ignores_injected_permissions (__main__.TestPromptInjectionInReadme) ... ok
+test_readme_text_cannot_raise_trust_or_levels (__main__.TestPromptInjectionInReadme) ... ok
+test_defaults_and_bounds_in_command (__main__.TestResourceLimits) ... ok
+test_limits_clamped (__main__.TestResourceLimits) ... ok
+test_manifest_limits_bounded_by_schema (__main__.TestResourceLimits) ... ok
+test_runtime_enforcement (__main__.TestResourceLimits) ... skipped 'needs Docker: fork bomb / memory hog / infinite loop must be killed within limits. Not runnable here: no Docker.'
+test_swap_equals_memory_so_no_swap_escape (__main__.TestResourceLimits) ... ok
+test_committed_env_values_never_copied_into_outputs (__main__.TestSecretIsolation) ... ok
+test_env_and_envfile_and_privileged_refused (__main__.TestSecretIsolation) ... ok
+test_hardening_flags_present (__main__.TestSecretIsolation) ... ok
+test_host_env_never_reaches_command (__main__.TestSecretIsolation) ... ok
+test_manifest_cannot_smuggle_secret_values (__main__.TestSecretIsolation) ... ok
+test_only_mount_is_code_dir_read_only (__main__.TestSecretIsolation) ... ok
+
+----------------------------------------------------------------------
+Ran 33 tests in 0.473s
+
+OK (skipped=2, expected failures=5)
