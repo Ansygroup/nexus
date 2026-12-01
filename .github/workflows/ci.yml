@@ -109,6 +109,7 @@ jobs:
           echo "== manifest parity"; python3 services/core/contracts/manifest_parity_test.py || FAILS=$((FAILS+1))
           echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
+          echo "== planner tests"; node services/gateway/tests/planner_test.mjs || FAILS=$((FAILS+1))
           echo "== sandbox policy tests (no Docker)"; python3 sandbox/tests/policy_test.py || FAILS=$((FAILS+1))
           echo "== e2e fixtures pin"; python3 tests/e2e/pin.py --check || FAILS=$((FAILS+1))
           echo "== adversarial security tests"; python3 tests/e2e/adversarial/test_adversarial.py || FAILS=$((FAILS+1))

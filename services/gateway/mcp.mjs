@@ -4,11 +4,14 @@
 import readline from 'node:readline';
 import fs from 'node:fs';
 import { Gateway } from './gateway.mjs';
+import { Planner } from './planner.mjs';
 import { ActionsRuntime } from './runtime_actions.mjs';
 
 const token = process.env.NEXUS_GH_TOKEN_FILE ? fs.readFileSync(process.env.NEXUS_GH_TOKEN_FILE, 'utf8').trim() : process.env.NEXUS_GH_TOKEN;
 const gw = new Gateway({ dataDir: process.env.NEXUS_GATEWAY_DATA || new URL('./data', import.meta.url).pathname, runtime: new ActionsRuntime({ owner: process.env.NEXUS_RUNNER_OWNER || 'Ansygroup', repo: process.env.NEXUS_RUNNER_REPO || 'nexus', token }) });
+const planner = new Planner(gw);
 const TOOLS = [
+  { name: 'run_plan', description: 'Run a multi-capability plan: steps [{id, capability, input}], input values may be {"$ref":"stepId.field"}. Validated before any execution; only tested/executed capabilities.', inputSchema: { type: 'object', required: ['steps'], properties: { steps: { type: 'array', items: { type: 'object' } } } } },
   { name: 'find_capability', description: 'Search NEXUS capabilities by keyword and minimum trust level (claimed|detected|tested|executed).', inputSchema: { type: 'object', properties: { query: { type: 'string' }, min_level: { type: 'string', enum: ['claimed', 'detected', 'tested', 'executed'] } } } },
   { name: 'describe_capability', description: 'Full contract, trust level and evidence of one capability.', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
   { name: 'invoke_capability', description: 'Invoke a verified (tested or executed) capability. Returns structured output plus execution evidence.', inputSchema: { type: 'object', required: ['key', 'input'], properties: { key: { type: 'string' }, input: { type: 'object' } } } },
@@ -18,6 +21,7 @@ async function call(name, a) {
   if (name === 'find_capability') return text(gw.search(a));
   if (name === 'describe_capability') return text(gw.describe(a.key));
   if (name === 'invoke_capability') { const r = await gw.invoke(a.key, a.input); return text(r, !r.ok); }
+  if (name === 'run_plan') { const r = await planner.run(a.steps); return text(r, !r.ok); }
   throw new Error('unknown tool');
 }
 const send = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');

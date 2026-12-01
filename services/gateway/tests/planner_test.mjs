@@ -1,0 +1,31 @@
+// Offline planner tests with a labeled FAKE runtime (not a real execution). Real-runtime planner evidence is a separate step.
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { Gateway } from '../gateway.mjs'; import { Planner } from '../planner.mjs';
+let n = 0, f = 0; const t = (name, ok) => { n++; if (!ok) f++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
+const SHA = 'a'.repeat(40);
+const cap = (key, inp, outp) => ({ key, description: key, input_schema: { type: 'object', required: Object.keys(inp), properties: inp }, output_schema: { type: 'object', required: Object.keys(outp), properties: outp }, runtime: { kinds: ['github_actions'] }, permissions: {}, execution_policy: {}, entrypoint: {} });
+const man = { capabilities: [cap('a.fetch', { q: { type: 'string' } }, { text: { type: 'string' } }), cap('b.count', { text: { type: 'string' } }, { n: { type: 'integer' } }), cap('c.lowtrust', { n: { type: 'integer' } }, { ok: { type: 'boolean' } })] };
+const log = []; let boom = false;
+const rt = { async execute({ capability, commitSha, input }) { log.push(capability); if (boom && capability === 'b.count') return { status: 'failed', events: [] };
+  const output = capability === 'a.fetch' ? { text: 'hello ' + input.q } : capability === 'b.count' ? { n: input.text.length } : { ok: true };
+  return { status: 'succeeded', output, meta: { pinned_commit_sha: commitSha }, run_id: 1, run_url: 'https://example.invalid/1', events: [] }; } };
+const gw = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pl-')), runtime: rt });
+gw.register({ manifest: man, repo: 'o/r', commitSha: SHA, examples: { 'a.fetch': [{ input: { q: 'x' } }], 'b.count': [{ input: { text: 'xy' } }] } });
+await gw.verify('a.fetch'); await gw.verify('b.count'); // c.lowtrust stays claimed
+const P = new Planner(gw); const chain = [{ id: 's1', capability: 'a.fetch', input: { q: 'world' } }, { id: 's2', capability: 'b.count', input: { text: { $ref: 's1.text' } } }];
+log.length = 0; const r = await P.run(chain);
+t('chain runs in order, ref wired (hello world = 11)', r.ok && r.outputs.s2.n === 11 && log.join() === 'a.fetch,b.count');
+t('trace has run urls per step', r.trace.every((x) => x.run_url && x.execution_id));
+let pl = P.plan([{ id: 's1', capability: 'c.lowtrust', input: { n: 1 } }]); t('claimed capability refused at plan time', !pl.ok && /needs tested/.test(pl.errors[0]));
+pl = P.plan([{ id: 's1', capability: 'nope.x', input: {} }]); t('unknown capability refused', !pl.ok);
+pl = P.plan([{ id: 's2', capability: 'b.count', input: { text: { $ref: 's1.text' } } }]); t('ref to unknown step refused', !pl.ok);
+pl = P.plan([{ id: 's1', capability: 'a.fetch', input: { q: { $ref: 's2.nothing' } } }, { id: 's2', capability: 'b.count', input: { text: { $ref: 's1.text' } } }]); t('cycle refused', !pl.ok && pl.errors.some((e) => /cycle/.test(e)));
+pl = P.plan([{ id: 's1', capability: 'a.fetch', input: { q: 'x' } }, { id: 's2', capability: 'b.count', input: { text: { $ref: 's1.missing' } } }]); t('ref to field not in output_schema refused', !pl.ok);
+pl = P.plan([{ id: 's1', capability: 'a.fetch', input: { q: 5 } }]); t('literal violating input_schema refused', !pl.ok);
+log.length = 0; const bad = await P.run([{ id: 's1', capability: 'a.fetch', input: { q: 5 } }]); t('invalid plan executes nothing', !bad.ok && bad.executed === 0 && log.length === 0);
+boom = true; log.length = 0; const f2 = await P.run([...chain, { id: 's3', capability: 'a.fetch', input: { q: { $ref: 's2.n' } } }]);
+t('failed step aborts dependents (s3 skipped, never called)', !f2.ok && f2.failed_step === 's2' && f2.trace.some((x) => x.step === 's3' && x.status === 'skipped') && log.join() === 'a.fetch,b.count');
+boom = false; log.length = 0; const par = await P.run([{ id: 'p1', capability: 'a.fetch', input: { q: '1' } }, { id: 'p2', capability: 'a.fetch', input: { q: '2' } }]);
+t('independent steps both run (parallel layer)', par.ok && log.length === 2 && P.plan([{ id: 'p1', capability: 'a.fetch', input: { q: '1' } }, { id: 'p2', capability: 'a.fetch', input: { q: '2' } }]).layers.length === 1);
+t('max steps enforced', !P.plan(Array.from({ length: 21 }, (_, i) => ({ id: 'x' + i, capability: 'a.fetch', input: { q: 'a' } }))).ok);
+console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
