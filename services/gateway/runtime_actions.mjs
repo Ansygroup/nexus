@@ -58,3 +58,42 @@ export class ActionsRuntime {
     }
   }
 }
+
+// Runtime for approved third-party projects: dispatches the third-party-run workflow (on the default branch) with the capability input.
+// The workflow pins the approved commit itself; the gateway still checks meta.pinned_commit_sha against the registered commit.
+export class DispatchRuntime extends ActionsRuntime {
+  constructor(o) { super({ timeoutMs: 420000, ...o }); this.workflow = o.workflow || 'third-party-run.yml'; this.ref = o.ref || 'main'; this.mapInput = o.mapInput || ((i) => i); }
+  async execute({ executionId, capability, commitSha, input }) {
+    const t0 = Date.now(); const R = `/repos/${this.owner}/${this.repo}`; const events = []; const ev = (name) => events.push({ name, at: new Date().toISOString() });
+    ev('provision');
+    const r = await this.gh('POST', `${R}/actions/workflows/${this.workflow}/dispatches`, { ref: this.ref, inputs: { execution_id: executionId, ...this.mapInput(input) } }, true);
+    if (r.status !== 204) return { status: 'failed', conclusion: 'dispatch_' + r.status, events, duration_ms: Date.now() - t0 };
+    ev('submitted');
+    let run = null;
+    while (Date.now() - t0 < this.timeoutMs) {
+      const rs = await this.gh('GET', `${R}/actions/workflows/${this.workflow}/runs?event=workflow_dispatch&per_page=10`);
+      run = (rs.workflow_runs || []).find((x) => (x.display_title || x.name || '').includes(executionId)) || null;
+      if (run && run.status === 'completed') break;
+      await new Promise((res) => setTimeout(res, this.pollMs));
+    }
+    if (!run || run.status !== 'completed') return { status: 'timeout', events, run_id: run?.id ?? null, duration_ms: Date.now() - t0 };
+    ev('completed');
+    if (run.conclusion !== 'success') return { status: 'failed', conclusion: run.conclusion, run_id: run.id, run_url: run.html_url, events, duration_ms: Date.now() - t0 };
+    const out = await this.collect(run, events);
+    return { ...out, run_id: run.id, run_url: run.html_url, run_head_sha: run.head_sha, events, duration_ms: Date.now() - t0 };
+  }
+  async collect(run, events) {
+    const R = `/repos/${this.owner}/${this.repo}`;
+    const arts = await this.gh('GET', `${R}/actions/runs/${run.id}/artifacts`);
+    const a = (arts.artifacts || []).find((x) => x.name === 'result');
+    if (!a) return { status: 'failed', conclusion: 'no_artifact' };
+    const rd = await this.gh('GET', `${R}/actions/artifacts/${a.id}/zip`, null, true);
+    const zip = Buffer.from(await (await fetch(rd.headers.get('location'))).arrayBuffer());
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nxres-')); const zf = path.join(dir, 'r.zip'); fs.writeFileSync(zf, zip);
+    const read = (n) => JSON.parse(execFileSync('unzip', ['-p', zf, n]).toString());
+    const res = { status: 'succeeded', output: read('output.json'), meta: read('meta.json') }; fs.rmSync(dir, { recursive: true, force: true }); events.push({ name: 'collected', at: new Date().toISOString() });
+    return res;
+  }
+}
+// Routes each capability to the runtime that owns it.
+export class RouterRuntime { constructor(routes, fallback) { this.routes = routes; this.fallback = fallback; } execute(req) { return (this.routes[req.capability] || this.fallback).execute(req); } }
