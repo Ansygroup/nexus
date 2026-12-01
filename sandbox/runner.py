@@ -1,4 +1,4 @@
-"""NEXUS sandbox runner (ADR-016). Builds a locked-down `docker run` command.
+"""NEXUS sandbox runner (ADR-021). Builds a locked-down `docker run` command.
 Default is dry-run. Real execution is gated (see _check_gates)."""
 import os, sys, json, subprocess, uuid, pathlib
 
