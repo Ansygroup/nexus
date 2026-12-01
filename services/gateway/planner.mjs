@@ -9,7 +9,21 @@ const MAX_STEPS = 20, MAX_PARALLEL = 4;
 // Only runtime-level failures are retried (never invalid input, unverified capability, schema or sha mismatches: those are deterministic).
 const RETRYABLE = new Set(['failed', 'timeout']);
 // Field aliases for goal planning: consumer field -> producer output fields that mean the same thing.
+// (consumer field with no declared type/constraints imposes nothing: any producer shape satisfies it.)
 const ALIASES = { ref: ['commit_sha'] };
+// A producer output field may feed a consumer input field only when its declared shape always satisfies the
+// consumer's declared shape: same type, and every constraint the consumer declares is met or tightened by the
+// producer. Same NAME alone is not enough (a same-named field of the wrong type failed only at run time before).
+const tighter = (pv, cv, dir) => pv == null || cv == null || (dir === 'min' ? pv >= cv : pv <= cv);
+export const fieldCompatible = (c, p) => {
+  if (!c || !p || !p.type) return false;
+  if (c.type && c.type !== p.type) return false;
+  if (c.pattern && c.pattern !== p.pattern) return false;
+  for (const [k, dir] of [['minLength', 'min'], ['maxLength', 'max'], ['minimum', 'min'], ['maximum', 'max'], ['minItems', 'min'], ['maxItems', 'max']]) {
+    if (c[k] != null && (p[k] == null || !tighter(p[k], c[k], dir))) return false;
+  }
+  return true;
+};
 const isRef = (v) => v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.$ref === 'string';
 function* refs(v, p = '') { if (isRef(v)) yield [p, v.$ref]; else if (Array.isArray(v)) for (let i = 0; i < v.length; i++) yield* refs(v[i], `${p}/${i}`); else if (v && typeof v === 'object') for (const k of Object.keys(v)) yield* refs(v[k], `${p}/${k}`); }
 const schemaHas = (s, path) => { let cur = s; for (const k of path) { if (!cur || cur.type !== 'object' || !cur.properties || !(k in cur.properties)) return false; cur = cur.properties[k]; } return true; };
@@ -72,12 +86,25 @@ export class Planner {
       const c = this.gw.describe(key); const input = {}; const need = c.input_schema.required || [];
       for (const f of need) {
         if (f in provided) { input[f] = provided[f]; continue; }
+        const fSchema = c.input_schema.properties?.[f] || {};
         const names = [f, ...(ALIASES[f] || [])];
-        const prod = Object.values(this.gw.reg.capabilities).filter((p) => p.key !== key && LEVELS.indexOf(p.level) >= LEVELS.indexOf(this.minLevel) && !used.has(p.key) && names.some((n) => p.output_schema?.properties && n in p.output_schema.properties)).sort((a, b) => (a.key < b.key ? -1 : 1))[0];
-        if (!prod) return { error: `no verified capability produces required field "${f}" for ${key}` };
-        used.add(prod.key);
-        const sub = build(prod.key, depth + 1); if (sub.error) return sub;
-        input[f] = { $ref: `${sub.id}.${names.find((n) => n in prod.output_schema.properties)}` };
+        const producers = Object.values(this.gw.reg.capabilities).filter((p) => p.key !== key && LEVELS.indexOf(p.level) >= LEVELS.indexOf(this.minLevel) && !used.has(p.key) && p.output_schema?.properties);
+        // 1) name/alias match with a compatible declared shape (deterministic, no guessing)
+        let cand = [];
+        for (const p of producers) for (const n of names) if (n in p.output_schema.properties && fieldCompatible(fSchema, p.output_schema.properties[n])) cand.push({ prod: p, field: n, how: 'name' });
+        // 2) constraint-unique match: exactly one (producer, field) pair whose declared shape always satisfies the consumer.
+        // Only for fields that declare a distinguishing constraint; an unconstrained field would match anything = guessing.
+        const distinguishing = fSchema.type && (fSchema.pattern || fSchema.minLength != null || fSchema.maxLength != null || fSchema.minimum != null || fSchema.maximum != null);
+        if (!cand.length && distinguishing) {
+          for (const p of producers) for (const [n, ps] of Object.entries(p.output_schema.properties)) if (fieldCompatible(fSchema, ps)) cand.push({ prod: p, field: n, how: 'shape' });
+          if (cand.length > 1) return { error: `required field "${f}" for ${key} matches ${cand.length} producer fields by shape (${cand.map((x) => x.prod.key + '.' + x.field).join(', ')}); refusing to guess` };
+        }
+        cand.sort((a, b) => (a.prod.key < b.prod.key ? -1 : 1) || (a.field < b.field ? -1 : 1));
+        const pick = cand[0];
+        if (!pick) return { error: `no verified capability produces required field "${f}" for ${key} (name, alias or compatible shape)` };
+        used.add(pick.prod.key);
+        const sub = build(pick.prod.key, depth + 1); if (sub.error) return sub;
+        input[f] = { $ref: `${sub.id}.${pick.field}` };
       }
       const id = `n${++ctr}`; steps.push({ id, capability: key, input }); return { id };
     };
