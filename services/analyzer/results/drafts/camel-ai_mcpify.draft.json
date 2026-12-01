@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "mcpify",
     "commit_sha": "ad411fe1c875698c4b70bca95b47530aac817b5f",
     "license": "MIT",
@@ -38,6 +38,14 @@
           "argv": [
             "mcpify"
           ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "python -m build",
+              "from": ".github/workflows/publish.yml"
+            }
+          ]
         }
       },
       {
@@ -73,6 +81,14 @@
           "argv": [
             "mcpify"
           ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "python -m build",
+              "from": ".github/workflows/publish.yml"
+            }
+          ]
         }
       },
       {
@@ -107,6 +123,14 @@
           "kind": "command",
           "argv": [
             "mcpify"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "python -m build",
+              "from": ".github/workflows/publish.yml"
+            }
           ]
         }
       }

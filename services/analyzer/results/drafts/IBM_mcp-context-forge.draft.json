@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "mcp-context-forge",
     "commit_sha": "ac9a7d039b13677741839570679e70e1f85e5b65",
     "license": "Apache-2.0",
@@ -38,6 +38,34 @@
           "argv": [
             "mcp-context-forge"
           ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "make docker-prod",
+              "from": ".github/workflows/compose-prod-smoke.yml"
+            },
+            {
+              "command": "make compose-down || true",
+              "from": ".github/workflows/compose-prod-smoke.yml"
+            },
+            {
+              "command": "make setup",
+              "from": ".github/workflows/compose-ui-config-check.yml"
+            },
+            {
+              "command": "make compose-ui-config-check",
+              "from": ".github/workflows/compose-ui-config-check.yml"
+            },
+            {
+              "command": "make conformance",
+              "from": ".github/workflows/conformance.yml"
+            },
+            {
+              "command": "pip install pip-licenses",
+              "from": ".github/workflows/license-check.yml"
+            }
+          ]
         }
       },
       {
@@ -72,6 +100,34 @@
           "kind": "command",
           "argv": [
             "mcp-context-forge"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "make docker-prod",
+              "from": ".github/workflows/compose-prod-smoke.yml"
+            },
+            {
+              "command": "make compose-down || true",
+              "from": ".github/workflows/compose-prod-smoke.yml"
+            },
+            {
+              "command": "make setup",
+              "from": ".github/workflows/compose-ui-config-check.yml"
+            },
+            {
+              "command": "make compose-ui-config-check",
+              "from": ".github/workflows/compose-ui-config-check.yml"
+            },
+            {
+              "command": "make conformance",
+              "from": ".github/workflows/conformance.yml"
+            },
+            {
+              "command": "pip install pip-licenses",
+              "from": ".github/workflows/license-check.yml"
+            }
           ]
         }
       }

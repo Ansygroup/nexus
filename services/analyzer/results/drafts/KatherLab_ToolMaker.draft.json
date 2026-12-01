@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "toolmaker",
     "commit_sha": "b0d883d9d6d047e01f4142d402491d109edabe02",
     "license": "UNKNOWN",
@@ -38,6 +38,18 @@
           "argv": [
             "toolmaker"
           ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "uv sync --all-extras --dev",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "uv run pytest tests",
+              "from": ".github/workflows/ci.yml"
+            }
+          ]
         }
       },
       {
@@ -72,6 +84,18 @@
           "kind": "command",
           "argv": [
             "toolmaker"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "uv sync --all-extras --dev",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "uv run pytest tests",
+              "from": ".github/workflows/ci.yml"
+            }
           ]
         }
       }

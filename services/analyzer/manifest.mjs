@@ -36,7 +36,11 @@ export function draftManifest(r) {
   const lic = r.license?.spdx_id;
   if (!lic) sidecar.notes.push('license unknown: manifest uses UNKNOWN and the project stays private');
   if (!caps.length) return { manifest: null, sidecar, reason: 'no capability kind maps to a manifest capability' };
-  return { manifest: { manifest_version: '1', project: slug, commit_sha: r.project.commit_sha, license: lic || 'UNKNOWN', capabilities: caps }, sidecar, reason: null };
+  // v1.1: carry the project's own CI commands as DATA (never executed on add or analysis). io stays omitted while the mode is unknown.
+  const steps = (r.ci_commands || []).filter((c) => c.command && c.command.length <= 300 && c.source?.path && c.source.path.length <= 200).slice(0, 20).map((c) => ({ command: c.command, from: c.source.path }));
+  const v11 = steps.length > 0;
+  if (v11) for (const c of caps) c.setup = { steps };
+  return { manifest: { manifest_version: v11 ? '1.1' : '1', project: slug, commit_sha: r.project.commit_sha, license: lic || 'UNKNOWN', capabilities: caps }, sidecar, reason: null };
 }
 
 if (process.argv[1] && process.argv[1].endsWith('manifest.mjs')) {

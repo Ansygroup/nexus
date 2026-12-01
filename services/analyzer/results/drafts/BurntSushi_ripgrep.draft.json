@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "ripgrep",
     "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
     "license": "Unlicense",
@@ -37,6 +37,34 @@
           "kind": "command",
           "argv": [
             "ripgrep"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "cargo build --verbose",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "cargo fmt --all --check",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "cargo doc --no-deps --document-private-items --workspace",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "cargo +nightly test -p ignore --benches",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "cargo install cargo-fuzz",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "cargo check",
+              "from": ".github/workflows/ci.yml"
+            }
           ]
         }
       }
