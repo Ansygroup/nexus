@@ -6,6 +6,7 @@
 //! Capability layer: NEXUS_FIXTURE_DIR (local manifest fixtures), NEXUS_GITHUB_WEBHOOK_SECRET (>=16 chars, else the
 //! webhook answers 503), NEXUS_DISABLE_MOCK_RUNTIME=1 (tests the runtime-unavailable path).
 //! v0.2: NEXUS_GITHUB_MODE=fake|live (default fake; live needs --features live-github), NEXUS_GITHUB_FIXTURES (fake dir).
+mod a2a;
 mod auth;
 mod canon;
 mod capabilities;
@@ -80,6 +81,7 @@ async fn main() {
         evidence_import_keys: std::env::var("NEXUS_EVIDENCE_IMPORT_KEYS").ok().and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).map(|ks| ks.iter().filter_map(canon::jwk_to_key).collect()).unwrap_or_default(),
     });
     settlement::spawn_worker(st.clone(), env("NEXUS_SETTLE_INTERVAL_MS", "500").parse().unwrap());
+    use a2a;
     use registry as r;
     use settlement as p;
     use tasks as t;
@@ -98,6 +100,9 @@ async fn main() {
         .route("/v1/agents/{agent_id}/keys/{kid}/revoke", post(r::revoke_key))
         .route("/v1/agents/{agent_id}/endpoints/{endpoint_id}/verify", post(r::verify_endpoint))
         .route("/v1/agents/{agent_id}/capabilities", post(r::publish_capability).get(r::list_capabilities))
+        .route("/v1/a2a/agent-cards/import", post(a2a::import_card))
+        .route("/v1/a2a/agent-cards/{card_id}", get(a2a::get_card))
+        .route("/v1/a2a/agent-cards/{card_id}/export", get(a2a::export_card_handler))
         .route("/v1/offers", post(r::create_offer))
         .route("/v1/discovery/search", post(r::search))
         .route("/v1/tasks", post(t::create_task))

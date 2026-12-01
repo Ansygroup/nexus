@@ -133,6 +133,30 @@ async function main() {
     check('T-LIST-CAP-404', 'unknown agent id -> 404', lc404.status === 404, lc404.text);
   }
 
+  // ---------- A2A Agent Card import/export through the DB (T-A2A-1) ----------
+  {
+    const card = JSON.parse(fs.readFileSync(new URL('../../../docs/phase0/tests/fixtures/agent_card_site-analysis-b.json', import.meta.url), 'utf8'));
+    const imp = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', card);
+    check('T-A2A-1', 'import of the A2A card fixture -> 201 draft pending_verification, 1 skill, offer in NXC_SANDBOX', imp.status === 201 && imp.json.status === 'pending_verification' && imp.json.skills === 1 && imp.json.offer_currency === 'NXC_SANDBOX', imp.text);
+    const dup = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', card);
+    check('T-A2A-1-DUP', 're-import of the same card -> 409 DUPLICATE', dup.status === 409 && dup.json.code === 'DUPLICATE', dup.text);
+    const exp1 = await nx.orgCall(oD.token, 'GET', `/v1/a2a/agent-cards/${imp.json.id}/export`);
+    const imp2 = await nx.orgCall(oC.token, 'POST', '/v1/a2a/agent-cards/import', exp1.json);
+    const exp2 = imp2.status === 201 ? await nx.orgCall(oC.token, 'GET', `/v1/a2a/agent-cards/${imp2.json.id}/export`) : { status: 0, json: null };
+    check('T-A2A-1-RT', 'export -> re-import (another org) -> export round-trips the mapped fields with no loss',
+      exp1.status === 200 && imp2.status === 201 && JSON.stringify(exp1.json) === JSON.stringify(exp2.json), `${exp1.status} ${imp2.text}`);
+    const g1 = await nx.orgCall(oD.token, 'GET', `/v1/a2a/agent-cards/${imp.json.id}`);
+    const g2 = imp2.status === 201 ? await nx.orgCall(oC.token, 'GET', `/v1/a2a/agent-cards/${imp2.json.id}`) : { json: {} };
+    check('T-A2A-1-MAP', 'mapped fields identical across the round-trip (name, version, endpoints, skills, offer)',
+      g1.status === 200 && ['name', 'version'].every((k) => g1.json[k] === g2.json[k]) && JSON.stringify(g1.json.endpoints) === JSON.stringify(g2.json.endpoints) && JSON.stringify(g1.json.skills) === JSON.stringify(g2.json.skills) && JSON.stringify(g1.json.offer) === JSON.stringify(g2.json.offer), g1.text);
+    const iso = await nx.orgCall(oA.token, 'GET', `/v1/a2a/agent-cards/${imp.json.id}`);
+    const nf = await nx.orgCall(oD.token, 'GET', `/v1/a2a/agent-cards/${crypto.randomUUID()}`);
+    check('T-A2A-1-ISO', 'cards are org-scoped: other org and unknown id both 404', iso.status === 404 && nf.status === 404, `${iso.status} ${nf.status}`);
+    const noSkills = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', { ...card, skills: [] });
+    const leaky = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', { ...card, name: 'leaky-card', jwk: { d: 'AAAA' } });
+    check('T-A2A-1-BAD', 'missing proto-required fields -> 400; key material in a card -> 400 PRIVATE_KEY_MATERIAL', noSkills.status === 400 && leaky.status === 400 && leaky.json.code === 'PRIVATE_KEY_MATERIAL', `${noSkills.status} ${leaky.text}`);
+  }
+
   // ---------- E2E-1: the 3-agent scenario ----------
   let e1;
   {
