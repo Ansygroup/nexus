@@ -428,7 +428,7 @@ async function main() {
     }
     console.log(`   T-POL-3 branch: ${day1 ? 'day-1 window boundary' : 'monthly cap'} (db timezone ${sql('SHOW timezone')})`);
     const oL = await org('Org L (allowlist)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1, { allowed_capabilities: ['translation'] }] });
-    const l = await agent(oL, 'agent-l', 'Client L');
+    const l = await agent(oL, 'agent-load', 'Client LOAD');
     const tl = await l.call('POST', '/v1/tasks', A.taskBody(target));
     check('T-POL-4', 'capability allowlist: site-analysis not allowed -> 403 POLICY_DENIED', tl.status === 403 && tl.json.code === 'POLICY_DENIED', tl.text);
     const past = new Date(Date.now() - 60_000).toISOString();
@@ -760,10 +760,10 @@ async function main() {
 
   // ---------- M4-LOAD: concurrency load + idempotency storm ----------
   {
-    const oL = await org('Org L (load)', { mint: 80 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
-    const xl = await agent(oL, 'agent-l', 'Client L');
-    const bl = await worker(oB, 'site-analysis-b-load', 3 * C1);
-    const cl = await agent(oC, 'verifier-c-load', 'Verifier C L');
+    const oL = await org('Org LOAD', { mint: 80 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
+    const xl = await agent(oL, 'agent-load', 'Client LOAD');
+    const bl = await worker(oB, 'site-analysis-b-load2', 3 * C1);
+    const cl = await agent(oC, 'verifier-c-load2', 'Verifier C L');
     const K = 12;
     const sCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
     const started = Date.now();
