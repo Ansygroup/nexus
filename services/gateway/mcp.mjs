@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+// Minimal MCP server (stdio, JSON-RPC 2.0, newline-delimited) so any MCP client can discover and call NEXUS capabilities.
+// Tools: find_capability, describe_capability, invoke_capability. No SDK dependency.
+import readline from 'node:readline';
+import fs from 'node:fs';
+import { Gateway } from './gateway.mjs';
+import { ActionsRuntime } from './runtime_actions.mjs';
+
+const token = process.env.NEXUS_GH_TOKEN_FILE ? fs.readFileSync(process.env.NEXUS_GH_TOKEN_FILE, 'utf8').trim() : process.env.NEXUS_GH_TOKEN;
+const gw = new Gateway({ dataDir: process.env.NEXUS_GATEWAY_DATA || new URL('./data', import.meta.url).pathname, runtime: new ActionsRuntime({ owner: process.env.NEXUS_RUNNER_OWNER || 'Ansygroup', repo: process.env.NEXUS_RUNNER_REPO || 'nexus', token }) });
+const TOOLS = [
+  { name: 'find_capability', description: 'Search NEXUS capabilities by keyword and minimum trust level (claimed|detected|tested|executed).', inputSchema: { type: 'object', properties: { query: { type: 'string' }, min_level: { type: 'string', enum: ['claimed', 'detected', 'tested', 'executed'] } } } },
+  { name: 'describe_capability', description: 'Full contract, trust level and evidence of one capability.', inputSchema: { type: 'object', required: ['key'], properties: { key: { type: 'string' } } } },
+  { name: 'invoke_capability', description: 'Invoke a verified (tested or executed) capability. Returns structured output plus execution evidence.', inputSchema: { type: 'object', required: ['key', 'input'], properties: { key: { type: 'string' }, input: { type: 'object' } } } },
+];
+const text = (o, err) => ({ content: [{ type: 'text', text: JSON.stringify(o, null, 2) }], isError: !!err });
+async function call(name, a) {
+  if (name === 'find_capability') return text(gw.search(a));
+  if (name === 'describe_capability') return text(gw.describe(a.key));
+  if (name === 'invoke_capability') { const r = await gw.invoke(a.key, a.input); return text(r, !r.ok); }
+  throw new Error('unknown tool');
+}
+const send = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\n');
+readline.createInterface({ input: process.stdin }).on('line', async (l) => {
+  let m; try { m = JSON.parse(l); } catch { return; }
+  try {
+    if (m.method === 'initialize') send({ id: m.id, result: { protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'nexus-gateway', version: '0.4.0' } } });
+    else if (m.method === 'tools/list') send({ id: m.id, result: { tools: TOOLS } });
+    else if (m.method === 'tools/call') send({ id: m.id, result: await call(m.params.name, m.params.arguments || {}) });
+    else if (m.method === 'ping') send({ id: m.id, result: {} });
+    else if (m.id !== undefined) send({ id: m.id, error: { code: -32601, message: 'method not found' } });
+  } catch (e) { if (m.id !== undefined) send({ id: m.id, error: { code: -32000, message: String(e.message || e) } }); }
+});

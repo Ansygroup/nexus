@@ -1,0 +1,230 @@
+{
+  "pinned_commit_sha": "b5563f016a98d2e987a6d761df7b3628e618aa9d",
+  "capability": {
+    "key": "repo.analyze",
+    "repo": "Ansygroup/nexus",
+    "commit_sha": "b5563f016a98d2e987a6d761df7b3628e618aa9d",
+    "description": "Statically analyzes a public GitHub repository (no code is run) and returns detected capability kinds, a wrapper suggestion and trust counts.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "repo"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "repo": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 100,
+          "description": "owner/name"
+        },
+        "ref": {
+          "type": "string",
+          "maxLength": 100
+        }
+      }
+    },
+    "output_schema": {
+      "type": "object",
+      "required": [
+        "repo",
+        "commit_sha",
+        "capability_kinds",
+        "wrapper_kind",
+        "code_executed"
+      ],
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "commit_sha": {
+          "type": "string",
+          "minLength": 40,
+          "maxLength": 40
+        },
+        "stars": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capability_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "wrapper_kind": {
+          "type": "string"
+        },
+        "draft_manifest_capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "license": {
+          "type": "string"
+        },
+        "trust": {
+          "type": "object"
+        },
+        "code_executed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "runtime": {
+      "kinds": [
+        "github_actions"
+      ],
+      "gpu": false,
+      "vram_mb": 0,
+      "memory_mb": 512,
+      "region": "any"
+    },
+    "permissions": {
+      "network": "egress_allowlist",
+      "egress_allowlist": [
+        "api.github.com",
+        "raw.githubusercontent.com"
+      ],
+      "secrets": [],
+      "filesystem": "scratch"
+    },
+    "execution_policy": {
+      "max_timeout_seconds": 120,
+      "max_cost_micro": 0,
+      "idempotent": true
+    },
+    "entrypoint": {
+      "kind": "command",
+      "argv": [
+        "node",
+        "services/analyzer/capability-entry.mjs"
+      ]
+    },
+    "examples": [
+      {
+        "input": {
+          "repo": "Ansygroup/nexus"
+        }
+      }
+    ],
+    "level": "tested",
+    "evidence": [
+      {
+        "type": "contract_test",
+        "ok": true,
+        "execution_id": "34bcb295-768e-4031-9fe3-17456959a5f8",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46603423792",
+        "pinned_commit_sha": "b5563f016a98d2e987a6d761df7b3628e618aa9d",
+        "at": "2026-12-01T08:02:58.192Z",
+        "error": null
+      }
+    ],
+    "registered_at": "2026-12-01T08:02:36.430Z"
+  },
+  "executions": [
+    {
+      "execution_id": "34bcb295-768e-4031-9fe3-17456959a5f8",
+      "capability": "repo.analyze",
+      "purpose": "contract_test",
+      "repo": "Ansygroup/nexus",
+      "pinned_commit_sha": "b5563f016a98d2e987a6d761df7b3628e618aa9d",
+      "started_at": "2026-12-01T08:02:36.432Z",
+      "finished_at": "2026-12-01T08:02:58.190Z",
+      "runtime": "github_actions",
+      "run_id": 46603423792,
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46603423792",
+      "run_commit_sha": "48d92308984c818d2846db8a76bcc051bc12f56b",
+      "runtime_status": "succeeded",
+      "duration_ms": 20907,
+      "events": [
+        {
+          "name": "provision",
+          "at": "2026-12-01T08:02:36.433Z"
+        },
+        {
+          "name": "prepare",
+          "at": "2026-12-01T08:02:38.042Z"
+        },
+        {
+          "name": "submitted",
+          "at": "2026-12-01T08:02:38.992Z"
+        },
+        {
+          "name": "completed",
+          "at": "2026-12-01T08:02:56.335Z"
+        },
+        {
+          "name": "collected",
+          "at": "2026-12-01T08:02:57.340Z"
+        }
+      ],
+      "ok": true,
+      "error": null,
+      "input_sha256": "87343096f66e43c0254002eff1695ffaddcfb4bc36167a61e29618ec779effba",
+      "output_sha256": "1ec633b69d1ee258fa652cfd5704e40126761bba801f2b628600efe3283fc512"
+    },
+    {
+      "execution_id": "589a9fc2-19a3-4fbe-855c-7d13433d9e82",
+      "capability": "repo.analyze",
+      "purpose": "invocation",
+      "repo": "Ansygroup/nexus",
+      "pinned_commit_sha": "b5563f016a98d2e987a6d761df7b3628e618aa9d",
+      "started_at": "2026-12-01T08:02:58.246Z",
+      "finished_at": "2026-12-01T08:03:24.889Z",
+      "runtime": "github_actions",
+      "run_id": 46603474663,
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46603474663",
+      "run_commit_sha": "442e41c9b90b52feda539e22e03653d3deff4737",
+      "runtime_status": "succeeded",
+      "duration_ms": 25807,
+      "events": [
+        {
+          "name": "provision",
+          "at": "2026-12-01T08:02:58.248Z"
+        },
+        {
+          "name": "prepare",
+          "at": "2026-12-01T08:03:00.368Z"
+        },
+        {
+          "name": "submitted",
+          "at": "2026-12-01T08:03:01.129Z"
+        },
+        {
+          "name": "completed",
+          "at": "2026-12-01T08:03:23.181Z"
+        },
+        {
+          "name": "collected",
+          "at": "2026-12-01T08:03:24.055Z"
+        }
+      ],
+      "ok": true,
+      "error": null,
+      "input_sha256": "07e1cc383fe05064fe51d41d2ead3c04c18e1e4df8b96f2a39f1a5573e1a3881",
+      "output_sha256": "5b6a4fd428f88218139bbe49d626978e9e957cc9525c86bff4ef60b5edcd04f5"
+    }
+  ],
+  "sample_output": {
+    "repo": "BurntSushi/ripgrep",
+    "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+    "stars": 70590,
+    "capability_kinds": [
+      "cli"
+    ],
+    "wrapper_kind": "cli_harness",
+    "draft_manifest_capabilities": [
+      "cli.run"
+    ],
+    "license": "Unlicense",
+    "trust": {
+      "claimed": 1,
+      "detected": 4,
+      "tested": 0,
+      "executed": 0
+    },
+    "code_executed": false
+  }
+}
