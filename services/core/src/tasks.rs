@@ -100,13 +100,15 @@ pub async fn create_task(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) 
     let deadline = chrono::DateTime::parse_from_rfc3339(&s(&b, "deadline")?).map_err(|_| ApiError::bad("BAD_FIELD", "deadline must be RFC 3339"))?.with_timezone(&chrono::Utc);
     if deadline <= chrono::Utc::now() { return Err(ApiError::bad("BAD_FIELD", "deadline is in the past")); }
     let delegation = b.get("delegation_id").and_then(|v| v.as_str()).map(Uuid::parse_str).transpose().map_err(|_| ApiError::bad("BAD_FIELD", "delegation_id"))?;
+    // Provider discovery reads only committed data; run it BEFORE the tx begins. Calling it on the pool
+    // from inside the tx would hold one connection while waiting for a second (M4 load tier: pool deadlock).
+    let candidates = crate::registry::discover(&st.pool, &cap, Some(budget), Some(ctx.agent_id), 10).await?;
     idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
         db::check_policy(&mut tx, ctx.org_id, ctx.agent_id, &cap, budget, delegation, None).await?;
         let id: Uuid = sqlx::query("INSERT INTO task_requests(requester_agent, delegation_id, capability_key, input, acceptance_criteria, budget_max_micro, deadline) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id")
             .bind(ctx.agent_id).bind(delegation).bind(&cap).bind(&input).bind(&criteria).bind(budget).bind(deadline).fetch_one(&mut *tx).await?.get("id");
         let v = db::transition(&mut tx, id, "DISCOVERING", &format!("agent:{}", ctx.agent_id)).await?;
         db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "task.create", &id.to_string(), json!({"capability": cap, "budget_max_micro": budget})).await?;
-        let candidates = crate::registry::discover(&st.pool, &cap, Some(budget), Some(ctx.agent_id), 10).await?;
         let t = TaskRow { requester: ctx.agent_id, requester_org: ctx.org_id, capability: cap.clone(), input: input.clone(), criteria: criteria.clone(), budget, state: "DISCOVERING".into(), version: v, delegation };
         let mut out = task_json(id, &t, "DISCOVERING", v);
         out["contract_id"] = Value::Null;
