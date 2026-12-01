@@ -1,0 +1,242 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:36:48.034Z",
+  "project": {
+    "full_name": "harsha-iiiv/openapi-mcp-generator",
+    "html_url": "https://github.com/harsha-iiiv/openapi-mcp-generator",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "835374e1dea8d984d1cae697c287f72dbca45fd7",
+    "tree_sha": "b577fccdba590f5d8c3284bd27dfef3e39a231dd",
+    "repo_id": 945363614,
+    "stars": 647,
+    "archived": false,
+    "pushed_at": "2026-11-19T17:45:23Z"
+  },
+  "tree": {
+    "files": 108,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "TypeScript",
+      "bytes": 713544
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 293635
+    }
+  ],
+  "dependencies": {
+    "count": 40,
+    "ecosystems": [
+      "npm"
+    ],
+    "sample": [
+      "@apidevtools/swagger-parser",
+      "commander",
+      "openapi-types",
+      "@cfworker/json-schema",
+      "@cloudflare/workers-types",
+      "@hono/node-server",
+      "@modelcontextprotocol/client",
+      "@modelcontextprotocol/sdk",
+      "@modelcontextprotocol/server",
+      "@modelcontextprotocol/server-everything",
+      "@types/node",
+      "axios"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/check.yml",
+          "blob_sha": "8afafe404ff7285d93b66671ae433f97991d4adc"
+        },
+        {
+          "path": ".github/workflows/npm-publish.yml",
+          "blob_sha": "ced66b90ed60c2b5edd3a617ee163120aa2f278d"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "examples/pet-store-sse/package.json",
+          "blob_sha": "d6807c724e77da5673ab51d18d27ddc83089123d"
+        },
+        {
+          "path": "examples/pet-store-streamable-http/package.json",
+          "blob_sha": "393ed602507daacb9e8cd11c27dcacb04a9bf189"
+        },
+        {
+          "path": "examples/petstore-mcp/package.json",
+          "blob_sha": "13855ea24fd8a6c5a317b8248499cc9b80eba1bb"
+        },
+        {
+          "path": "package.json",
+          "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796"
+        },
+        {
+          "path": "relay/package.json",
+          "blob_sha": "551a4d1993e898cb7dd013e8489a4ba836b998aa"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "tests/auth.test.ts",
+          "blob_sha": "bccf946a427faf7d4a089271d849c670777fa7ae"
+        },
+        {
+          "path": "tests/client.test.ts",
+          "blob_sha": "847ac7ecf81704569070d517f4d68b7af0cb43bd"
+        },
+        {
+          "path": "tests/env-example.test.ts",
+          "blob_sha": "fbbac5e995dc7a2e2ae73cc27dcb8918f1b6d75d"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "bin/openapi-mcp-generator.js",
+          "blob_sha": "c42eee0366dd40f954d859e7ef3740adb75bfac2"
+        },
+        {
+          "path": "tests/fixtures/multifile/openapi.json",
+          "blob_sha": "958ae0bba17293719c7ad80581eeb6950225819a"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "npm bin entry: openapi-mcp-generator",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796",
+          "hint": "bin field"
+        }
+      ]
+    },
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "63d5c964d25b4c1dd61f3e6bfa5d1dd9760f1e4c"
+        }
+      ]
+    },
+    {
+      "claim": "documents npm install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "63d5c964d25b4c1dd61f3e6bfa5d1dd9760f1e4c"
+        }
+      ]
+    },
+    {
+      "claim": "mentions an HTTP API",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "63d5c964d25b4c1dd61f3e6bfa5d1dd9760f1e4c"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NPM_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/npm-publish.yml",
+          "blob_sha": "ced66b90ed60c2b5edd3a617ee163120aa2f278d"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "44d8264a0ab6d462663e427d64d61b72baf04149"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 3,
+    "detected": 7,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 10,
+    "bytes_read": 49604,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}
