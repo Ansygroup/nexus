@@ -136,6 +136,71 @@ export async function analyze(fullName, ref) {
   }
   if (!caps.some((c) => c.kind === 'cli' || c.kind === 'http_service') && (texts['package.json'] || texts['pyproject.toml'] || texts['Cargo.toml'] || texts['go.mod'])) cap('library', 'detected', manifests.slice(0, 1).map((t) => ev(t.path)), 'package manifest without a detected CLI or service entry');
 
+  // v0.4: entry-point commands (what a caller would actually invoke), static extraction only
+  const entryPoints = [];
+  const ep = (kind, command, e, note) => { if (!entryPoints.some((x) => x.kind === kind && x.command === command)) entryPoints.push({ kind, command, trust: 'detected', evidence: [e], note }); };
+  for (const [mp, mt] of Object.entries(texts)) {
+    if (/(^|\/)package\.json$/.test(mp)) {
+      const pj = (() => { try { return JSON.parse(mt); } catch { return null; } })();
+      if (pj?.bin) { const b = typeof pj.bin === 'string' ? { [pj.name || 'bin']: pj.bin } : pj.bin; for (const [k, v] of Object.entries(b)) ep('cli', k, ev(mp, `bin.${k} -> ${v}`), 'npm bin command'); }
+    } else if (/(^|\/)Cargo\.toml$/.test(mp)) {
+      const lines = mt.split('\n');
+      for (let i = 0; i < lines.length; i++) if (/^\s*\[\[bin\]\]\s*$/.test(lines[i])) {
+        for (let j = i + 1; j < Math.min(i + 6, lines.length); j++) {
+          const nm = lines[j].match(/^\s*name\s*=\s*"([^"]+)"/);
+          if (nm) { ep('cli', nm[1], ev(mp, '[[bin]] name'), 'cargo binary target'); break; }
+          if (/^\s*\[/.test(lines[j])) break;
+        }
+      }
+      const pn = mt.match(/^\s*name\s*=\s*"([^"]+)"/m)?.[1];
+      const dir = mp.replace(/\/Cargo\.toml$/, '');
+      const mainRs = (dir === mp ? '' : dir + '/') + 'src/main.rs';
+      if (pn && byPath.has(mainRs)) ep('cli', pn, ev(mainRs, 'default binary = package name'), 'cargo default binary (src/main.rs)');
+    } else if (/(^|\/)pyproject\.toml$/.test(mp)) {
+      let inScripts = false;
+      for (const l of mt.split('\n')) {
+        if (/^\[/.test(l)) inScripts = /^\[(project\.scripts|tool\.poetry\.scripts)\]/.test(l);
+        else if (inScripts) { const m = l.match(/^\s*([A-Za-z0-9_.-]+)\s*=/); if (m) ep('cli', m[1], ev(mp, 'scripts entry'), 'python console script'); }
+      }
+    } else if (/(^|\/)setup\.(py|cfg)$/.test(mp) && /console_scripts/.test(mt)) {
+      for (const m of mt.matchAll(/['"]([A-Za-z0-9_.-]+)\s*=\s*[A-Za-z0-9_.:]+['"]/g)) ep('cli', m[1], ev(mp, 'console_scripts'), 'python console script');
+    }
+  }
+  for (const t of tree.filter((t) => /^cmd\/([^/]+)\/main\.go$/.test(t.path))) ep('cli', t.path.split('/')[1], ev(t.path, 'go command package'), 'go cmd binary');
+
+  // v0.4: static HTTP route surface extraction (regex over a bounded set of route-shaped files; not exhaustive)
+  const HTTP_FWS = ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'];
+  const fwNames = new Set(frameworks.filter((f) => HTTP_FWS.includes(f.name)).map((f) => f.name));
+  const routes = [];
+  const addRoute = (method, path, e) => { if (routes.length < 50 && !routes.some((r) => r.method === method && r.path === path)) routes.push({ method, path, evidence: [e] }); };
+  if (fwNames.size) {
+    const exts = [];
+    if ([...fwNames].some((f) => ['FastAPI', 'Flask', 'Django'].includes(f))) exts.push('py');
+    if ([...fwNames].some((f) => ['Express', 'Next.js'].includes(f))) exts.push('js', 'mjs', 'ts');
+    if ([...fwNames].some((f) => ['Axum', 'Actix'].includes(f))) exts.push('rs');
+    const cand = tree.filter((t) => new RegExp(`(^|\\/)(routes?|routers?|api|urls|views|app|main|server|index|endpoints?|handlers?)[^/]*\\.(${exts.join('|')})$`, 'i').test(t.path)
+      && !/(^|\/)(tests?|__tests__|examples?|samples?|fixtures?|testdata|node_modules|dist|build|vendor)\//i.test(t.path)).slice(0, 6);
+    for (const t of cand) {
+      const x = await file(owner, repo, sha, t.path);
+      if (x == null) continue;
+      const ext = t.path.split('.').pop();
+      if (ext === 'py') {
+        for (const m of x.matchAll(/@\w+\.(get|post|put|delete|patch|head|options)\(\s*['"]([^'"\s]{1,120})/gi)) addRoute(m[1].toUpperCase(), m[2], ev(t.path, 'route decorator'));
+        for (const m of x.matchAll(/@\w+\.route\(\s*['"]([^'"\s]{1,120})['"]([^)]*)\)/gi)) { const meths = [...m[2].matchAll(/['"]([A-Z]+)['"]/g)].map((y) => y[1]); for (const meth of meths.length ? meths : ['GET']) addRoute(meth, m[1], ev(t.path, 'route decorator')); }
+        for (const m of x.matchAll(/\bpath\(\s*['"]([^'"]{0,120})['"]/g)) addRoute('ANY', m[1], ev(t.path, 'django url pattern'));
+      } else if (ext === 'rs') {
+        for (const m of x.matchAll(/\.route\(\s*"([^"]+)"\s*,\s*(?:[\w:]+::)?(get|post|put|delete|patch|head|options)\(/g)) addRoute(m[2].toUpperCase(), m[1], ev(t.path, 'axum/actix route'));
+      } else {
+        for (const m of x.matchAll(/\b(?:app|router)\.(get|post|put|delete|patch)\(\s*['"`]([^'"\s`]{1,120})/g)) addRoute(m[1].toUpperCase(), m[2], ev(t.path, 'express route'));
+      }
+    }
+  }
+  const httpRoutes = { count: routes.length, sample: routes.slice(0, 20), trust: 'detected', note: fwNames.size ? 'static regex extraction over route-shaped files only; not exhaustive, routes registered dynamically are missed' : 'no supported web framework dependency detected' };
+
+  // v0.4: lockfiles (pinning signal for reproducible sandbox builds)
+  const LOCK_RE = /(^|\/)(Cargo\.lock|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|Pipfile\.lock|go\.sum|Gemfile\.lock|composer\.lock)$/;
+  const lockfiles = tree.filter((t) => LOCK_RE.test(t.path)).map((t) => t.path).slice(0, 10);
+
   // v0.3b: agent-shaped signals beyond framework dependencies (static, text only)
   const skillFiles = tree.filter((t) => /(^|\/)SKILL\.md$/.test(t.path));
   if (skillFiles.length) cap('skill_card', 'detected', skillFiles.slice(0, 3).map((t) => ev(t.path)), `${skillFiles.length} SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)`);
@@ -188,11 +253,11 @@ export async function analyze(fullName, ref) {
   if (lic.copyleft) sf('copyleft_license', 'review', licFile ? [ev(licFile.path)] : [], `license ${spdx} is copyleft; not listable publicly in round 1`);
 
   const report = {
-    report_version: '0.3-ref', generated_at: new Date().toISOString(),
+    report_version: '0.4-ref', generated_at: new Date().toISOString(),
     project: { full_name: meta.full_name, html_url: meta.html_url, default_branch: meta.default_branch, pinned_ref: branch, commit_sha: sha, tree_sha: c.commit.tree.sha, repo_id: meta.id, stars: meta.stargazers_count, archived: meta.archived, pushed_at: meta.pushed_at },
     tree: { files: tree.length, truncated: !!tr.truncated },
     languages: languages.slice(0, 6), dependencies: { count: deps.length, ecosystems: [...new Set(deps.map((d) => d.ecosystem))], sample: deps.slice(0, 12).map((d) => d.name) },
-    frameworks, architecture: arch, capabilities: caps, readme_claims: claims, runtime, security: sec, license: lic,
+    frameworks, architecture: arch, capabilities: caps, entry_points: entryPoints, http_routes: httpRoutes, lockfiles, readme_claims: claims, runtime, security: sec, license: lic,
     trust_summary: { claimed: claims.length, detected: caps.length + frameworks.length + arch.length, tested: 0, executed: 0, note: 'tested/executed stay 0: this engine never runs project code' },
     safety: { code_executed: false, files_read: rawCalls, bytes_read: bytesRead, api_calls: apiCalls, stored_code_bytes: 0 },
   };
@@ -206,8 +271,8 @@ export async function analyze(fullName, ref) {
   let wrapper = { kind: 'none', reason: 'no wrappable entry point detected' };
   if (kinds.has('mcp_server_or_client')) wrapper = { kind: 'mcp_passthrough', reason: 'already MCP-based' };
   else if (kinds.has('openapi_api')) wrapper = { kind: 'http_adapter', reason: 'OpenAPI document gives operations and schemas' };
-  else if (kinds.has('http_service')) wrapper = { kind: 'http_adapter', reason: 'web framework detected, no OpenAPI document (schemas unknown)' };
-  else if (kinds.has('cli')) wrapper = { kind: 'cli_harness', reason: 'CLI entry point detected' };
+  else if (kinds.has('http_service')) wrapper = { kind: 'http_adapter', reason: `web framework detected, ${routes.length} route(s) statically extracted, no OpenAPI document (schemas unknown)` };
+  else if (kinds.has('cli')) wrapper = { kind: 'cli_harness', reason: 'CLI entry point(s): ' + (entryPoints.filter((x) => x.kind === 'cli').map((x) => x.command).join(', ') || 'detected, command unknown') };
   else if (kinds.has('skill_card') || kinds.has('a2a_agent_card')) wrapper = { kind: 'skill_only', reason: 'agent-facing docs exist but no safe adapter can be derived' };
   else if (kinds.has('library')) wrapper = { kind: 'library_function_adapter', reason: 'library only: needs function-level extraction' };
   for (const f of sec) if (f.severity === 'high') rejects.push(`security finding: ${f.code}`);
