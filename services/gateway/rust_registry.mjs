@@ -20,7 +20,7 @@ export class RustRegistry {
       if (!p) { const cr = await this.call('POST', '/v1/projects', { name, source: { kind: 'github', repo, commit_sha: sha } }); if (cr.status !== 201) { results.push({ repo, sha, ok: false, step: 'project', status: cr.status, error: cr.text.slice(0, 300) }); continue; } p = cr.json; }
       const manifest = { manifest_version: '1', project: name, commit_sha: sha, license: 'UNLICENSED', capabilities: caps.map((c) => ({ key: c.key, description: c.description, input_schema: c.input_schema, output_schema: c.output_schema, runtime: c.runtime, permissions: c.permissions, execution_policy: c.execution_policy, entrypoint: c.entrypoint })) };
       const an = await this.call('POST', `/v1/projects/${p.id}/analyze`, { commit_sha: sha, manifest, visibility: 'private' });
-      const already = an.status === 409 && an.json?.error?.code === 'VERSION_EXISTS';
+      const already = an.status === 409 && (an.json?.code || an.json?.error?.code) === 'VERSION_EXISTS';
       results.push({ repo, sha, ok: an.status === 201 || already, status: an.status, already_synced: already, project_id: p.id, capabilities: an.json?.capabilities?.map((c) => c.key), error: an.status === 201 || already ? null : an.text.slice(0, 400) });
     }
     return results;

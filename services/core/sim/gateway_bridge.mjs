@@ -5,6 +5,7 @@ import { Gateway } from '../../gateway/gateway.mjs'; import { RustRegistry } fro
 const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_ROOT_TOKEN);
 let n = 0, f = 0; const check = (name, ok, d = '') => { n++; if (!ok) f++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : '  -> ' + String(d).slice(0, 500)}`); };
 const man = (d) => JSON.parse(fs.readFileSync(new URL(`../../../capabilities/${d}/nexus.manifest.json`, import.meta.url), 'utf8'));
+const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 const SHA1 = '1'.repeat(39) + 'a', SHA2 = '2'.repeat(39) + 'b';
 const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: 'gw-bridge-' + crypto.randomBytes(3).toString('hex') });
 const rr = new RustRegistry({ base: process.env.NEXUS_BASE || 'http://127.0.0.1:18080', orgToken: o.json.dev_token });
@@ -15,7 +16,7 @@ check('gateway manifests accepted by the Rust validator (1 project version, 2 ca
 const items = await rr.list();
 const a = items.find((c) => c.key === 'repo.analyze'), d = items.find((c) => c.key === 'manifest.draft');
 check('both capabilities visible in the Rust catalogue at the pinned commit', a?.commit_sha === SHA1 && d?.commit_sha === SHA1);
-check('schemas round-trip unchanged', JSON.stringify(a?.input_schema) === JSON.stringify(gw.describe('repo.analyze').input_schema) && JSON.stringify(d?.output_schema) === JSON.stringify(gw.describe('manifest.draft').output_schema));
+check('schemas round-trip unchanged', canon(a?.input_schema) === canon(gw.describe('repo.analyze').input_schema) && canon(d?.output_schema) === canon(gw.describe('manifest.draft').output_schema), canon(a?.input_schema));
 check('Rust does not call mirrored capabilities runnable (evidence level is its own)', a?.runnable === false && a?.evidence_level !== 'executed', JSON.stringify([a?.evidence_level, a?.runnable]));
 r = await rr.sync(gw); check('re-sync of the same commit is idempotent (version immutable, no duplicate)', r[0].ok && r[0].already_synced && (await rr.list()).length === items.length, JSON.stringify(r));
 gw.register({ manifest: man('repo-analyze'), repo: 'Ansygroup/nexus', commitSha: SHA2 });
