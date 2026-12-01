@@ -7,6 +7,7 @@
 //! webhook answers 503), NEXUS_DISABLE_MOCK_RUNTIME=1 (tests the runtime-unavailable path).
 //! v0.2: NEXUS_GITHUB_MODE=fake|live (default fake; live needs --features live-github), NEXUS_GITHUB_FIXTURES (fake dir).
 mod a2a;
+mod approvals;
 mod auth;
 mod canon;
 mod capabilities;
@@ -28,13 +29,14 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 6] = [
+const MIGRATIONS: [(&str, &str); 7] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
     ("0004_capability_layer", include_str!("../migrations/0004_capability_layer.sql")),
     ("0005_github_registry", include_str!("../migrations/0005_github_registry.sql")),
     ("0006_a2a_agent_cards", include_str!("../migrations/0006_a2a_agent_cards.sql")),
+    ("0007_m3_approvals", include_str!("../migrations/0007_m3_approvals.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -88,6 +90,7 @@ async fn main() {
     use tasks as t;
     use capabilities as c;
     use github_registry as gr;
+    use approvals as ap;
     let v1 = Router::new()
         .route("/v1/health", get(r::health))
         .route("/v1/nexus/key", get(r::nexus_key))
@@ -140,7 +143,9 @@ async fn main() {
         .route("/v1/sandbox/runtime/stats", get(gr::runtime_stats))
         .route("/v1/sandbox/capabilities/{capability_id}/evidence", post(gr::add_evidence))
         .route("/v1/sandbox/capabilities/{capability_id}/evidence/import", post(gr::import_evidence))
-        .route("/v1/sandbox/runtime/isolated-adapters", post(gr::approve_isolated_adapter))
+        .route("/v1/sandbox/runtime/isolated-adapters", post(gr::approve_isolated_adapter).get(gr::list_isolated_adapters))
+        .route("/v1/approvals", get(ap::list_approvals))
+        .route("/v1/approvals/{approval_id}/decision", post(ap::decide_approval))
         .route("/v1/sandbox/capabilities/{capability_id}/level", post(gr::set_level))
         .route("/v1/projects/{project_id}/analyze", post(c::analyze_project))
         .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))

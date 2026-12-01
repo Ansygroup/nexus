@@ -96,6 +96,7 @@ jobs:
           unset KEYS2
           start 1 NEXUS_EVIDENCE_IMPORT_KEYS="[$PUB,$PUB2]" || exit 1
           echo "== evidence import (signed trusted-runner evidence + negative tests)"; NEXUS_RUNNER_PRIV_JWK="$NEXUS_RUNNER_PRIV_JWK" NEXUS_RUNNER_PRIV_JWK_ES256="$NEXUS_RUNNER_PRIV_JWK_ES256" node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== approvals (M3 human-approval 202 path)"; node sim/approvals_e2e.mjs 2>&1 | tee /tmp/approvals.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Live tier of the lifecycle E2E against the running core (real server + Postgres; mock runtime stand-in,
           # and the test asserts a mock run does NOT raise the evidence level). Fake GitHub fixtures pin the SHAs.
           python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" --prepare-live /tmp/nexus-gh-live || exit 1
@@ -117,6 +118,7 @@ jobs:
             /tmp/capability_e2e_nomock.log
             /tmp/gateway_bridge.log
             /tmp/evidence_import.log
+            /tmp/approvals.log
             /tmp/evidence_import_disabled.log
             /tmp/lifecycle_live.log
             /tmp/nexus-core.log
