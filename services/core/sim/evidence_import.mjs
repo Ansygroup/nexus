@@ -40,7 +40,7 @@ async function main() {
 
   if (MODE === 'disabled') {
     const r = await imp(cap.id, envelope(cap.id));
-    check('T-EVIMP-DISABLED', 'server without trusted-runner keys refuses every import', r.status === 403 && r.json?.error?.code === 'EVIDENCE_IMPORT_DISABLED', j(r));
+    check('T-EVIMP-DISABLED', 'server without trusted-runner keys refuses every import', r.status === 403 && r.json?.code === 'EVIDENCE_IMPORT_DISABLED', j(r));
     const n = results.filter((x) => !x.ok).length;
     console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
     process.exit(n ? 1 : 0);
@@ -52,17 +52,17 @@ async function main() {
   const noSig = await imp(cap.id, envelope(cap.id));
   check('T-EVIMP-1', 'import without a signature is refused', noSig.status === 400, j(noSig));
   const badSig = await imp(cap.id, { ...envelope(cap.id), signature: crypto.randomBytes(64).toString('base64url') });
-  check('T-EVIMP-2', 'random signature is refused as untrusted', badSig.status === 401 && badSig.json?.error?.code === 'EVIDENCE_UNTRUSTED', j(badSig));
+  check('T-EVIMP-2', 'random signature is refused as untrusted', badSig.status === 401 && badSig.json?.code === 'EVIDENCE_UNTRUSTED', j(badSig));
   const wrongKey = await imp(cap.id, { ...envelope(cap.id), signature: sign(otherJwk, envelope(cap.id)) });
-  check('T-EVIMP-3', 'signature from a non-configured key is refused', wrongKey.status === 401 && wrongKey.json?.error?.code === 'EVIDENCE_UNTRUSTED', j(wrongKey));
+  check('T-EVIMP-3', 'signature from a non-configured key is refused', wrongKey.status === 401 && wrongKey.json?.code === 'EVIDENCE_UNTRUSTED', j(wrongKey));
   const shaEnv = envelope(cap.id, { pinned_commit_sha: OTHER_SHA });
   const shaMis = await imp(cap.id, { ...shaEnv, signature: sign(privJwk, shaEnv) });
-  check('T-EVIMP-4', 'valid signature but pinned sha != registered commit is refused (SHA_MISMATCH)', shaMis.status === 409 && shaMis.json?.error?.code === 'SHA_MISMATCH', j(shaMis));
+  check('T-EVIMP-4', 'valid signature but pinned sha != registered commit is refused (SHA_MISMATCH)', shaMis.status === 409 && shaMis.json?.code === 'SHA_MISMATCH', j(shaMis));
   const urlEnv = envelope(cap.id, { run_url: 'https://example.com/not/a/run' });
   const badUrl = await imp(cap.id, { ...urlEnv, signature: sign(privJwk, urlEnv) });
   check('T-EVIMP-5', 'run_url that is not a GitHub Actions run is refused', badUrl.status === 400, j(badUrl));
   const plain = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'executed', kind: 'executed_run', artifact_sha256: ART });
-  check('T-EVIMP-6', 'plain evidence endpoint no longer accepts executed (import required)', plain.status === 403 && plain.json?.error?.code === 'EVIDENCE_IMPORT_REQUIRED', j(plain));
+  check('T-EVIMP-6', 'plain evidence endpoint no longer accepts executed (import required)', plain.status === 403 && plain.json?.code === 'EVIDENCE_IMPORT_REQUIRED', j(plain));
   const plainTested = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: ART });
   check('T-EVIMP-7', 'plain evidence endpoint still accepts tested (unchanged path)', plainTested.status === 201, j(plainTested));
 

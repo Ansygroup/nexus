@@ -249,7 +249,7 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
         return Err(ApiError::bad("BAD_FIELD", "pinned_commit_sha must be 40 lowercase hex"));
     }
     let run_url = s(&b, "run_url")?;
-    let run_ok = run_url.strip_prefix("https://github.com/").map(|r| r.matches('/').count() == 3 && r.contains("/actions/runs/") && r.rsplit('/').next().is_some_and(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()))).unwrap_or(false);
+    let run_ok = run_url.strip_prefix("https://github.com/").map(|r| r.matches('/').count() == 4 && r.contains("/actions/runs/") && r.rsplit('/').next().is_some_and(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()))).unwrap_or(false);
     if !run_ok {
         return Err(ApiError::bad("BAD_FIELD", "run_url must be https://github.com/<owner>/<repo>/actions/runs/<id>"));
     }
