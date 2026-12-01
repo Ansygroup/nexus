@@ -197,6 +197,56 @@ pub async fn open_dispute(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: H
     })
 }
 
+// ---------- dispute evidence (M3) ----------
+const DISPUTE_COLS: &str = "d.id, d.task_id, d.opened_by_agent, d.reason, d.status, d.resolution_notes, d.created_at, d.resolved_at, d.evidence_deadline_at, t.requester_agent, c.provider_agent";
+const DISPUTE_JOIN: &str = "FROM disputes d JOIN task_requests t ON t.id=d.task_id LEFT JOIN task_contracts c ON c.task_id=t.id";
+
+/// A party to an open dispute (requester or provider) submits evidence until the evidence deadline.
+pub async fn submit_dispute_evidence(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
+    st.rate(ctx.agent_id, "write")?;
+    let b = jbody(&body)?;
+    let kind = s(&b, "kind")?;
+    if !["log", "artifact", "message", "other"].contains(&kind.as_str()) { return Err(ApiError::bad("BAD_FIELD", "kind must be log|artifact|message|other")); }
+    let evbody = s(&b, "body")?;
+    if evbody.is_empty() || evbody.len() > 10000 { return Err(ApiError::bad("BAD_FIELD", "body 1..10000 chars")); }
+    idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
+        let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let status: String = d.get("status");
+        if status != "open" { return Err(ApiError::conflict("DISPUTE_CLOSED", "evidence only while the dispute is open")); }
+        let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
+        if ctx.agent_id != req && Some(ctx.agent_id) != prov { return Err(ApiError::forbidden("NOT_PARTY", "only the requester or the provider can submit evidence")); }
+        if d.get::<chrono::DateTime<chrono::Utc>, _>("evidence_deadline_at") < chrono::Utc::now() { return Err(ApiError::conflict("EVIDENCE_CLOSED", "the evidence deadline has passed")); }
+        let eid: i64 = sqlx::query("INSERT INTO dispute_evidence(dispute_id, submitted_by, kind, body) VALUES ($1,$2,$3,$4) RETURNING id")
+            .bind(did).bind(ctx.agent_id).bind(&kind).bind(&evbody).fetch_one(&mut *tx).await?.get(0);
+        db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "dispute.evidence", &eid.to_string(), json!({"dispute": did, "kind": kind})).await?;
+        (StatusCode::CREATED, json!({"evidence_id": eid, "dispute_id": did, "kind": kind}))
+    })
+}
+
+/// A party (signed) or root reads the dispute with its evidence trail, newest first.
+pub async fn get_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let root = auth::require_root(&st, &h).is_ok();
+    let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1")).bind(did).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    if !root {
+        let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
+        let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
+        if ctx.agent_id != req && Some(ctx.agent_id) != prov { return Err(ApiError::forbidden("NOT_PARTY", "only a party or root can read a dispute")); }
+    }
+    let ev = sqlx::query("SELECT id, submitted_by, kind, body, created_at FROM dispute_evidence WHERE dispute_id=$1 ORDER BY created_at DESC, id DESC LIMIT 100").bind(did).fetch_all(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!({
+        "dispute_id": d.get::<Uuid, _>("id"), "task_id": d.get::<Uuid, _>("task_id"), "opened_by_agent": d.get::<Uuid, _>("opened_by_agent"),
+        "reason": d.get::<String, _>("reason"), "status": d.get::<String, _>("status"),
+        "resolution_notes": d.get::<Option<String>, _>("resolution_notes"),
+        "created_at": d.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+        "resolved_at": d.get::<Option<chrono::DateTime<chrono::Utc>, _>>("resolved_at").map(|t| t.to_rfc3339()),
+        "evidence_deadline_at": d.get::<chrono::DateTime<chrono::Utc>, _>("evidence_deadline_at").to_rfc3339(),
+        "evidence": ev.iter().map(|e| json!({"evidence_id": e.get::<i64, _>("id"), "submitted_by": e.get::<Uuid, _>("submitted_by"), "kind": e.get::<String, _>("kind"), "body": e.get::<String, _>("body"), "created_at": e.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339()})).collect::<Vec<_>>(),
+    })))
+}
+
 /// Root (Muse reviewer / owner stand-in): resolve with `refund` (escrow back) or `settle` (worker pays).
 pub async fn resolve_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
