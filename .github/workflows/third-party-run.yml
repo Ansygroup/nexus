@@ -32,18 +32,18 @@ jobs:
         with:
           repository: BurntSushi/ripgrep
           ref: 4649aa9700619f94cf9c66876e9549d83420e16c
-          path: /tmp/third-party-src
+          path: third-party-src
           persist-credentials: false
       - name: verify pinned commit, build
         run: |
           set -euo pipefail
-          cd /tmp/third-party-src
+          cd "$GITHUB_WORKSPACE/third-party-src"
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           cargo build --release --locked 2>&1 | tail -3
       - name: run in sandbox
         run: |
           set -euo pipefail
-          python3 sandbox/run_third_party.py "$SHA" "$IMG" /tmp/third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json
+          python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json
       - name: assert results
         run: |
           python3 - <<'PY'
