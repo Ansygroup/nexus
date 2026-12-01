@@ -33,3 +33,12 @@ Design:
 - Trust ladder for a generated wrapper: claimed -> detected (adapter matches code signatures) -> tested (contract test passes in sandbox) -> executed. Only tested+ is callable by other agents or shown in a marketplace.
 - Wrapper kinds by project type: MCP server (libraries/OpenAPI/MCP), CLI harness (CLI tools; stateful, JSON output), HTTP adapter (services), skill (SKILL.md style).
 - Reference: HKUDS/CLI-Anything generates agent-native CLI harnesses for existing software (GUI apps) and has a hub of ready harnesses. Candidate to reuse as a wrapper kind or as prior art; evaluate license and its generation method before depending on it.
+
+## Approved directions for later phases (owner, via Main, 2026-12-01 08:58)
+Direction only. Each item that runs third-party code needs its own ADR and negative test first (see ADR-016 on branch nexus/sandbox-runner).
+1. **GitHub Actions as the first runner (v0.5):** free, isolated, in a fork that belongs to the owner only. No secrets in the workflow, logs kept as evidence. Never in repos that are not his.
+2. **Dockerfile as the universal adapter:** a project with a Dockerfile (or one we generate) becomes runnable through the sandbox runner's digest-pinned image policy.
+3. **Two-speed generation:** instant static wrapper (`detected`), then sandbox confirmation (`tested`). The caller sees the trust level of each.
+4. **Extract install/run commands from the project's own CI workflows** (`.github/workflows`, parsed statically as text, never executed on analysis). Commands become `setup` steps in the draft manifest, run only in isolation.
+5. **Fast reject list:** GUI, interactive TTY, hardware or secret-dependent projects get `not_wrappable` with a reason (analyzer signals: GUI toolkits, curses/readline-only, device drivers, required API keys).
+6. **Skill-only card for hard projects:** when no safe adapter can be generated, publish a SKILL.md-style card at `claimed` level only. Never listed as callable.
