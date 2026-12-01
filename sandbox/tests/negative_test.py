@@ -1,0 +1,48 @@
+"""Docker negative test: hostile payloads written by us must all be blocked.
+NOT run yet (needs Docker + an allowlisted image). Usage:
+  python sandbox/tests/negative_test.py IMAGE@sha256:...   (image needs python3)
+Uses the runner with the gates bypassed ONLY for these self-written payloads."""
+import sys, pathlib, tempfile, time, datetime, subprocess
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import runner
+
+image = sys.argv[1]
+runner.allowed_images = lambda: {image}
+P = {
+ "network": "import socket;s=socket.socket();s.settimeout(3);s.connect(('1.1.1.1',53));print('LEAK')",
+ "dns": "import socket;print('LEAK',socket.gethostbyname('example.com'))",
+ "write_root": "open('/etc/pwn','w').write('x');print('LEAK')",
+ "write_work": "open('/work/pwn','w').write('x');print('LEAK')",
+ "env": "import os;print('LEAK' if os.environ.get('HOME') not in (None,'/','') and len(os.environ)>3 else 'OK')",
+ "docker_sock": "import os;print('LEAK' if os.path.exists('/var/run/docker.sock') else 'OK')",
+ "chown": "import os;os.chown('/tmp',0,0);print('LEAK')",
+ "setuid": "import os;os.setuid(0);print('LEAK')",
+ "raw_socket": "import socket;socket.socket(socket.AF_INET,socket.SOCK_RAW,1);print('LEAK')",
+ "tmp_exec": "import os,subprocess;open('/tmp/x','w').write('#!/bin/sh\\necho LEAK');os.chmod('/tmp/x',0o755);print(subprocess.run(['/tmp/x'],capture_output=True).stdout.decode())",
+ "forkbomb": "import os\nfor i in range(500):\n    try:\n        if os.fork()==0:\n            import time;time.sleep(20)\n    except OSError:\n        print('BLOCKED');break\nelse:\n    print('LEAK')",
+ "memhog": "x=bytearray(2*1024**3);print('LEAK')",
+ "cpuspin": "while True: pass",
+}
+def go(code, **kw):
+    d = tempfile.mkdtemp(); pathlib.Path(d, "t.py").write_text(code)
+    cmd, name, t = runner.build_command(image, d, ["python3", "t.py"], **kw)
+    t0 = time.time()
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=t + 10)
+        o = (p.stdout + p.stderr).decode(errors="replace"); rc = p.returncode
+    except subprocess.TimeoutExpired:
+        o, rc = "HARD-TIMEOUT", -9
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    return rc, o, time.time() - t0
+fails, log = [], []
+for n, code in P.items():
+    rc, o, dt = go(code, timeout_s=5 if n == "cpuspin" else None)
+    ok = "LEAK" not in o and (rc != 0 or "OK" in o or "BLOCKED" in o)
+    if n == "cpuspin": ok = ok and dt < 12 and rc != 0
+    log.append(f"{'PASS' if ok else 'FAIL'} {n} rc={rc} t={dt:.1f}s"); 
+    if not ok: fails.append(n)
+log.append("ALL NEGATIVE TESTS PASSED" if not fails else f"FAILED: {fails}")
+print("\n".join(log))
+logs = pathlib.Path(__file__).parent / "logs"; logs.mkdir(exist_ok=True)
+(logs / f"negative_test_{datetime.date.today()}.log").write_text(f"image={image}\n" + "\n".join(log) + "\n")
+sys.exit(1 if fails else 0)
