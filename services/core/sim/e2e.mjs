@@ -632,7 +632,7 @@ async function main() {
     const apOpen = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too early' });
     const arbOpen = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer });
     const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
-    sql(`UPDATE payment_settlements SET status='cancelled', pending_rounds=0 WHERE task_id='${r.task.id}'`); // keep the queued settlement from ever running (determinism for later suites)
+    sql(`UPDATE payment_settlements SET status='cancelled', pending_rounds=0 WHERE task_id='${r.task.id}' AND status IN ('pending','settlement_pending')`); // keep a QUEUED settlement from running (determinism); never flip one the worker already settled
     sql(`UPDATE disputes SET resolved_at = now() - interval '49 hours' WHERE id='${dp.json.dispute_id}'`);
     const apExp = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too late' });
     check('M2-APL-9', 'guards: appeal of an open dispute 409 DISPUTE_NOT_RESOLVED, arbitration of a non-appealed dispute 409 NOT_APPEALED, appeal past 48h 409 APPEAL_CLOSED',
