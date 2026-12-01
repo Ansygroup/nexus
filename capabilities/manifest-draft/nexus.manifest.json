@@ -1,0 +1,18 @@
+{
+  "manifest_version": "1",
+  "project": "nexus-analyzer",
+  "commit_sha": "0000000000000000000000000000000000000000",
+  "license": "UNLICENSED",
+  "capabilities": [
+    {
+      "key": "manifest.draft",
+      "description": "Given a public GitHub repository at an exact commit, statically decides whether it can be wrapped and returns the draft capability keys. Drafts are unverified; no code is run.",
+      "input_schema": { "type": "object", "required": ["repo", "ref"], "additionalProperties": false, "properties": { "repo": { "type": "string", "minLength": 3, "maxLength": 100 }, "ref": { "type": "string", "minLength": 40, "maxLength": 40, "description": "40-hex commit sha" } } },
+      "output_schema": { "type": "object", "required": ["repo", "commit_sha", "wrappable", "wrapper_kind", "draft_capability_keys", "trust_level", "unverified", "code_executed"], "properties": { "repo": { "type": "string" }, "commit_sha": { "type": "string", "minLength": 40, "maxLength": 40 }, "wrappable": { "type": "boolean" }, "wrapper_kind": { "type": "string" }, "reason": { "type": "string" }, "draft_capability_keys": { "type": "array", "items": { "type": "string" } }, "max_network": { "type": "string" }, "secrets_requested": { "type": "integer", "minimum": 0 }, "trust_level": { "type": "string" }, "unverified": { "type": "boolean" }, "code_executed": { "type": "boolean" } } },
+      "runtime": { "kinds": ["github_actions"], "gpu": false, "vram_mb": 0, "memory_mb": 512, "region": "any" },
+      "permissions": { "network": "egress_allowlist", "egress_allowlist": ["api.github.com", "raw.githubusercontent.com"], "secrets": [], "filesystem": "scratch" },
+      "execution_policy": { "max_timeout_seconds": 120, "max_cost_micro": 0, "idempotent": true },
+      "entrypoint": { "kind": "command", "argv": ["node", "services/analyzer/capability-entry-draft.mjs"] }
+    }
+  ]
+}

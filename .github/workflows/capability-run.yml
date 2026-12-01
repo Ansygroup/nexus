@@ -28,9 +28,13 @@ jobs:
           mkdir -p /tmp/cap
           CAP=$(jq -r '.capability' .nexus-run/request.json)
           EXEC_ID=$(jq -r '.execution_id' .nexus-run/request.json)
-          [ "$CAP" = "repo.analyze" ] || { echo "unknown capability"; exit 4; }
+          case "$CAP" in
+            repo.analyze) ENTRY=services/analyzer/capability-entry.mjs ;;
+            manifest.draft) ENTRY=services/analyzer/capability-entry-draft.mjs ;;
+            *) echo "unknown capability"; exit 4 ;;
+          esac
           jq -c '.input' .nexus-run/request.json > /tmp/cap/input.json
-          node services/analyzer/capability-entry.mjs /tmp/cap/input.json /tmp/cap/output.json
+          node "$ENTRY" /tmp/cap/input.json /tmp/cap/output.json
           jq -n --arg e "$EXEC_ID" --arg c "$(git rev-parse HEAD^)" --arg h "$(git rev-parse HEAD)" '{execution_id:$e, pinned_commit_sha:$c, run_commit_sha:$h}' > /tmp/cap/meta.json
       - uses: actions/upload-artifact@v4
         with:
