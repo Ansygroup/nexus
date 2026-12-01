@@ -1,0 +1,50 @@
+name: capability-run
+# Runs ONE pinned capability of this repository. No secrets are used. Inputs are passed as a file, never interpolated into a shell command.
+on:
+  workflow_dispatch:
+    inputs:
+      execution_id:
+        description: 'NEXUS execution id (uuid)'
+        required: true
+      capability:
+        description: 'capability key from nexus.manifest.json'
+        required: true
+      commit_sha:
+        description: 'commit to run (40 hex)'
+        required: true
+      input_b64:
+        description: 'base64 of the JSON input'
+        required: true
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: run capability
+        env:
+          CAP: ${{ inputs.capability }}
+          INPUT_B64: ${{ inputs.input_b64 }}
+          EXEC_ID: ${{ inputs.execution_id }}
+        run: |
+          set -euo pipefail
+          [ "$CAP" = "repo.analyze" ] || { echo "unknown capability"; exit 4; }
+          mkdir -p /tmp/cap
+          printf '%s' "$INPUT_B64" | base64 -d > /tmp/cap/input.json
+          node services/analyzer/capability-entry.mjs /tmp/cap/input.json /tmp/cap/output.json
+          printf '{"execution_id":"%s","commit_sha":"%s"}\n' "$EXEC_ID" "$(git rev-parse HEAD)" > /tmp/cap/meta.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ inputs.execution_id }}
+          path: |
+            /tmp/cap/output.json
+            /tmp/cap/meta.json
+          retention-days: 3
