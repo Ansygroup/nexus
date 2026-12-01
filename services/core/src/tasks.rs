@@ -126,6 +126,24 @@ async fn can_read(pool: &sqlx::PgPool, task: Uuid, org: Uuid) -> ApiResult<bool>
     ).bind(task).bind(org).fetch_optional(pool).await?.is_some())
 }
 
+// Root-only task listing for the ops dashboard. Read-only; newest first, capped at 200.
+pub async fn list_tasks(st: S, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let rows = sqlx::query("SELECT id, state, capability_key, budget_max_micro, deadline, created_at, requester_agent FROM task_requests ORDER BY created_at DESC LIMIT 200")
+        .fetch_all(&st.pool).await?;
+    let tasks: Vec<Value> = rows.iter().map(|r| json!({
+        "id": r.get::<Uuid, _>("id"),
+        "state": r.get::<String, _>("state"),
+        "capability": r.get::<String, _>("capability_key"),
+        "budget_max": money(r.get::<i64, _>("budget_max_micro")),
+        "deadline": r.get::<chrono::DateTime<chrono::Utc>, _>("deadline").to_rfc3339(),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
+        "requester_agent": r.get::<Uuid, _>("requester_agent"),
+    })).collect();
+    Ok(reply(StatusCode::OK, json!({"tasks": tasks})))
+}
+
 pub async fn get_task(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
     let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;

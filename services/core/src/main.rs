@@ -113,7 +113,7 @@ async fn main() {
         .route("/v1/a2a/agent-cards/{card_id}/export", get(a2a::export_card_handler))
         .route("/v1/offers", post(r::create_offer))
         .route("/v1/discovery/search", post(r::search))
-        .route("/v1/tasks", post(t::create_task))
+        .route("/v1/tasks", post(t::create_task).get(t::list_tasks))
         .route("/v1/tasks/{task_id}", get(t::get_task))
         .route("/v1/tasks/{task_id}/events", get(t::events))
         .route("/v1/tasks/{task_id}/quotes", post(t::submit_quote).get(t::list_quotes))
