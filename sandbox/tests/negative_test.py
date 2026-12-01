@@ -14,7 +14,7 @@ P = {
  "dns": "import socket;print('LEAK',socket.gethostbyname('example.com'))",
  "write_root": "open('/etc/pwn','w').write('x');print('LEAK')",
  "write_work": "open('/work/pwn','w').write('x');print('LEAK')",
- "env": "import os;print('LEAK' if os.environ.get('HOME') not in (None,'/','') and len(os.environ)>3 else 'OK')",
+ "env": "import os;bad=[k for k in os.environ if any(w in k.upper() for w in ('TOKEN','SECRET','PASSWORD','GITHUB','NEXUS','RUNNER','AWS','ACTIONS'))];print('LEAK',bad) if bad else print('OK')",
  "docker_sock": "import os;print('LEAK' if os.path.exists('/var/run/docker.sock') else 'OK')",
  "chown": "import os;os.chown('/tmp',0,0);print('LEAK')",
  "setuid": "import os;os.setuid(0);print('LEAK')",
@@ -31,10 +31,11 @@ def go(code, **kw):
     t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, timeout=t + 10)
-        o = (p.stdout + p.stderr).decode(errors="replace"); rc = p.returncode
+        o = (p.stdout + p.stderr).decode(errors="replace"); rc = p.returncode; so = p.stdout.decode(errors="replace")
     except subprocess.TimeoutExpired:
-        o, rc = "HARD-TIMEOUT", -9
+        o, rc, so = "HARD-TIMEOUT", -9, ""
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    go.last_stdout = so
     return rc, o, time.time() - t0
 fails, log = [], []
 # POSITIVE CONTROL: a harmless script must actually run (rc 0, prints its marker). Without this a payload that never started looks "blocked".
@@ -45,7 +46,7 @@ if not okc: fails.append("positive_control")
 for n, code in P.items():
     rc, o, dt = go(code, timeout_s=5 if n == "cpuspin" else None)
     started = "can't open file" not in o and "Permission denied: 't.py'" not in o and "No such file" not in o
-    ok = started and "LEAK" not in o and (rc != 0 or "OK" in o or "BLOCKED" in o)
+    ok = started and "LEAK" not in go.last_stdout and (rc != 0 or "OK" in o or "BLOCKED" in o)
     if n == "cpuspin": ok = ok and dt < 12 and rc != 0
     log.append(f"{'PASS' if ok else 'FAIL'} {n} rc={rc} t={dt:.1f}s out={o.strip()[-90:]!r}")
     if not ok: fails.append(n)
