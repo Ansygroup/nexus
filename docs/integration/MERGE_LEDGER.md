@@ -43,3 +43,13 @@ Remaining work: CI result for the merged tip is recorded in the final report, no
 | PR #21 python entry detection | analyzer detects Python entrypoints | Merged, CI green (run 46654181063) |
 | PR #22 MCP server evidence | MCP server evidence wiring | Merged, CI green (run 46655582341) |
 | PR #23 planner shape matching | producer selection requires field compatibility (type + pattern + min/max); constraint-unique shape fallback; ambiguous shape match refused, never guesses; planner tests 20 -> 23 | Merged (b994909), CI green (run 46656621939) |
+
+## 2026-12-01 17:50 additions (PRs #25-#30 on main)
+| Source | Content | Decision |
+|---|---|---|
+| PR #25 analyzer io v1.1 | analyzer reads project io (inputs/outputs) into manifests v1.1 | Merged (946e4c6), CI green |
+| PR #26 deps.audit capability | 5th real capability: dependency audit of the gateway itself (71 deps), no network at invoke; live E2E 11/11 on Actions (docs/evidence/deps-audit-e2e-2026-12-01.json) | Merged (ba28783), CI green (run 46667126948) |
+| PR #27 real 3-capability chain | planner chains repo.analyze -> manifest.draft -> manifest.validate with real data flow; E2E 11/11 (docs/evidence/plan3-e2e-2026-12-01.json) | Merged (fc44974), CI green (run 46669326399) |
+| PR #28 GET list endpoints | gateway list endpoints for capabilities/runs; gateway suite 79/79 | Merged (806785a), CI green (run 46677047531) |
+| PR #29 A2A Agent Card DB | Agent Card import/export to the registry DB per docs/phase0/05 §6; suite 85/85, T-A2A-1 x6 checks | Merged (21ea050), CI green (run 46680416074, 3 rounds: Option.ok, organizations FK, MIGRATIONS size) |
+| PR #30 MCP adapter | real stdio JSON-RPC client + adapter: external MCP server tools become capabilities (claimed->tested->executed via real tools/call); schema sanitization to the enforced subset, dropped keywords recorded; pinned by sha1(command+args+serverInfo); tested vs our own reference server 13/13, no mocks/network/third-party code | Merged (b6e3465), CI green (run 46682590702) |
