@@ -1,0 +1,54 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "nexus-ref-api", "version": "1.0.0" },
+  "servers": [{ "url": "http://127.0.0.1" }],
+  "paths": {
+    "/pets/{id}": {
+      "get": {
+        "operationId": "getPet",
+        "summary": "Get one pet by id",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+        ],
+        "responses": { "200": { "description": "the pet" } }
+      }
+    },
+    "/pets": {
+      "get": {
+        "operationId": "listPets",
+        "summary": "List pets",
+        "parameters": [
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "minimum": 1, "maximum": 100, "multipleOf": 5 } }
+        ],
+        "responses": { "200": { "description": "the list" } }
+      },
+      "post": {
+        "operationId": "createPet",
+        "summary": "Create a pet",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "additionalProperties": false,
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "maxLength": 50 },
+                  "tag": { "type": "string", "pattern": "^[a-z]+$" }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "created" } }
+      }
+    },
+    "/boom": {
+      "get": { "operationId": "boom", "summary": "Always returns 500", "responses": { "500": { "description": "boom" } } }
+    },
+    "/slow": {
+      "get": { "operationId": "slow", "summary": "Sleeps 2s then answers", "responses": { "200": { "description": "slow" } } }
+    }
+  }
+}
