@@ -76,6 +76,8 @@ jobs:
           echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
           echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== gateway -> Rust registry bridge"; node sim/gateway_bridge.mjs 2>&1 | tee /tmp/gateway_bridge.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           pkill -x nexus-core || true
           echo "failed suites: $FAILS"; exit $FAILS
       - name: upload logs
@@ -90,6 +92,7 @@ jobs:
             /tmp/api_smoke.log
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log
+            /tmp/gateway_bridge.log
             /tmp/nexus-core.log
 
   analyzer:
