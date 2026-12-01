@@ -84,6 +84,18 @@ jobs:
           set -euo pipefail
           python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json "$PATTERN"
           cat /tmp/third-party-result.json
+      - name: "P2-4: generate the auto-wrapper bundle and run its generated contract tests"
+        env:
+          PATTERN: ${{ inputs.pattern || 'hello' }}
+          SANDBOX_RUNNER: sandbox/run_third_party.py
+          RG_BINARY: third-party-src/target/release/rg
+          CORPUS_DIR: sandbox/corpus
+          RESULT_OUT: /tmp/wrapper-contract-result.json
+        run: |
+          set -euo pipefail
+          node services/analyzer/wrapper_emit.mjs --manifest capabilities/ripgrep-search/nexus.manifest.json --out wrapper --sha "$SHA" --owner BurntSushi
+          find wrapper -type f | sort
+          node "wrapper/BurntSushi__ripgrep@${SHA:0:7}/tests/contract.test.mjs"
       - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
         run: |
           node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ed25519');const fs=require('node:fs');fs.writeFileSync('/tmp/runner_pub.json',JSON.stringify([k.publicKey.export({format:'jwk'})]));fs.writeFileSync('/tmp/runner_priv.json',JSON.stringify(k.privateKey.export({format:'jwk'})));"
