@@ -1,0 +1,129 @@
+{
+  "date": "2026-12-01T18:01:41.163Z",
+  "pinned_commit": "505cca27381ca6e0c1d0b3bfed2ebd46f631a8d7",
+  "target": {
+    "repo": "Ansygroup/nexus",
+    "ref": "45a39e3e39a7da2960e8f186b086054df6314e97"
+  },
+  "totals": {
+    "entry_points": 1,
+    "routes": 50,
+    "lockfiles": [
+      "services/core/Cargo.lock"
+    ]
+  },
+  "checks": [
+    {
+      "name": "registered as claimed at the pinned commit",
+      "ok": true
+    },
+    {
+      "name": "invoke refused while only claimed",
+      "ok": true
+    },
+    {
+      "name": "contract test passed on Actions -> tested",
+      "ok": true
+    },
+    {
+      "name": "invocation succeeded; commit pinned to the requested ref",
+      "ok": true
+    },
+    {
+      "name": "no project code executed (declared and constant)",
+      "ok": true
+    },
+    {
+      "name": "nexus-core entry point detected from the nested Cargo.toml",
+      "ok": true
+    },
+    {
+      "name": "route surface extracted at the cap (50) with real API paths",
+      "ok": true
+    },
+    {
+      "name": "core Cargo.lock detected",
+      "ok": true
+    },
+    {
+      "name": "deterministic across runs at the same pin (same routes, same entry points)",
+      "ok": true
+    },
+    {
+      "name": "output bound to pinned commit; capability now executed",
+      "ok": true
+    },
+    {
+      "name": "input with extra field refused before any run",
+      "ok": true
+    }
+  ],
+  "passed": 11,
+  "total": 11,
+  "evidence": [
+    {
+      "type": "contract_test",
+      "ok": true,
+      "execution_id": "2299a288-a402-40f1-b71c-5c5103743c2a",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46709389439",
+      "pinned_commit_sha": "505cca27381ca6e0c1d0b3bfed2ebd46f631a8d7",
+      "at": "2026-12-01T17:59:05.572Z",
+      "error": null
+    },
+    {
+      "type": "invocation",
+      "execution_id": "858a2f5b-bf77-4a52-8822-3327f9a000b3",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46709772304",
+      "pinned_commit_sha": "505cca27381ca6e0c1d0b3bfed2ebd46f631a8d7",
+      "at": "2026-12-01T18:01:13.610Z"
+    },
+    {
+      "type": "invocation",
+      "execution_id": "0581a08a-a1bd-4296-8364-c424d383c57f",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46709877105",
+      "pinned_commit_sha": "505cca27381ca6e0c1d0b3bfed2ebd46f631a8d7",
+      "at": "2026-12-01T18:01:41.162Z"
+    }
+  ],
+  "execution": {
+    "execution_id": "858a2f5b-bf77-4a52-8822-3327f9a000b3",
+    "capability": "api.surface",
+    "purpose": "invocation",
+    "repo": "Ansygroup/nexus",
+    "pinned_commit_sha": "505cca27381ca6e0c1d0b3bfed2ebd46f631a8d7",
+    "started_at": "2026-12-01T18:00:38.640Z",
+    "finished_at": "2026-12-01T18:01:13.609Z",
+    "runtime": "github_actions",
+    "run_id": 46709772304,
+    "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46709772304",
+    "run_commit_sha": "dd8bf6f8c1281e6a526da018c21826ecde930993",
+    "runtime_status": "succeeded",
+    "duration_ms": 33714,
+    "events": [
+      {
+        "name": "provision",
+        "at": "2026-12-01T18:00:38.641Z"
+      },
+      {
+        "name": "prepare",
+        "at": "2026-12-01T18:00:40.262Z"
+      },
+      {
+        "name": "submitted",
+        "at": "2026-12-01T18:00:41.184Z"
+      },
+      {
+        "name": "completed",
+        "at": "2026-12-01T18:01:11.376Z"
+      },
+      {
+        "name": "collected",
+        "at": "2026-12-01T18:01:12.355Z"
+      }
+    ],
+    "ok": true,
+    "error": null,
+    "input_sha256": "1e1bb063bc31cf3bbf41c99feaf6e90b02a5e4e93d15fba52a1808b0af0fbab5",
+    "output_sha256": "c8b4529183ec0c98024525a61cb4bd589dbc1ef2f69fdd765ae6094f44f945b9"
+  }
+}

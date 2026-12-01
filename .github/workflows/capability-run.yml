@@ -33,6 +33,7 @@ jobs:
             manifest.draft) ENTRY=services/analyzer/capability-entry-draft.mjs ;;
             manifest.validate) ENTRY=services/gateway/capability-entry-validate.mjs ;;
             deps.audit) ENTRY=services/analyzer/capability-entry-deps.mjs ;;
+            api.surface) ENTRY=services/analyzer/capability-entry-surface.mjs ;;
             *) echo "unknown capability"; exit 4 ;;
           esac
           jq -c '.input' .nexus-run/request.json > /tmp/cap/input.json
