@@ -188,10 +188,15 @@ pub async fn any_caller(st: &AppState, method: &Method, uri: &Uri, headers: &Hea
 }
 
 /// Verify a payload signature (b64url Ed25519) against any active key of the agent.
-pub async fn verify_agent_payload(st: &AppState, agent_id: Uuid, msg: &[u8], sig_b64url: &str) -> ApiResult<()> {
+/// Generic over the executor: a caller inside a transaction MUST pass the tx, never the pool — holding a tx
+/// connection while waiting for a second pool connection deadlocks the pool under concurrency (found by the
+/// M4 load tier: 12 concurrent lifecycles, 30s acquire timeouts -> 500s).
+pub async fn verify_agent_payload<'e, E>(ex: E, agent_id: Uuid, msg: &[u8], sig_b64url: &str) -> ApiResult<()>
+where E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
     let sig = crate::canon::b64url_dec(sig_b64url).ok_or_else(|| ApiError::unprocessable("PAYLOAD_SIGNATURE_INVALID", "malformed signature"))?;
     let rows = sqlx::query("SELECT public_jwk FROM agent_credentials WHERE agent_id = $1 AND status = 'active'")
-        .bind(agent_id).fetch_all(&st.pool).await?;
+        .bind(agent_id).fetch_all(ex).await?;
     for r in rows {
         if let Some(k) = jwk_to_key(&r.get::<serde_json::Value, _>("public_jwk")) {
             if verify(&k, msg, &sig) { return Ok(()); }

@@ -167,7 +167,7 @@ pub async fn create_delegation(State(st): S, uri: Uri, h: HeaderMap, body: Bytes
         sqlx::query("SELECT 1 FROM agents WHERE id=$1 AND org_id=$2").bind(grantee).bind(org).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
         sqlx::query("SELECT 1 FROM budget_policies WHERE id=$1 AND org_id=$2").bind(policy).bind(org).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
         // The grantee countersigns the grant with its registered key, so a delegation can't be pinned on an agent silently.
-        auth::verify_agent_payload(&st, grantee, &delegation_payload(org, grantee, policy, &scope, &not_after), &sig).await?;
+        auth::verify_agent_payload(&mut *tx, grantee, &delegation_payload(org, grantee, policy, &scope, &not_after), &sig).await?;
         let id: Uuid = sqlx::query("INSERT INTO delegations(org_id, grantee_agent, policy_id, scope, granted_by, signature_jws, not_after) VALUES ($1,$2,$3,$4,'org-admin',$5,$6) RETURNING id")
             .bind(org).bind(grantee).bind(policy).bind(&scope).bind(&sig).bind(na.with_timezone(&chrono::Utc)).fetch_one(&mut *tx).await?.get("id");
         db::audit(&mut tx, Some(org), "human", "org-admin", "delegation.create", &id.to_string(), json!({"grantee": grantee})).await?;
