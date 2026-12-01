@@ -825,6 +825,32 @@ async function main() {
       `client=${clientAfter} workerDelta=${bAfter - bBefore} feeDelta=${feeAfter - feeBefore}`);
   }
 
+  // ---------- M4-CHAOS: deadline sweep under concurrency ----------
+  {
+    const oG = await org('Org CHAOS', { mint: 60 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
+    const xg = await agent(oG, 'agent-chaos', 'Client CHAOS');
+    const bg = await worker(oB, 'site-analysis-b-chaos', 3 * C1);
+    const cg = await agent(oC, 'verifier-c-chaos', 'Verifier C CH');
+    const runs = [];
+    for (let i = 0; i < 6; i++) runs.push(await toRunning(xg, bg, cg, target, { deadlineSec: 3 }));
+    const quoted = await xg.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1, deadlineSec: 3 }));
+    const q2 = await bg.call('POST', `/v1/tasks/${quoted.json.id}/quotes`, B.quoteBody(bg, quoted.json.id, 3 * C1));
+    const discovering = await xg.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1, deadlineSec: 3 }));
+    await sleep(3500);
+    const [sw1, sw2] = await Promise.all([nx.rootCall('POST', '/v1/sandbox/sweep-deadlines', {}), nx.rootCall('POST', '/v1/sandbox/sweep-deadlines', {})]);
+    const st = (id) => sql(`SELECT state FROM task_requests WHERE id='${id}'`);
+    const rCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='refund'`));
+    const okRuns = runs.every((r) => !r.err);
+    const states = runs.map((r) => r.task ? st(r.task.id) : 'ERR');
+    const refunds = runs.filter((r) => r.task).map((r) => rCount(r.task.id));
+    check('M4-CHAOS-1', '6 expired RUNNING tasks swept by TWO concurrent sweep calls -> all REFUNDED, exactly one refund txn each, client balance restored, no 5xx',
+      okRuns && sw1.status === 200 && sw2.status === 200 && states.every((s) => s === 'REFUNDED') && refunds.every((n) => n === 1) && (await bal(oG.token, oG.avail)) === 60 * C1,
+      `sweeps=${sw1.status}/${sw2.status} states=${JSON.stringify(states)} refunds=${JSON.stringify(refunds)} bal=${await bal(oG.token, oG.avail)}`);
+    check('M4-CHAOS-2', 'expired QUOTED and DISCOVERING tasks -> EXPIRED with NO refund txn (no escrow was reserved)',
+      quoted.status === 201 && q2.status === 201 && discovering.status === 201 && st(quoted.json.id) === 'EXPIRED' && st(discovering.json.id) === 'EXPIRED' && rCount(quoted.json.id) === 0 && rCount(discovering.json.id) === 0,
+      `quoted=${st(quoted.json.id)}/${rCount(quoted.json.id)} discovering=${st(discovering.json.id)}/${rCount(discovering.json.id)}`);
+  }
+
   // ---------- global invariants + T-LOG-1 + T-AUD-1 ----------
   {
     const neg = Number(sql("SELECT count(*) FROM wallet_balances WHERE kind<>'nexus_mint' AND balance_micro<0"));
