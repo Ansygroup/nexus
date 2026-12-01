@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "docs-mcp",
     "commit_sha": "3b5adac1cefcf51886a57e76a09afa7c375ec0ae",
     "license": "MIT",
@@ -38,6 +38,30 @@
           "argv": [
             "docs-mcp"
           ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "npm install",
+              "from": ".github/workflows/publish-npm.yml"
+            },
+            {
+              "command": "npm run build # Ensure the data directory is prepared",
+              "from": ".github/workflows/publish-npm.yml"
+            },
+            {
+              "command": "npm publish --access public",
+              "from": ".github/workflows/publish-npm.yml"
+            },
+            {
+              "command": "npm install",
+              "from": ".github/workflows/release-mcp.yml"
+            },
+            {
+              "command": "npm publish --access public",
+              "from": ".github/workflows/release-mcp.yml"
+            }
+          ]
         }
       },
       {
@@ -72,6 +96,30 @@
           "kind": "command",
           "argv": [
             "docs-mcp"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "npm install",
+              "from": ".github/workflows/publish-npm.yml"
+            },
+            {
+              "command": "npm run build # Ensure the data directory is prepared",
+              "from": ".github/workflows/publish-npm.yml"
+            },
+            {
+              "command": "npm publish --access public",
+              "from": ".github/workflows/publish-npm.yml"
+            },
+            {
+              "command": "npm install",
+              "from": ".github/workflows/release-mcp.yml"
+            },
+            {
+              "command": "npm publish --access public",
+              "from": ".github/workflows/release-mcp.yml"
+            }
           ]
         }
       }

@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "mcp-gateway",
     "commit_sha": "4b5180c5ba8e1b456c53b36b7f90f17964131a16",
     "license": "MIT",
@@ -37,6 +37,38 @@
           "kind": "command",
           "argv": [
             "mcp-gateway"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "make lint-${{ matrix.platform }}",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "make test",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "make docker-mcp-${{ matrix.platform }}",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "make lint",
+              "from": ".github/workflows/main.yml"
+            },
+            {
+              "command": "make test",
+              "from": ".github/workflows/main.yml"
+            },
+            {
+              "command": "make docker-mcp-cross",
+              "from": ".github/workflows/main.yml"
+            },
+            {
+              "command": "make push-mcp-gateway",
+              "from": ".github/workflows/main.yml"
+            }
           ]
         }
       }

@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "openapi-mcp-generator",
     "commit_sha": "835374e1dea8d984d1cae697c287f72dbca45fd7",
     "license": "MIT",
@@ -38,6 +38,34 @@
           "argv": [
             "openapi-mcp-generator"
           ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "npm ci",
+              "from": ".github/workflows/check.yml"
+            },
+            {
+              "command": "npm run format.check",
+              "from": ".github/workflows/check.yml"
+            },
+            {
+              "command": "npm run build",
+              "from": ".github/workflows/check.yml"
+            },
+            {
+              "command": "npm ci",
+              "from": ".github/workflows/npm-publish.yml"
+            },
+            {
+              "command": "npm run build",
+              "from": ".github/workflows/npm-publish.yml"
+            },
+            {
+              "command": "npm publish",
+              "from": ".github/workflows/npm-publish.yml"
+            }
+          ]
         }
       },
       {
@@ -72,6 +100,34 @@
           "kind": "command",
           "argv": [
             "openapi-mcp-generator"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "npm ci",
+              "from": ".github/workflows/check.yml"
+            },
+            {
+              "command": "npm run format.check",
+              "from": ".github/workflows/check.yml"
+            },
+            {
+              "command": "npm run build",
+              "from": ".github/workflows/check.yml"
+            },
+            {
+              "command": "npm ci",
+              "from": ".github/workflows/npm-publish.yml"
+            },
+            {
+              "command": "npm run build",
+              "from": ".github/workflows/npm-publish.yml"
+            },
+            {
+              "command": "npm publish",
+              "from": ".github/workflows/npm-publish.yml"
+            }
           ]
         }
       }

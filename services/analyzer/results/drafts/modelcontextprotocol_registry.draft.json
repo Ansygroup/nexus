@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "registry",
     "commit_sha": "e7178ca54d8fede85cb68685ec89b4f59d10e189",
     "license": "UNKNOWN",
@@ -37,6 +37,22 @@
           "kind": "command",
           "argv": [
             "registry"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "make validate",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "make build",
+              "from": ".github/workflows/ci.yml"
+            },
+            {
+              "command": "make test-all",
+              "from": ".github/workflows/ci.yml"
+            }
           ]
         }
       }

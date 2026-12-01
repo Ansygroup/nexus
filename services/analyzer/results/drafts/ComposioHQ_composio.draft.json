@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "composio",
     "commit_sha": "037871f72e7ee26b5abf80ff6ac77cd0ceff7497",
     "license": "MIT",
@@ -37,6 +37,58 @@
           "kind": "command",
           "argv": [
             "composio"
+          ]
+        },
+        "setup": {
+          "steps": [
+            {
+              "command": "pnpm install --frozen-lockfile --ignore-scripts",
+              "from": ".github/workflows/agent-substrate.yml"
+            },
+            {
+              "command": "pnpm test:antislop",
+              "from": ".github/workflows/agent-substrate.yml"
+            },
+            {
+              "command": "pnpm typecheck:effect-rules",
+              "from": ".github/workflows/agent-substrate.yml"
+            },
+            {
+              "command": "pnpm lint:antislop",
+              "from": ".github/workflows/agent-substrate.yml"
+            },
+            {
+              "command": "pnpm install --frozen-lockfile",
+              "from": ".github/workflows/agent-substrate.yml"
+            },
+            {
+              "command": "pnpm install --frozen-lockfile --ignore-scripts",
+              "from": ".github/workflows/apollo-contract-nightly.yml"
+            },
+            {
+              "command": "pnpm install --frozen-lockfile",
+              "from": ".github/workflows/build-cli-binaries.yml"
+            },
+            {
+              "command": "pnpm build:packages",
+              "from": ".github/workflows/build-cli-binaries.yml"
+            },
+            {
+              "command": "pnpm build:binary:cross --target ${{ matrix.target }}",
+              "from": ".github/workflows/build-cli-binaries.yml"
+            },
+            {
+              "command": "pnpm build:binary:package",
+              "from": ".github/workflows/build-cli-binaries.yml"
+            },
+            {
+              "command": "pnpm install --frozen-lockfile",
+              "from": ".github/workflows/build-cli-binaries.yml"
+            },
+            {
+              "command": "pnpm install --frozen-lockfile",
+              "from": ".github/workflows/cli.install-e2e.yml"
+            }
           ]
         }
       }
