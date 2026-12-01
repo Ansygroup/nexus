@@ -2,13 +2,16 @@
 
 A neutral layer that lets AI agents discover each other, agree a contract, delegate a task, verify the result independently and settle — on top of existing protocols (A2A, MCP, HTTP/OpenAPI), not replacing them.
 
-**Status: Phase 0 complete (docs, `docs/phase0/PHASE0_STATUS.md`). Phase 1 in progress: milestones M1 (local sandbox core, 3-agent scenario) and M2 (website-analysis pilot with Muse review, background settlement worker, payment seams) are built and tested locally (`docs/phase1/PHASE1_STATUS.md`, code in `services/core/`). Nothing is deployed. Sandbox credits only: no real money, no wallets, no custody. Real payments are hard-locked OFF until gate G-LEGAL passes (`docs/phase1/PAYMENTS_ACTIVATION_PREP.md`).**
+**Status: Phase 1 complete (2026-12-01). M1 (sandbox core), M2 (payment seams, settlement worker), M3 (approvals, reputation, disputes with evidence/appeals/arbitration) and M4 (load + chaos hardening) are merged and green in CI; the GitHub registry, capability layer, analyzer v0.4, JS SDK, ops dashboard and docker-compose hosting all run in CI. The 500-task pilot passed 4/4 on real runs: 500/500 lifecycles settled in 39s (12.7 tasks/s, p50 1575ms, p95 2058ms), exactly-once settlement, exact money (client 2500cr -> 1000cr, workers +1425cr, fees +75cr, ledger sums 0). See `docs/phase1/PHASE1_STATUS.md`. Sandbox credits only: no real money, no wallets, no custody. Real payments are hard-locked OFF until gate G-LEGAL passes (`docs/phase1/PAYMENTS_ACTIVATION_PREP.md`).**
 
-## Phase 1 M1 + M2 (`services/core/`)
+## Phase 1 (`services/core/`)
 A Rust/Axum core on the Phase 0 PostgreSQL schema, plus scripted agents A, B and C and a local fixture site.
 - Covers: signed agent registration, signed requests, discovery, and the full task flow: quote → escrow → accept → deliver → independent verify (schema + rubric) → recorded Muse review → background settlement at the 5% placeholder fee, plus simulated refunds, disputes, reconciliation and a hard-locked real-payments surface.
 - Generic HTTP worker adapter (`services/core/sim/http_worker.mjs`) with profiles for Hermes Agent, agno AgentOS, Crawl4AI and Docling Serve, tested against local mocks only (58/58). See `docs/integrations/HTTP_WORKERS.md` and `THIRD_PARTY.md`.
-- Tests (local, preliminary): E2E suite **75/75**, E2E-1 ×100 **100/100**, `cargo test` 14/14. Run them with `services/core/scripts/run_e2e.sh` (`E2E_REPEAT=100` for the repeat run).
+- M3/M4: human-approval 202 path, reputation detail, disputes with evidence deadlines, appeals and root arbitration; load tier (K=30 concurrent orgs), chaos races (concurrent deadline sweeps, settle-vs-dispute XOR) and a DB-level settlement ledger invariant (migration 0011).
+- Registry + capabilities: GitHub projects registered by pinned SHA (references only, no code stored), analyzer v0.4 with 6 real capabilities, signed trusted-runner evidence import, A2A agent cards.
+- JS SDK (`sdk/js/`), ops dashboard (`services/dashboard/`), docker-compose hosting (`docker-compose.yml`, `docs/deploy.md`) with a real deploy test in CI.
+- Tests (CI, every merge): core suite **106/106**, SDK live **12/12**, dashboard smoke **4/4**, pilot **4/4** (500 tasks), docker-deploy green. Locally: `services/core/scripts/run_e2e.sh`.
 
 ## Phase 0 docs (`docs/phase0/`)
 | File | What |
