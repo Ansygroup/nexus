@@ -792,6 +792,39 @@ async function main() {
     check('M4-LOAD-3', 'server healthy after the load and the storm', health.status === 200, health.text);
   }
 
+  // ---------- M4-LOAD tier 2: escalation (K=30) + money invariants under load ----------
+  {
+    const oH = await org('Org LOAD4', { mint: 200 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
+    // 60 writes/min/agent: 3 client agents (21 writes each), 3 workers (30 each), 1 verifier (30).
+    const xhs = await Promise.all([0, 1, 2].map((i) => agent(oH, `agent-load4-c${i}`, `Client LOAD4 ${i}`)));
+    const bhs = await Promise.all([0, 1, 2].map((i) => worker(oB, `site-analysis-b-load4-w${i}`, 3 * C1)));
+    const ch = await agent(oC, 'verifier-c-load4', 'Verifier C L4');
+    const K = 30, budget = 5 * C1, price = 3 * C1, fee = 150_000;
+    const bBefore = await bal(oB.token, oB.avail);
+    const feeBefore = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
+    const sCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
+    const started = Date.now();
+    const runs = await Promise.all(Array.from({ length: K }, (_, i) => (async () => {
+      const r = await toRunning(xhs[i % 3], bhs[i % 3], ch, target);
+      if (r.err) return { err: r.err };
+      const dv = await deliverAndVerify(bhs[i % 3], ch, r.task, 1);
+      return { ...r, dv };
+    })()));
+    const reviews = await Promise.all(runs.map((r) => r.task ? review(r.task.id, 'approve', 'load4 batch') : Promise.resolve(null)));
+    const states = await Promise.all(runs.map((r) => r.task ? waitState(r.task.id, 'SETTLED', 60000) : 'ERR'));
+    const settles = runs.filter((r) => r.task).map((r) => sCount(r.task.id));
+    const secs = ((Date.now() - started) / 1000).toFixed(1);
+    check('M4-LOAD-4', `escalated load: ${K} concurrent full lifecycles (pool=10) -> all SETTLED in ${secs}s, each settled exactly once, all reviews 201`,
+      runs.every((r) => !r.err) && reviews.every((rv) => rv && rv.status === 201) && states.every((s) => s === 'SETTLED') && settles.every((n) => n === 1),
+      `errs=${runs.filter((r) => r.err).map((r) => r.err.text).slice(0, 2)} states=${JSON.stringify(states)} settles=${JSON.stringify(settles)}`);
+    const bAfter = await bal(oB.token, oB.avail);
+    const feeAfter = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
+    const clientAfter = await bal(oH.token, oH.avail);
+    check('M4-LOAD-5', `money invariants after the load: client spent exactly ${K}*3cr (budget 5cr, price 3cr, remainder released), worker +${K}*2.85cr, fees +${K}*0.15cr`,
+      clientAfter === 200 * C1 - K * price && bAfter - bBefore === K * (price - fee) && feeAfter - feeBefore === K * fee,
+      `client=${clientAfter} workerDelta=${bAfter - bBefore} feeDelta=${feeAfter - feeBefore}`);
+  }
+
   // ---------- global invariants + T-LOG-1 + T-AUD-1 ----------
   {
     const neg = Number(sql("SELECT count(*) FROM wallet_balances WHERE kind<>'nexus_mint' AND balance_micro<0"));
