@@ -79,8 +79,9 @@ export async function analyze(fullName, ref) {
   // which files to read (bounded): manifests, README, Dockerfile, CI, license, openapi, mcp config
   const want = tree.filter((t) => {
     const p = t.path; const depth = p.split('/').length;
-    if (depth > 3) return false;
-    return /(^|\/)(package\.json|pyproject\.toml|requirements[^/]*\.txt|Cargo\.toml|go\.mod|Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|openapi[^/]*\.(ya?ml|json)|swagger[^/]*\.(ya?ml|json)|README(\.md|\.rst)?|setup\.py|setup\.cfg|Makefile|mcp\.json|server\.json|\.nvmrc)$/i.test(p) || LIC_FILES.test(p) || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p);
+    const agentish = /(^|\/)(SKILL\.md|agent(-card)?\.json|\.well-known\/agent(-card)?\.json|HARNESS\.md|AGENTS\.md|mcp\.json|server\.json|openapi[^/]*\.(ya?ml|json)|Dockerfile)$/i.test(p);
+    if (depth > (agentish ? 4 : 3)) return false;
+    return /(^|\/)(package\.json|pyproject\.toml|requirements[^/]*\.txt|Cargo\.toml|go\.mod|Dockerfile[^/]*|docker-compose[^/]*\.ya?ml|openapi[^/]*\.(ya?ml|json)|swagger[^/]*\.(ya?ml|json)|README(\.md|\.rst)?|setup\.py|setup\.cfg|Makefile|mcp\.json|server\.json|\.nvmrc|SKILL\.md|agent(-card)?\.json|HARNESS\.md|AGENTS\.md)$/i.test(p) || LIC_FILES.test(p) || /^\.github\/workflows\/[^/]+\.ya?ml$/.test(p);
   }).sort((a, b) => a.path.split('/').length - b.path.split('/').length).slice(0, MAX_FILES);
   const texts = {};
   for (const t of want) { const x = await file(owner, repo, sha, t.path); if (x != null) texts[t.path] = x; }
@@ -115,6 +116,21 @@ export async function analyze(fullName, ref) {
   if (frameworks.some((f) => ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'].includes(f.name))) cap('http_service', 'detected', frameworks.filter((f) => ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'].includes(f.name)).flatMap((f) => f.evidence), 'web framework dependency (a framework does not prove an exposed API)');
   if (frameworks.some((f) => f.name === 'MCP SDK')) cap('mcp_server_or_client', 'detected', frameworks.find((f) => f.name === 'MCP SDK').evidence, 'depends on an MCP SDK');
   if (!caps.some((c) => c.kind === 'cli' || c.kind === 'http_service') && (texts['package.json'] || texts['pyproject.toml'] || texts['Cargo.toml'] || texts['go.mod'])) cap('library', 'detected', manifests.slice(0, 1).map((t) => ev(t.path)), 'package manifest without a detected CLI or service entry');
+
+  // v0.3b: agent-shaped signals beyond framework dependencies (static, text only)
+  const skillFiles = tree.filter((t) => /(^|\/)SKILL\.md$/.test(t.path));
+  if (skillFiles.length) cap('skill_card', 'detected', skillFiles.slice(0, 3).map((t) => ev(t.path)), `${skillFiles.length} SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)`);
+  const cardFiles = tree.filter((t) => /(^|\/)(\.well-known\/)?agent(-card)?\.json$/.test(t.path));
+  if (cardFiles.length) cap('a2a_agent_card', 'detected', cardFiles.slice(0, 2).map((t) => ev(t.path)), 'agent card file present');
+  const oaFiles = tree.filter((t) => /openapi|swagger/i.test(t.path) && /\.(ya?ml|json)$/.test(t.path) && !/(^|\/)(tests?|__tests__|fixtures?|examples?|samples?|testdata|node_modules|vendor|docs?)\//i.test(t.path));
+  if (oaFiles.length) cap('openapi_api', 'detected', oaFiles.slice(0, 2).map((t) => ev(t.path)), 'OpenAPI/Swagger document present: operations can become tools');
+  const harness = tree.filter((t) => /(^|\/)HARNESS\.md$/.test(t.path));
+  if (harness.length) cap('cli_harness_method', 'detected', harness.slice(0, 1).map((t) => ev(t.path)), 'harness-generation method document (CLI-Anything style)');
+  if (!tree.some((t) => /\.(py|js|mjs|ts|go|rs|java|rb|sh)$/.test(t.path)) ) cap('docs_or_data_only', 'detected', [], 'no source files in tree');
+
+  // CI install/run commands: static text extraction only, never executed here
+  const ciCommands = [];
+  for (const [p, x] of Object.entries(texts)) if (/^\.github\/workflows\//.test(p)) for (const m of x.matchAll(/^\s*-?\s*run:\s*(.+)$/gm)) { const c = m[1].trim(); if (/^(pip|npm|yarn|pnpm|cargo|go|make|poetry|uv|python|pytest|bundle)\b/.test(c) && ciCommands.length < 12) ciCommands.push({ command: c.slice(0, 160), source: ev(p) }); }
   // README claims: separate, always "claimed"
   const readmePath = Object.keys(texts).find((p) => /^README/i.test(p));
   const claims = [];
@@ -154,6 +170,22 @@ export async function analyze(fullName, ref) {
     trust_summary: { claimed: claims.length, detected: caps.length + frameworks.length + arch.length, tested: 0, executed: 0, note: 'tested/executed stay 0: this engine never runs project code' },
     safety: { code_executed: false, files_read: rawCalls, bytes_read: bytesRead, api_calls: apiCalls, stored_code_bytes: 0 },
   };
+  // wrapper suggestion (a hint for the generator, trust stays at detected)
+  const kinds = new Set(caps.map((c) => c.kind));
+  const rejects = [];
+  const allDeps = [...depNames];
+  if (allDeps.some((d) => /^(pyqt\d?|pyside\d?|tkinter|wxpython|kivy|electron|pygame)$/i.test(d))) rejects.push('GUI toolkit dependency');
+  if (allDeps.some((d) => /^(curses|urwid|textual|prompt_toolkit|blessed)$/i.test(d)) && !kinds.has('http_service')) rejects.push('interactive terminal UI dependency');
+  if (kinds.has('docs_or_data_only')) rejects.push('no source code (docs or data only)');
+  let wrapper = { kind: 'none', reason: 'no wrappable entry point detected' };
+  if (kinds.has('mcp_server_or_client')) wrapper = { kind: 'mcp_passthrough', reason: 'already MCP-based' };
+  else if (kinds.has('openapi_api')) wrapper = { kind: 'http_adapter', reason: 'OpenAPI document gives operations and schemas' };
+  else if (kinds.has('http_service')) wrapper = { kind: 'http_adapter', reason: 'web framework detected, no OpenAPI document (schemas unknown)' };
+  else if (kinds.has('cli')) wrapper = { kind: 'cli_harness', reason: 'CLI entry point detected' };
+  else if (kinds.has('skill_card') || kinds.has('a2a_agent_card')) wrapper = { kind: 'skill_only', reason: 'agent-facing docs exist but no safe adapter can be derived' };
+  else if (kinds.has('library')) wrapper = { kind: 'library_function_adapter', reason: 'library only: needs function-level extraction' };
+  report.wrapper_suggestion = rejects.length ? { kind: 'not_wrappable', reasons: rejects, trust: 'detected' } : { ...wrapper, trust: 'detected', max_listable_trust: 'detected', note: 'a wrapper is not callable by others until tested' };
+  report.ci_commands = ciCommands;
   return report;
 }
 
