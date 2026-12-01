@@ -544,11 +544,22 @@ async function main() {
     const byWorker = await b.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'worker tries' });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'report misses the about page images' });
     const ap = await review(r.task.id, 'approve', 'should be blocked');
+    const evB = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'log', body: 'worker log: all pages crawled' });
+    const evX = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'message', body: 'the about page is missing from the report' });
+    const evC = await c.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'other', body: 'not a party' });
+    const gd = await nx.rootCall('GET', `/v1/disputes/${dp.json.dispute_id}`);
+    check('M2-DSP-EV1', 'dispute evidence (M3): both parties submit (201), non-party refused (403), root reads the trail newest-first',
+      evB.status === 201 && evX.status === 201 && evC.status === 403 && evC.json.code === 'NOT_PARTY'
+      && gd.status === 200 && gd.json.evidence.length === 2 && gd.json.evidence[0].submitted_by === x.id && gd.json.status === 'open' && !!gd.json.evidence_deadline_at, `${evB.text} ${evX.text} ${evC.text} ${gd.text}`);
+    const gdC = await c.call('GET', `/v1/disputes/${dp.json.dispute_id}`);
+    check('M2-DSP-EV2', 'dispute read is party-or-root only (403 for others)', gdC.status === 403 && gdC.json.code === 'NOT_PARTY', gdC.text);
     const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer, notes: 'requester is right' });
     check('M2-DSP-1', 'dispute: worker cannot open one (403); requester opens -> DISPUTED; approve blocked; resolve refund -> REFUNDED, requester whole, dispute_lost for B',
       byWorker.status === 403 && dp.status === 201 && dp.json.state === 'DISPUTED' && ap.status === 409 && rs.status === 200 && rs.json.state === 'REFUNDED'
       && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
       && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_lost'`)) === 1, `${byWorker.text} ${dp.text} ${ap.text} ${rs.text}`);
+    const evLate = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'other', body: 'too late' });
+    check('M2-DSP-EV3', 'evidence refused after resolution (409 DISPUTE_CLOSED)', evLate.status === 409 && evLate.json.code === 'DISPUTE_CLOSED', evLate.text);
     const twice = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
     check('M2-DSP-3', 'a resolved dispute cannot be resolved again (409 DISPUTE_CLOSED)', twice.status === 409 && twice.json.code === 'DISPUTE_CLOSED', twice.text);
   }
@@ -558,6 +569,9 @@ async function main() {
     const r = await toVerified(x);
     await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'second thoughts' });
+    sql(`UPDATE disputes SET evidence_deadline_at = now() - interval '1 hour' WHERE id='${dp.json.dispute_id}'`);
+    const evExp = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'log', body: 'past deadline' });
+    check('M2-DSP-EV4', 'evidence refused past the deadline (409 EVIDENCE_CLOSED)', evExp.status === 409 && evExp.json.code === 'EVIDENCE_CLOSED', evExp.text);
     await sleep(700);
     const held = stateOf(r.task.id) === 'DISPUTED' && settleCount(r.task.id) === 0 && sql(`SELECT status FROM payment_settlements WHERE task_id='${r.task.id}'`) === 'cancelled';
     const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'work is fine' });
