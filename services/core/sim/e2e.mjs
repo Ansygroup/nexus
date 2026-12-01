@@ -125,6 +125,14 @@ async function main() {
     check('T-ID-2', 'agent without endpoint proof stays pending_verification and cannot call the API', g.json.status === 'pending_verification' && r3.status === 403 && r3.json.code === 'AGENT_NOT_ACTIVE', r3.text);
   }
 
+  // ---------- list endpoints (T-LIST) ----------
+  {
+    const lc = await nx.raw('GET', `/v1/agents/${b.id}/capabilities`);
+    check('T-LIST-CAP', 'GET /agents/{id}/capabilities lists the published site-analysis capability with its content hash', lc.status === 200 && lc.json.length === 1 && lc.json[0].key === CAPABILITY && (lc.json[0].content_hash || '').length === 64 && (lc.json[0].input_schema.required || []).includes('target_url'), lc.text);
+    const lc404 = await nx.raw('GET', `/v1/agents/${crypto.randomUUID()}/capabilities`);
+    check('T-LIST-CAP-404', 'unknown agent id -> 404', lc404.status === 404, lc404.text);
+  }
+
   // ---------- E2E-1: the 3-agent scenario ----------
   let e1;
   {
@@ -136,6 +144,10 @@ async function main() {
       ids[0] === b.id && ids.includes(b3.id) && !ids.includes(b2.id) && cands[0].score_explanation.length >= 2, JSON.stringify(cands));
     const q = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b, t.json.id, 3 * C1));
     check('E2E-1.3', 'B quotes 3 credits, signed -> QUOTED', q.status === 201 && q.json.state === 'QUOTED', q.text);
+    const lq = await a.call('GET', `/v1/tasks/${t.json.id}/quotes`);
+    check('T-LIST-Q', 'GET /tasks/{id}/quotes lists B\'s signed quote (3 credits, open) to the requester', lq.status === 200 && lq.json.length === 1 && lq.json[0].provider_agent === b.id && lq.json[0].amount_micro === 3 * C1 && lq.json[0].status === 'open' && lq.json[0].sla_seconds > 0, lq.text);
+    const lqOut = await d.call('GET', `/v1/tasks/${t.json.id}/quotes`);
+    check('T-LIST-Q-ISO', 'outsider org gets 404 listing quotes (no existence leak)', lqOut.status === 404, lqOut.text);
     const au = await a.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(a, t.json, q.json, c.id), { ifMatch: q.json.state_version });
     const [av, es] = [await bal(oA.token, oA.avail), await bal(oA.token, oA.escrow)];
     check('E2E-1.4', 'A authorizes -> contract with verifier C; A available 7, escrow 3; AUTHORIZED',
