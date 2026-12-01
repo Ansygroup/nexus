@@ -144,6 +144,7 @@ jobs:
           echo "== analyzer io detection tests"; node services/analyzer/tests/manifest_io_test.mjs || FAILS=$((FAILS+1))
           echo "== analyzer engine tests (fixtures, offline)"; node services/analyzer/tests/analyze_test.mjs || FAILS=$((FAILS+1))
           echo "== deps.audit entry tests (fixtures, offline)"; node services/analyzer/tests/deps_entry_test.mjs || FAILS=$((FAILS+1))
+          echo "== api.surface entry tests (fixtures, offline)"; node services/analyzer/tests/surface_entry_test.mjs || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
           echo "== jsonschema parity (node validator vs python verdicts)"; node services/gateway/tests/jsonschema_parity.mjs || FAILS=$((FAILS+1))
           echo "== planner tests"; node services/gateway/tests/planner_test.mjs || FAILS=$((FAILS+1))

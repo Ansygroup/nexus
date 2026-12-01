@@ -1,0 +1,211 @@
+{
+  "manifest_version": "1",
+  "project": "nexus-analyzer",
+  "commit_sha": "0000000000000000000000000000000000000000",
+  "license": "UNLICENSED",
+  "capabilities": [
+    {
+      "key": "api.surface",
+      "description": "Extracts the invocation surface of a public GitHub project at one pinned commit: entry-point commands a caller would invoke (npm bin, cargo binaries, python console scripts, go commands; monorepo-aware), the statically extracted HTTP route surface (FastAPI/Flask/Django/Express/Axum; bounded and labelled not-exhaustive), and lockfile paths. Static analysis only: read-only GitHub GETs, text parsed in memory, no project code is cloned, installed or executed.",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "repo"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "repo": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 100,
+            "description": "owner/name of a public GitHub repository (format enforced by the entrypoint)"
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "branch, tag or commit; defaults to the default branch"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "repo",
+          "commit_sha",
+          "entry_points",
+          "http_routes",
+          "lockfiles",
+          "wrapper_kind",
+          "code_executed"
+        ],
+        "properties": {
+          "repo": {
+            "type": "string"
+          },
+          "commit_sha": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 40
+          },
+          "entry_points": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "command",
+                "trust",
+                "evidence"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "cli"
+                  ]
+                },
+                "command": {
+                  "type": "string"
+                },
+                "trust": {
+                  "type": "string",
+                  "enum": [
+                    "detected"
+                  ]
+                },
+                "note": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "path"
+                    ],
+                    "properties": {
+                      "path": {
+                        "type": "string"
+                      },
+                      "hint": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "http_routes": {
+            "type": "object",
+            "required": [
+              "count",
+              "sample",
+              "trust"
+            ],
+            "properties": {
+              "count": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              },
+              "sample": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "method",
+                    "path",
+                    "evidence"
+                  ],
+                  "properties": {
+                    "method": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "path"
+                        ],
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "hint": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "trust": {
+                "type": "string",
+                "enum": [
+                  "detected"
+                ]
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          },
+          "lockfiles": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "type": "string"
+            }
+          },
+          "wrapper_kind": {
+            "type": "string"
+          },
+          "code_executed": {
+            "type": "boolean",
+            "enum": [
+              false
+            ]
+          }
+        }
+      },
+      "runtime": {
+        "kinds": [
+          "github_actions"
+        ],
+        "gpu": false,
+        "vram_mb": 0,
+        "memory_mb": 256,
+        "region": "any"
+      },
+      "permissions": {
+        "network": "egress_allowlist",
+        "egress_allowlist": [
+          "api.github.com",
+          "raw.githubusercontent.com"
+        ],
+        "secrets": [],
+        "filesystem": "none"
+      },
+      "execution_policy": {
+        "max_timeout_seconds": 120,
+        "max_cost_micro": 0,
+        "idempotent": true
+      },
+      "entrypoint": {
+        "kind": "command",
+        "argv": [
+          "node",
+          "services/analyzer/capability-entry-surface.mjs"
+        ]
+      }
+    }
+  ]
+}
