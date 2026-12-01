@@ -1,0 +1,144 @@
+{
+  "date": "2026-12-01T14:23:51.001Z",
+  "pinned_commit": "711cf90745a0133755927e1a853436a32fa360be",
+  "target": {
+    "repo": "BurntSushi/ripgrep",
+    "ref": "4649aa9700619f94cf9c66876e9549d83420e16c"
+  },
+  "totals": {
+    "total_dependencies": 71,
+    "ecosystems": [
+      {
+        "kind": "crates",
+        "manifests": [
+          "Cargo.toml",
+          "crates/cli/Cargo.toml",
+          "crates/globset/Cargo.toml",
+          "crates/grep/Cargo.toml",
+          "crates/ignore/Cargo.toml",
+          "crates/matcher/Cargo.toml",
+          "crates/pcre2/Cargo.toml",
+          "crates/printer/Cargo.toml",
+          "crates/regex/Cargo.toml",
+          "crates/searcher/Cargo.toml"
+        ],
+        "dependency_count": 71,
+        "lockfile": "Cargo.lock"
+      }
+    ]
+  },
+  "checks": [
+    {
+      "name": "registered as claimed at the pinned commit",
+      "ok": true
+    },
+    {
+      "name": "invoke refused while only claimed",
+      "ok": true
+    },
+    {
+      "name": "contract test passed on Actions -> tested",
+      "ok": true
+    },
+    {
+      "name": "invocation succeeded; commit pinned to the requested ref",
+      "ok": true
+    },
+    {
+      "name": "no project code executed (declared and constant)",
+      "ok": true
+    },
+    {
+      "name": "crates ecosystem found with a real dependency count",
+      "ok": true
+    },
+    {
+      "name": "Cargo.lock detected as the crates lockfile",
+      "ok": true
+    },
+    {
+      "name": "dependency list is bounded and well-formed",
+      "ok": true
+    },
+    {
+      "name": "deterministic across runs at the same pin (same totals, same ecosystems)",
+      "ok": true
+    },
+    {
+      "name": "output bound to pinned commit; capability now executed",
+      "ok": true
+    },
+    {
+      "name": "input with extra field refused before any run",
+      "ok": true
+    }
+  ],
+  "passed": 11,
+  "total": 11,
+  "evidence": [
+    {
+      "type": "contract_test",
+      "ok": true,
+      "execution_id": "e36a49cd-055d-45b3-a8fd-7824c3200910",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46666435097",
+      "pinned_commit_sha": "711cf90745a0133755927e1a853436a32fa360be",
+      "at": "2026-12-01T14:21:49.940Z",
+      "error": null
+    },
+    {
+      "type": "invocation",
+      "execution_id": "a700d607-8d47-4e8d-93a7-5f06b8eb8f58",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46666758513",
+      "pinned_commit_sha": "711cf90745a0133755927e1a853436a32fa360be",
+      "at": "2026-12-01T14:23:24.650Z"
+    },
+    {
+      "type": "invocation",
+      "execution_id": "276dab7a-26a3-425b-9556-02d22f7e27df",
+      "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46666826601",
+      "pinned_commit_sha": "711cf90745a0133755927e1a853436a32fa360be",
+      "at": "2026-12-01T14:23:51.000Z"
+    }
+  ],
+  "execution": {
+    "execution_id": "a700d607-8d47-4e8d-93a7-5f06b8eb8f58",
+    "capability": "deps.audit",
+    "purpose": "invocation",
+    "repo": "Ansygroup/nexus",
+    "pinned_commit_sha": "711cf90745a0133755927e1a853436a32fa360be",
+    "started_at": "2026-12-01T14:23:01.748Z",
+    "finished_at": "2026-12-01T14:23:24.645Z",
+    "runtime": "github_actions",
+    "run_id": 46666758513,
+    "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46666758513",
+    "run_commit_sha": "e10596e65e4e84985f56a29035c4dcf8d2373154",
+    "runtime_status": "succeeded",
+    "duration_ms": 22073,
+    "events": [
+      {
+        "name": "provision",
+        "at": "2026-12-01T14:23:01.749Z"
+      },
+      {
+        "name": "prepare",
+        "at": "2026-12-01T14:23:04.175Z"
+      },
+      {
+        "name": "submitted",
+        "at": "2026-12-01T14:23:05.032Z"
+      },
+      {
+        "name": "completed",
+        "at": "2026-12-01T14:23:22.714Z"
+      },
+      {
+        "name": "collected",
+        "at": "2026-12-01T14:23:23.822Z"
+      }
+    ],
+    "ok": true,
+    "error": null,
+    "input_sha256": "d8471582e20ba40ce26ae3255679bd2ec6b7f90c409a13a5607527d710d67edd",
+    "output_sha256": "513680cc158bd6ff5cefff309a65cb7cf30f1908345e71cad575496ca9b5f451"
+  }
+}

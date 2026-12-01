@@ -29,8 +29,8 @@ async function get(url, accept) {
   const buf = Buffer.concat(chunks).subarray(0, maxBytes);
   return { status: r.status, text: buf.toString('utf8'), truncated: got > maxBytes, rate: r.headers.get('x-ratelimit-remaining') };
 }
-const api = async (path) => { apiCalls++; const r = await get(API + path, 'application/vnd.github+json'); if (r.status !== 200) throw new Error(`GitHub ${path} -> ${r.status}`); return JSON.parse(r.text); };
-async function file(owner, repo, sha, path) {
+export const api = async (path) => { apiCalls++; const r = await get(API + path, 'application/vnd.github+json'); if (r.status !== 200) throw new Error(`GitHub ${path} -> ${r.status}`); return JSON.parse(r.text); };
+export async function file(owner, repo, sha, path) {
   if (rawCalls >= MAX_FILES) return null;
   rawCalls++;
   const r = await get(`${RAW}/${owner}/${repo}/${sha}/${path}`);
@@ -44,7 +44,7 @@ const LANG = { rs: 'Rust', py: 'Python', js: 'JavaScript', mjs: 'JavaScript', cj
 const LIC_FILES = /^(LICENSE|LICENCE|COPYING)(\.|$)/i;
 const GPU_DEPS = /\b(torch|tensorflow|jax|cuda|cupy|onnxruntime-gpu|vllm|transformers|diffusers|bitsandbytes)\b/i;
 
-function parseDeps(path, text) {
+export function parseDeps(path, text) {
   const out = [];
   const add = (name, eco) => out.push({ name: name.toLowerCase(), ecosystem: eco, source: path });
   if (path.endsWith('package.json')) {

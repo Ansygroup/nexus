@@ -1,0 +1,18 @@
+{
+  "manifest_version": "1",
+  "project": "nexus-analyzer",
+  "commit_sha": "0000000000000000000000000000000000000000",
+  "license": "UNLICENSED",
+  "capabilities": [
+    {
+      "key": "deps.audit",
+      "description": "Inventories a public GitHub project's declared dependencies at one pinned commit: per-ecosystem counts (npm, pypi, crates, go), the manifest and lockfile paths, and the dependency list. Static analysis only: read-only GitHub GETs, manifest text parsed in memory, no project code is cloned, installed or executed.",
+      "input_schema": { "type": "object", "required": ["repo"], "additionalProperties": false, "properties": { "repo": { "type": "string", "minLength": 3, "maxLength": 100, "description": "owner/name of a public GitHub repository (format enforced by the entrypoint)" }, "ref": { "type": "string", "maxLength": 200, "description": "branch, tag or commit; defaults to the default branch" } } },
+      "output_schema": { "type": "object", "required": ["repo", "commit_sha", "ecosystems", "dependencies", "total_dependencies", "lockfiles_present", "code_executed"], "properties": { "repo": { "type": "string" }, "commit_sha": { "type": "string", "minLength": 40, "maxLength": 40 }, "ecosystems": { "type": "array", "items": { "type": "object", "required": ["kind", "manifests", "dependency_count"], "properties": { "kind": { "type": "string", "enum": ["npm", "pypi", "crates", "go"] }, "manifests": { "type": "array", "items": { "type": "string" } }, "dependency_count": { "type": "integer", "minimum": 0 }, "lockfile": { "type": "string", "description": "omitted when no lockfile is present for this ecosystem" } } } }, "dependencies": { "type": "array", "maxItems": 300, "items": { "type": "object", "required": ["name", "ecosystem", "source"], "properties": { "name": { "type": "string" }, "ecosystem": { "type": "string" }, "source": { "type": "string" } } } }, "total_dependencies": { "type": "integer", "minimum": 0 }, "lockfiles_present": { "type": "array", "items": { "type": "string" } }, "code_executed": { "type": "boolean", "enum": [false] } } },
+      "runtime": { "kinds": ["github_actions"], "gpu": false, "vram_mb": 0, "memory_mb": 256, "region": "any" },
+      "permissions": { "network": "egress_allowlist", "egress_allowlist": ["api.github.com", "raw.githubusercontent.com"], "secrets": [], "filesystem": "none" },
+      "execution_policy": { "max_timeout_seconds": 120, "max_cost_micro": 0, "idempotent": true },
+      "entrypoint": { "kind": "command", "argv": ["node", "services/analyzer/capability-entry-deps.mjs"] }
+    }
+  ]
+}
