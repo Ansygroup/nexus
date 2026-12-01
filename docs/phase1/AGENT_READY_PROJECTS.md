@@ -42,3 +42,13 @@ Direction only. Each item that runs third-party code needs its own ADR and negat
 4. **Extract install/run commands from the project's own CI workflows** (`.github/workflows`, parsed statically as text, never executed on analysis). Commands become `setup` steps in the draft manifest, run only in isolation.
 5. **Fast reject list:** GUI, interactive TTY, hardware or secret-dependent projects get `not_wrappable` with a reason (analyzer signals: GUI toolkits, curses/readline-only, device drivers, required API keys).
 6. **Skill-only card for hard projects:** when no safe adapter can be generated, publish a SKILL.md-style card at `claimed` level only. Never listed as callable.
+
+## Product positioning decisions (owner self-critique, via Main, 2026-12-01 08:58)
+1. **Honest positioning:** the generator is "analysis + wrapper for what is wrappable", not "convert any project". Never promise more than the trust level proves. `not_wrappable` is a valid, fast answer.
+2. **Test and run are the product;** the registry is a by-product of verified results.
+3. **Top priority: analyzer + generator as a free public tool** before the rest of the platform. The analyzer is the distribution channel: instant free analysis, suggests the wrapper, and adds the project to the registry. Goal: prove real demand first, then build the rest on it.
+
+Open gates before anything public (each needs the owner's explicit decision via Main, none assumed):
+- Putting a public analyzer service online (hosting, abuse limits, rate limits against GitHub API quotas, privacy: no storing code, analyze public repos only).
+- Auto-adding analyzed projects to the registry conflicts with the earlier "no mass import and no marketplace UI until the engine is tested on 10 real repos" rule. Proposed reconciliation: auto-add only as a reference + pinned SHA at `claimed`/`detected`, hidden from any marketplace listing until `tested`.
+- Third-party repo owners' consent for listing their projects publicly (reference only, public repos only; legal question for the owner).
