@@ -158,6 +158,13 @@ jobs:
           echo "== lifecycle E2E (offline tier)"; python3 tests/e2e/lifecycle/e2e_lifecycle.py || FAILS=$((FAILS+1))
           echo "failed suites: $FAILS"; exit $FAILS
 
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: SDK offline vector tests (shared Ed25519 vector with the Rust core)
+        run: node --test sdk/js/test/vectors.test.mjs
+
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
     # No secrets, read-only token. Nothing from a third party runs here.

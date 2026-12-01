@@ -1,0 +1,10 @@
+{
+  "name": "@nexus-dev/sdk",
+  "version": "0.1.0",
+  "description": "NEXUS client SDK: Ed25519 request signing (RFC 9421 style) and the task lifecycle API. Zero dependencies, Node >= 20.",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": { ".": "./src/index.js" },
+  "scripts": { "test": "node --test test/vectors.test.mjs" },
+  "license": "Apache-2.0"
+}
