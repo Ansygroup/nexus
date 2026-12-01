@@ -17,3 +17,10 @@ Remaining work: CI result for the merged tip is recorded in the final report, no
 |---|---|---|
 | e2e agent patch (local branch nexus/e2e-fixtures, 45 files under tests/e2e) | 7 pinned fixtures, 33 adversarial tests, lifecycle E2E (offline tier) | Applied with `git am` on integration; adapted to the new staging-only runner (tests set NEXUS_SANDBOX_STAGING). 3 of its 5 recorded gaps are now fixed (hostile project gets no wrapper, pipe-to-shell and injection phrases flagged, argv must be a list) and their expectedFailure markers were turned into regular tests. Still open: schema alone allows open network/secrets (Rust gate only), container-service and mcp.json detection. Live tier (Rust+Postgres) not run. |
 | gateway (services/gateway) | registry, trust ladder, invoke, MCP stdio server, Actions runtime | Original work on integration; 17 offline unit tests + real E2E 13/13 (docs/evidence/) |
+
+## 2026-12-01 11:22 additions
+| Source | Content | Decision |
+|---|---|---|
+| PR #7 planner | services/gateway/planner.mjs, MCP run_plan, 12 offline tests | Merged (fast-forward) into integration after green CI |
+| PR #8 second capability | manifest.draft, workflow dispatch by capability, real 2-step plan E2E 9/9 (docs/evidence/plan-2step-e2e-2026-12-01.json) | Merged |
+| PR #9 Rust bridge | services/gateway/rust_registry.mjs (one-way mirror), sim/gateway_bridge.mjs 7/7 in CI | Merged. Limits: gateway keeps run evidence; Rust does not consume it (its own evidence level stays unchanged). Mirror is one-way and file-backed gateway is still the runtime path. |
