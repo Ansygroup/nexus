@@ -143,11 +143,17 @@ export class Agent {
     const r = await this.nx.orgCall(orgToken, 'POST', '/v1/agents', {
       handle: this.handle, name: this.name, version: '1.0.0',
       endpoints: [{ protocol: 'http', url: `https://${this.handle}.example.invalid/nexus` }],
-      keys: [{ kid: this.kid, jwk: this.key.publicJwk(), proof }],
+      keys: [{ kid: this.kid, alg: 'EdDSA', jwk: this.key.publicJwk(), proof }],
     });
     if (r.status !== 201) throw new NexusError(r);
     this.id = r.json.id;
+    this.endpointId = r.json.endpoints[0].id;
     return this;
+  }
+  // Proves control of the registered endpoint URL. Required before the agent can trade.
+  verifyEndpoint() {
+    if (!this.id) throw new Error('agent is not registered');
+    return this.nx.signedCall(this, 'POST', `/v1/agents/${this.id}/endpoints/${this.endpointId}/verify`, {});
   }
   req(method, path, obj, opts) {
     if (!this.id) throw new Error('agent is not registered');
@@ -196,6 +202,15 @@ export class Agent {
     const payload = { purpose: 'nexus-verification', deliverable_id: deliverableId, verdict, checks };
     return this.req('POST', `/v1/tasks/${taskId}/verifications`, { deliverable_id: deliverableId, verifier_kind: 'agent', verdict, checks, signature: this.key.signB64url(canonical(payload)) });
   }
+  // Declares a capability this agent provides and lists an offer for it.
+  addCapability({ key, description, tags = [], inputSchema, outputSchema, verifierKind = 'agent' }) {
+    return this.req('POST', `/v1/agents/${this.id}/capabilities`, {
+      key, description, tags, input_schema: inputSchema, output_schema: outputSchema, verifier_kind: verifierKind,
+    });
+  }
+  addOffer(capabilityId, priceMicro, pricingModel = 'per_task') {
+    return this.req('POST', '/v1/offers', { capability_id: capabilityId, pricing_model: pricingModel, price: money(priceMicro) });
+  }
   openDispute(taskId, reason) {
     return this.req('POST', `/v1/tasks/${taskId}/disputes`, { reason });
   }
@@ -206,7 +221,7 @@ export class Agent {
   balance(walletId) {
     return this.nx.orgCall(this.orgToken, 'GET', `/v1/wallets/${walletId}`).then((r) => {
       if (r.status !== 200) throw new NexusError(r);
-      return r.json.balance_micro;
+      return r.json.balance.amount_micro;
     });
   }
 }
