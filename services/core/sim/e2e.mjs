@@ -795,18 +795,19 @@ async function main() {
   // ---------- M4-LOAD tier 2: escalation (K=30) + money invariants under load ----------
   {
     const oH = await org('Org LOAD4', { mint: 200 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
-    const xh = await agent(oH, 'agent-load4', 'Client LOAD4');
-    const bh = await worker(oB, 'site-analysis-b-load4', 3 * C1);
+    // 60 writes/min/agent: 3 client agents (21 writes each), 3 workers (30 each), 1 verifier (30).
+    const xhs = await Promise.all([0, 1, 2].map((i) => agent(oH, `agent-load4-c${i}`, `Client LOAD4 ${i}`)));
+    const bhs = await Promise.all([0, 1, 2].map((i) => worker(oB, `site-analysis-b-load4-w${i}`, 3 * C1)));
     const ch = await agent(oC, 'verifier-c-load4', 'Verifier C L4');
     const K = 30, budget = 5 * C1, price = 3 * C1, fee = 150_000;
     const bBefore = await bal(oB.token, oB.avail);
     const feeBefore = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
     const sCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
     const started = Date.now();
-    const runs = await Promise.all(Array.from({ length: K }, () => (async () => {
-      const r = await toRunning(xh, bh, ch, target);
+    const runs = await Promise.all(Array.from({ length: K }, (_, i) => (async () => {
+      const r = await toRunning(xhs[i % 3], bhs[i % 3], ch, target);
       if (r.err) return { err: r.err };
-      const dv = await deliverAndVerify(bh, ch, r.task, 1);
+      const dv = await deliverAndVerify(bhs[i % 3], ch, r.task, 1);
       return { ...r, dv };
     })()));
     const reviews = await Promise.all(runs.map((r) => r.task ? review(r.task.id, 'approve', 'load4 batch') : Promise.resolve(null)));
