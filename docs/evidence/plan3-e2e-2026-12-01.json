@@ -1,0 +1,959 @@
+{
+  "date": "2026-12-01T14:35:38.941Z",
+  "pinned_commit": "ba287837098a97ce2fb0800dee8d79afdb8b52d2",
+  "target": "BurntSushi/ripgrep",
+  "checks": [
+    {
+      "name": "3-step plan refused while capabilities are only claimed",
+      "ok": true
+    },
+    {
+      "name": "all three contract tests passed on Actions (-> tested)",
+      "ok": true
+    },
+    {
+      "name": "3-step plan validates into 2 layers (s2+s3 parallel)",
+      "ok": true
+    },
+    {
+      "name": "plan executed: 3/3 steps succeeded on Actions",
+      "ok": true
+    },
+    {
+      "name": "s2 and s3 both consumed s1 pinned commit",
+      "ok": true
+    },
+    {
+      "name": "s3 produced a real dependency inventory of the target",
+      "ok": true
+    },
+    {
+      "name": "three distinct Actions run URLs in the trace",
+      "ok": true
+    },
+    {
+      "name": "all three capabilities now executed",
+      "ok": true
+    },
+    {
+      "name": "autoplan keeps deps.audit single-step when repo is provided (no unneeded producer added)",
+      "ok": true
+    },
+    {
+      "name": "autoplan single step ran for real on Actions with a real inventory",
+      "ok": true
+    },
+    {
+      "name": "autoplan derives a 2-step chain into manifest.draft when ref is required (ref wired from a producer commit_sha)",
+      "ok": true
+    }
+  ],
+  "passed": 11,
+  "total": 11,
+  "plan_result": {
+    "ok": true,
+    "phase": "run",
+    "failed_step": null,
+    "outputs": {
+      "s1": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "stars": 70606,
+        "capability_kinds": [
+          "cli"
+        ],
+        "wrapper_kind": "cli_harness",
+        "draft_manifest_capabilities": [
+          "cli.run"
+        ],
+        "license": "Unlicense",
+        "trust": {
+          "claimed": 1,
+          "detected": 4,
+          "tested": 0,
+          "executed": 0
+        },
+        "code_executed": false
+      },
+      "s3": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "ecosystems": [
+          {
+            "kind": "crates",
+            "manifests": [
+              "Cargo.toml",
+              "crates/cli/Cargo.toml",
+              "crates/globset/Cargo.toml",
+              "crates/grep/Cargo.toml",
+              "crates/ignore/Cargo.toml",
+              "crates/matcher/Cargo.toml",
+              "crates/pcre2/Cargo.toml",
+              "crates/printer/Cargo.toml",
+              "crates/regex/Cargo.toml",
+              "crates/searcher/Cargo.toml",
+              "fuzz/Cargo.toml"
+            ],
+            "dependency_count": 74,
+            "lockfile": "Cargo.lock"
+          }
+        ],
+        "dependencies": [
+          {
+            "name": "aho-corasick",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "anyhow",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "arbitrary",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "crates/cli/Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "crates/regex/Cargo.toml"
+          },
+          {
+            "name": "bstr",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "crossbeam-channel",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "crossbeam-deque",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "default-features",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "default-features",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "encoding_rs_io",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "encoding_rs",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "features",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "features",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "glob",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "globset",
+            "ecosystem": "crates",
+            "source": "crates/cli/Cargo.toml"
+          },
+          {
+            "name": "globset",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "globset",
+            "ecosystem": "crates",
+            "source": "fuzz/Cargo.toml"
+          },
+          {
+            "name": "grep-cli",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "grep-matcher",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "grep-matcher",
+            "ecosystem": "crates",
+            "source": "crates/pcre2/Cargo.toml"
+          },
+          {
+            "name": "grep-matcher",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "grep-matcher",
+            "ecosystem": "crates",
+            "source": "crates/regex/Cargo.toml"
+          },
+          {
+            "name": "grep-matcher",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "grep-pcre2",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "grep-printer",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "grep-regex",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "grep-regex",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "grep-regex",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "grep-searcher",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "grep-searcher",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "grep",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "ignore",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "lexopt",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "libfuzzer-sys",
+            "ecosystem": "crates",
+            "source": "fuzz/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/cli/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/pcre2/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/regex/Cargo.toml"
+          },
+          {
+            "name": "log",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "memchr",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "memchr",
+            "ecosystem": "crates",
+            "source": "crates/matcher/Cargo.toml"
+          },
+          {
+            "name": "memchr",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "memmap",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "pcre2",
+            "ecosystem": "crates",
+            "source": "crates/pcre2/Cargo.toml"
+          },
+          {
+            "name": "regex-automata",
+            "ecosystem": "crates",
+            "source": "crates/regex/Cargo.toml"
+          },
+          {
+            "name": "regex-syntax",
+            "ecosystem": "crates",
+            "source": "crates/regex/Cargo.toml"
+          },
+          {
+            "name": "regex",
+            "ecosystem": "crates",
+            "source": "crates/matcher/Cargo.toml"
+          },
+          {
+            "name": "regex",
+            "ecosystem": "crates",
+            "source": "crates/searcher/Cargo.toml"
+          },
+          {
+            "name": "same-file",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "serde_derive",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "serde_json",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "serde_json",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "serde_json",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "serde",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "serde",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "serde",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "termcolor",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "termcolor",
+            "ecosystem": "crates",
+            "source": "crates/cli/Cargo.toml"
+          },
+          {
+            "name": "termcolor",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "termcolor",
+            "ecosystem": "crates",
+            "source": "crates/printer/Cargo.toml"
+          },
+          {
+            "name": "textwrap",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "version",
+            "ecosystem": "crates",
+            "source": "crates/globset/Cargo.toml"
+          },
+          {
+            "name": "version",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          },
+          {
+            "name": "walkdir",
+            "ecosystem": "crates",
+            "source": "Cargo.toml"
+          },
+          {
+            "name": "walkdir",
+            "ecosystem": "crates",
+            "source": "crates/grep/Cargo.toml"
+          },
+          {
+            "name": "walkdir",
+            "ecosystem": "crates",
+            "source": "crates/ignore/Cargo.toml"
+          }
+        ],
+        "total_dependencies": 74,
+        "lockfiles_present": [
+          "Cargo.lock",
+          "fuzz/Cargo.lock"
+        ],
+        "code_executed": false
+      },
+      "s2": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "wrappable": true,
+        "wrapper_kind": "cli_harness",
+        "reason": "",
+        "draft_capability_keys": [
+          "cli.run"
+        ],
+        "max_network": "none",
+        "secrets_requested": 0,
+        "trust_level": "claimed",
+        "unverified": true,
+        "code_executed": false
+      }
+    },
+    "trace": [
+      {
+        "step": "s1",
+        "capability": "repo.analyze",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46668942962",
+        "execution_id": "75a465c9-b75a-4fb0-9ca5-c9b5482aca2e"
+      },
+      {
+        "step": "s3",
+        "capability": "deps.audit",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46669016409",
+        "execution_id": "57238b89-300d-4f1c-8b73-efc3c1166f7d"
+      },
+      {
+        "step": "s2",
+        "capability": "manifest.draft",
+        "status": "succeeded",
+        "attempts": 1,
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46669016281",
+        "execution_id": "83de654a-ed19-45b9-91d3-5facff58cd9b"
+      }
+    ],
+    "executed": 3
+  },
+  "autoplan": {
+    "steps": [
+      {
+        "id": "s1",
+        "capability": "deps.audit",
+        "input": {
+          "repo": "BurntSushi/ripgrep"
+        }
+      }
+    ],
+    "result": {
+      "ok": true,
+      "phase": "run",
+      "failed_step": null,
+      "outputs": {
+        "s1": {
+          "repo": "BurntSushi/ripgrep",
+          "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+          "ecosystems": [
+            {
+              "kind": "crates",
+              "manifests": [
+                "Cargo.toml",
+                "crates/cli/Cargo.toml",
+                "crates/globset/Cargo.toml",
+                "crates/grep/Cargo.toml",
+                "crates/ignore/Cargo.toml",
+                "crates/matcher/Cargo.toml",
+                "crates/pcre2/Cargo.toml",
+                "crates/printer/Cargo.toml",
+                "crates/regex/Cargo.toml",
+                "crates/searcher/Cargo.toml",
+                "fuzz/Cargo.toml"
+              ],
+              "dependency_count": 74,
+              "lockfile": "Cargo.lock"
+            }
+          ],
+          "dependencies": [
+            {
+              "name": "aho-corasick",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "anyhow",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "arbitrary",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "crates/cli/Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "crates/regex/Cargo.toml"
+            },
+            {
+              "name": "bstr",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "crossbeam-channel",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "crossbeam-deque",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "default-features",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "default-features",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "encoding_rs_io",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "encoding_rs",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "features",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "features",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "glob",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "globset",
+              "ecosystem": "crates",
+              "source": "crates/cli/Cargo.toml"
+            },
+            {
+              "name": "globset",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "globset",
+              "ecosystem": "crates",
+              "source": "fuzz/Cargo.toml"
+            },
+            {
+              "name": "grep-cli",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "grep-matcher",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "grep-matcher",
+              "ecosystem": "crates",
+              "source": "crates/pcre2/Cargo.toml"
+            },
+            {
+              "name": "grep-matcher",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "grep-matcher",
+              "ecosystem": "crates",
+              "source": "crates/regex/Cargo.toml"
+            },
+            {
+              "name": "grep-matcher",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "grep-pcre2",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "grep-printer",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "grep-regex",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "grep-regex",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "grep-regex",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "grep-searcher",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "grep-searcher",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "grep",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "ignore",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "lexopt",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "libfuzzer-sys",
+              "ecosystem": "crates",
+              "source": "fuzz/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/cli/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/pcre2/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/regex/Cargo.toml"
+            },
+            {
+              "name": "log",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "memchr",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "memchr",
+              "ecosystem": "crates",
+              "source": "crates/matcher/Cargo.toml"
+            },
+            {
+              "name": "memchr",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "memmap",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "pcre2",
+              "ecosystem": "crates",
+              "source": "crates/pcre2/Cargo.toml"
+            },
+            {
+              "name": "regex-automata",
+              "ecosystem": "crates",
+              "source": "crates/regex/Cargo.toml"
+            },
+            {
+              "name": "regex-syntax",
+              "ecosystem": "crates",
+              "source": "crates/regex/Cargo.toml"
+            },
+            {
+              "name": "regex",
+              "ecosystem": "crates",
+              "source": "crates/matcher/Cargo.toml"
+            },
+            {
+              "name": "regex",
+              "ecosystem": "crates",
+              "source": "crates/searcher/Cargo.toml"
+            },
+            {
+              "name": "same-file",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "serde_derive",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "serde_json",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "serde_json",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "serde_json",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "serde",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "serde",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "serde",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "termcolor",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "termcolor",
+              "ecosystem": "crates",
+              "source": "crates/cli/Cargo.toml"
+            },
+            {
+              "name": "termcolor",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "termcolor",
+              "ecosystem": "crates",
+              "source": "crates/printer/Cargo.toml"
+            },
+            {
+              "name": "textwrap",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "version",
+              "ecosystem": "crates",
+              "source": "crates/globset/Cargo.toml"
+            },
+            {
+              "name": "version",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            },
+            {
+              "name": "walkdir",
+              "ecosystem": "crates",
+              "source": "Cargo.toml"
+            },
+            {
+              "name": "walkdir",
+              "ecosystem": "crates",
+              "source": "crates/grep/Cargo.toml"
+            },
+            {
+              "name": "walkdir",
+              "ecosystem": "crates",
+              "source": "crates/ignore/Cargo.toml"
+            }
+          ],
+          "total_dependencies": 74,
+          "lockfiles_present": [
+            "Cargo.lock",
+            "fuzz/Cargo.lock"
+          ],
+          "code_executed": false
+        }
+      },
+      "trace": [
+        {
+          "step": "s1",
+          "capability": "deps.audit",
+          "status": "succeeded",
+          "attempts": 1,
+          "error": null,
+          "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46669109010",
+          "execution_id": "68a507b9-e01a-4d0d-8e6a-fd300184cd34"
+        }
+      ],
+      "executed": 1
+    }
+  }
+}
