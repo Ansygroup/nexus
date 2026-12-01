@@ -143,11 +143,17 @@ export class Agent {
     const r = await this.nx.orgCall(orgToken, 'POST', '/v1/agents', {
       handle: this.handle, name: this.name, version: '1.0.0',
       endpoints: [{ protocol: 'http', url: `https://${this.handle}.example.invalid/nexus` }],
-      keys: [{ kid: this.kid, jwk: this.key.publicJwk(), proof }],
+      keys: [{ kid: this.kid, alg: 'EdDSA', jwk: this.key.publicJwk(), proof }],
     });
     if (r.status !== 201) throw new NexusError(r);
     this.id = r.json.id;
+    this.endpointId = r.json.endpoints[0].id;
     return this;
+  }
+  // Proves control of the registered endpoint URL. Required before the agent can trade.
+  verifyEndpoint() {
+    if (!this.id) throw new Error('agent is not registered');
+    return this.nx.signedCall(this, 'POST', `/v1/agents/${this.id}/endpoints/${this.endpointId}/verify`, {});
   }
   req(method, path, obj, opts) {
     if (!this.id) throw new Error('agent is not registered');
@@ -206,7 +212,7 @@ export class Agent {
   balance(walletId) {
     return this.nx.orgCall(this.orgToken, 'GET', `/v1/wallets/${walletId}`).then((r) => {
       if (r.status !== 200) throw new NexusError(r);
-      return r.json.balance_micro;
+      return r.json.balance.amount_micro;
     });
   }
 }
