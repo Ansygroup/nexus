@@ -1,0 +1,12 @@
+{
+ "_note": "Fake GitHub fixture (fictional repository). Shape follows the fields NEXUS reads from GET /repos/{owner}/{repo}; branches maps branch -> head commit SHA.",
+ "full_name": "quillwort-labs/text-tools",
+ "private": false,
+ "default_branch": "main",
+ "license": { "spdx_id": "MIT" },
+ "branches": {
+  "main": "4f2c9a1e0b7d3c5a8e6f1029384756abcdef0123",
+  "dev": "9b8a7c6d5e4f30211234567890abcdef12345678",
+  "broken-sha": "4f2c9a1"
+ }
+}

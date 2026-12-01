@@ -375,14 +375,22 @@ async function main() {
     check('T-POL-1', 'per-task cap: budget 6 > 5 -> 403 BUDGET_EXCEEDED', t1.status === 403 && t1.json.code === 'BUDGET_EXCEEDED', t1.text);
     const oM = await org('Org M (monthly cap)', { mint: 10 * C1, policy: [5 * C1, 5 * C1, 8 * C1] });
     const mm = await agent(oM, 'agent-m', 'Client M');
-    // Backdate a 4-credit reserve to yesterday (same month: run date 2026-11-30) to exercise the monthly window.
-    const sameMonth = sql("SELECT date_trunc('month', now() - interval '1 day') = date_trunc('month', now())") === 't';
-    sql(`BEGIN; INSERT INTO transactions(id,kind,idempotency_key,created_at) VALUES ('${crypto.randomUUID()}','reserve','backdated-${oM.id}', now() - interval '1 day');
+    // Calendar windows (db::check_policy): day = date_trunc('day'), month = date_trunc('month'), always UTC (sqlx sets
+    // TimeZone=UTC on every server connection; psql here uses PGTZ=UTC to match). "Earlier this month but not today" only exists from the 2nd of a month on. On the 1st the test checks
+    // the other side of the same window instead: last month's spend must not count. Fixed 2026-12-01 (the old
+    // "yesterday" backdate failed on every 1st of a month).
+    const day1 = sql("SELECT date_trunc('day', now()) = date_trunc('month', now())") === 't';
+    const at = day1 ? "date_trunc('month', now()) - interval '1 minute'" : "date_trunc('month', now()) + interval '1 minute'";
+    sql(`BEGIN; INSERT INTO transactions(id,kind,idempotency_key,created_at) VALUES ('${crypto.randomUUID()}','reserve','backdated-${oM.id}', ${at});
          INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) SELECT id,'${oM.avail}',-4000000 FROM transactions WHERE idempotency_key='backdated-${oM.id}';
          INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) SELECT id,'${oM.escrow}',4000000 FROM transactions WHERE idempotency_key='backdated-${oM.id}'; COMMIT;`);
     const tm = await mm.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1 }));
-    if (!sameMonth) { console.log('SKIP [T-POL-3] first day of the UTC month: no "earlier this month, not today" window exists; not counted as pass or fail'); }
-    else check('T-POL-3', 'monthly cap: 4 reserved earlier this month + 5 > 8 -> 403 BUDGET_EXCEEDED (daily 5 alone would pass)', tm.status === 403 && tm.json.code === 'BUDGET_EXCEEDED' && tm.json.detail.includes('monthly'), `${sameMonth} ${tm.text}`);
+    if (!day1) {
+      check('T-POL-3', 'monthly cap: 4 reserved earlier this month (not today) + 5 > 8 -> 403 BUDGET_EXCEEDED monthly (daily 5 alone would pass)', tm.status === 403 && tm.json.code === 'BUDGET_EXCEEDED' && tm.json.detail.includes('monthly'), tm.text);
+    } else {
+      check('T-POL-3', 'monthly window (run on the 1st): 4 reserved last month do not count -> 5 requested is accepted (201); the cap branch runs on any other day', tm.status === 201, tm.text);
+    }
+    console.log(`   T-POL-3 branch: ${day1 ? 'day-1 window boundary' : 'monthly cap'} (db timezone ${sql('SHOW timezone')})`);
     const oL = await org('Org L (allowlist)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1, { allowed_capabilities: ['translation'] }] });
     const l = await agent(oL, 'agent-l', 'Client L');
     const tl = await l.call('POST', '/v1/tasks', A.taskBody(target));

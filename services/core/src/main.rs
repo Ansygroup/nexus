@@ -3,14 +3,23 @@
 //! NEXUS_APPLY_MIGRATIONS=1, NEXUS_RL_WRITES (default 60/min), NEXUS_RL_DISCOVERY (default 30/min),
 //! NEXUS_PAYMENTS_CONFIG (path; default = built-in config/payments.json), NEXUS_SETTLE_INTERVAL_MS (default 500,
 //! 0 = worker off). NEXUS_REAL_PAYMENTS set to a truthy value makes the server refuse to start.
+//! Capability layer: NEXUS_FIXTURE_DIR (local manifest fixtures), NEXUS_GITHUB_WEBHOOK_SECRET (>=16 chars, else the
+//! webhook answers 503), NEXUS_DISABLE_MOCK_RUNTIME=1 (tests the runtime-unavailable path).
+//! v0.2: NEXUS_GITHUB_MODE=fake|live (default fake; live needs --features live-github), NEXUS_GITHUB_FIXTURES (fake dir).
 mod auth;
 mod canon;
+mod capabilities;
 mod db;
 mod error;
+mod github;
+mod github_registry;
+mod manifest;
 mod payments;
 mod registry;
+mod runtime;
 mod settlement;
 mod tasks;
+mod webhook;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -18,10 +27,12 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 3] = [
+const MIGRATIONS: [(&str, &str); 5] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
+    ("0004_capability_layer", include_str!("../migrations/0004_capability_layer.sql")),
+    ("0005_github_registry", include_str!("../migrations/0005_github_registry.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -58,11 +69,20 @@ async fn main() {
         rl_writes_per_min: env("NEXUS_RL_WRITES", "60").parse().unwrap(),
         rl_discovery_per_min: env("NEXUS_RL_DISCOVERY", "30").parse().unwrap(),
         rl: Mutex::new(HashMap::new()),
+        runtimes: runtime::Registry::new(env("NEXUS_DISABLE_MOCK_RUNTIME", "0") == "1"),
+        fixture_dir: env("NEXUS_FIXTURE_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/capability")),
+        webhook_secret: std::env::var("NEXUS_GITHUB_WEBHOOK_SECRET").ok().filter(|s| s.len() >= 16),
+        github: match github::from_env(&env("NEXUS_GITHUB_MODE", "fake"), &env("NEXUS_GITHUB_FIXTURES", concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/github"))) {
+            Ok(g) => g,
+            Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
+        },
     });
     settlement::spawn_worker(st.clone(), env("NEXUS_SETTLE_INTERVAL_MS", "500").parse().unwrap());
     use registry as r;
     use settlement as p;
     use tasks as t;
+    use capabilities as c;
+    use github_registry as gr;
     let v1 = Router::new()
         .route("/v1/health", get(r::health))
         .route("/v1/nexus/key", get(r::nexus_key))
@@ -102,7 +122,24 @@ async fn main() {
         .route("/v1/sandbox/run-settlements", post(p::sandbox_run_settlements))
         .route("/v1/wallets/{wallet_id}", get(r::get_wallet))
         .route("/v1/audit", get(r::list_audit))
-        .route("/v1/audit/verify", get(r::verify_audit));
+        .route("/v1/audit/verify", get(r::verify_audit))
+        // Capability layer (ADR-016..018): mock runtime only; no third-party code is executed.
+        .route("/v1/projects", post(c::create_project).get(c::list_projects))
+        .route("/v1/projects/github", post(gr::register_github))
+        .route("/v1/projects/{project_id}", get(c::get_project))
+        .route("/v1/projects/{project_id}/resolve", post(gr::resolve_project))
+        .route("/v1/projects/{project_id}/analysis-jobs", get(gr::list_analysis_jobs))
+        .route("/v1/sandbox/runtime/stats", get(gr::runtime_stats))
+        .route("/v1/sandbox/capabilities/{capability_id}/evidence", post(gr::add_evidence))
+        .route("/v1/sandbox/capabilities/{capability_id}/level", post(gr::set_level))
+        .route("/v1/projects/{project_id}/analyze", post(c::analyze_project))
+        .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))
+        .route("/v1/capabilities", get(c::list_capabilities))
+        .route("/v1/capabilities/{capability_id}", get(c::get_capability))
+        .route("/v1/capabilities/{capability_id}/executions", post(c::create_execution))
+        .route("/v1/executions/{execution_id}", get(c::get_execution))
+        .route("/v1/executions/{execution_id}/cancel", post(c::cancel_execution))
+        .route("/v1/webhooks/github", post(c::github_webhook));
     // Routes carry the /v1 prefix directly (not `nest`), so the Uri seen by handlers is the signed @target-uri.
     let app = v1.with_state(st);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");

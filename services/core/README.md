@@ -1,10 +1,10 @@
-# nexus-core (Phase 1, milestones M1 + M2): local sandbox
+# nexus-core (Phase 1 M1 + M2, capability layer, v0.2 GitHub registry): local sandbox
 
 The first working NEXUS core, built from `docs/phase0/`. It runs **locally only**: it binds to `127.0.0.1`, uses **NXC_SANDBOX test credits only**, and has no wallets, no chain and no real money. Real payments are **hard-locked OFF** until gate **G-LEGAL** (`docs/phase0/08_ACCEPTANCE_CRITERIA.md`) passes. The seams and switch-on steps are in `docs/phase1/PAYMENTS_ACTIVATION_PREP.md`. Nothing is deployed.
 
 ## Stack
 - Rust 1.100, Axum 0.8, sqlx 0.8 (Postgres), ed25519-dalek 2, sha2. The dependencies built from the local cargo cache at no cost.
-- PostgreSQL 16.2. `migrations/0001_phase0_schema.sql` is the Phase 0 schema **unchanged**; `0002_phase1_m1.sql` and `0003_phase1_m2.sql` are additive only (0002: dev org tokens, endpoint verify method, stored quote payload, system wallets; 0003: `kyc_status`, `task_reviews`, `payment_settlements`, `disputes`, `reconciliation_runs`).
+- PostgreSQL 16.2. `migrations/0001_phase0_schema.sql` is the Phase 0 schema **unchanged**; `0002_phase1_m1.sql` and `0003_phase1_m2.sql` are additive only (0002: dev org tokens, endpoint verify method, stored quote payload, system wallets; 0003: `kyc_status`, `task_reviews`, `payment_settlements`, `disputes`, `reconciliation_runs`). `0004_capability_layer.sql` (projects, project_versions, capabilities, runtime_profiles, executions, outbox_events) and `0005_github_registry.sql` (GitHub coordinates, resolved versions, `analysis_jobs`, evidence levels + `capability_evidence`, `isolated_adapters`) are additive too.
 - Scripted agents and the E2E suite are Node ≥ 20 with no dependencies (`sim/`).
 
 ## Run the tests
@@ -13,6 +13,11 @@ scripts/run_e2e.sh            # fresh PG 16 in /tmp, cargo test, core with migra
 E2E_REPEAT=100 scripts/run_e2e.sh tests/e2e1_x100.log   # E2E-1 100 times
 NULLDEV=/tmp/null.out scripts/run_e2e.sh                 # if /dev/null is not usable on the host
 E2E_SUITE=http_workers scripts/run_e2e.sh tests/http_workers.log   # generic HTTP worker adapter vs local mocks (hermes, agno, crawl4ai, docling)
+E2E_SUITE=capability scripts/run_e2e.sh tests/capability.log       # capability layer (mock runtime) + mock-disabled pass
+E2E_SUITE=registry scripts/run_e2e.sh tests/registry.log           # v0.2 GitHub registry (FAKE GitHub fixtures) + scripts/api_smoke.sh
+python3 scripts/negative_controls.py tests/negative_controls.log   # 18 builds, each with one guard broken; all must be caught
+python3 contracts/manifest_parity_test.py                         # JSON Schema vs Rust validator, 34 cases + 5 fixtures
+NEXUS_GITHUB_LIVE_SMOKE=1 scripts/github_live_smoke.sh             # OPTIONAL, off by default: one unauthenticated read-only call path to api.github.com
 ```
 `scripts/pg_start.sh` starts a throwaway PostgreSQL. Set `PG_BIN` to point at any PostgreSQL 16 `bin/`. Under root it runs the server as `nobody`.
 
@@ -57,3 +62,14 @@ These are listed honestly in `docs/phase1/PHASE1_STATUS.md`:
 
 ## HTTP worker adapter (`sim/http_worker.mjs`)
 One generic adapter that turns an accepted task into a call to a configured HTTP worker service. The profiles are `hermes`, `agno`, `crawl4ai` and `docling`. It submits the result into the normal verify → Muse review → settle flow. It is tested against local mocks only (`sim/mocks/http_worker_mocks.mjs`, suite `sim/http_workers_e2e.mjs`: 58/58, local, preliminary). See `docs/integrations/HTTP_WORKERS.md`; credits are in `THIRD_PARTY.md`.
+
+## Capability layer (ADR-016..018) and v0.2 GitHub registry (ADR-019, ADR-020)
+| Area | Endpoints (`/v1`) | Notes |
+|---|---|---|
+| Projects | `POST/GET /projects`, `GET /projects/{id}`, `POST /projects/{id}/analyze`, `POST /sandbox/projects/{id}/trust` | Pinned to a full 40-char SHA. Analysis = static manifest validation of a local fixture or inline manifest; nothing fetched or run. |
+| GitHub registry (v0.2) | `POST /projects/github`, `POST /projects/{id}/resolve`, `GET /projects/{id}/analysis-jobs` | Public repos only. `GitHubClient` trait (`src/github.rs`): `FakeGitHub` (fixtures/github, default and in every test) or `LiveGitHub` (cargo feature `live-github` + `NEXUS_GITHUB_MODE=live`, unauthenticated, read-only). Branch → SHA; one version per SHA; one queued analysis job per version; no worker consumes it in v0.2. Tenant only from credentials; tenant query params → 400. |
+| Capabilities | `GET /capabilities`, `GET /capabilities/{id}` | Contract immutable. `evidence_level` claimed/detected/tested/executed; `runnable` only at executed. |
+| Evidence (root only) | `POST /sandbox/capabilities/{id}/evidence`, `POST /sandbox/capabilities/{id}/level` | Raising a level needs a stored record (API + DB trigger). `executed` needs a succeeded execution on an isolated adapter, and none exists yet. |
+| Executions | `POST /capabilities/{id}/executions`, `GET /executions/{id}`, `POST /executions/{id}/cancel` | Idempotency-Key per tenant. Router: kind → requirements → policy → budget → region → availability, then cost. Only the mock runtime (NEXUS's own handlers) is enabled; GitHub Actions/container/GPU/local are refusing stubs. |
+| Webhook | `POST /webhooks/github` | HMAC-SHA256 (`NEXUS_GITHUB_WEBHOOK_SECRET`, env only). Writes an outbox event only. |
+| Test hooks | `GET /sandbox/runtime/stats` | Root only: runtime submit count + GitHub mode. |

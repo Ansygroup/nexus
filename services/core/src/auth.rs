@@ -20,6 +20,14 @@ pub struct AppState {
     pub rl_writes_per_min: usize,
     pub rl_discovery_per_min: usize,
     pub rl: Mutex<HashMap<(Uuid, &'static str), VecDeque<Instant>>>,
+    /// Capability layer (ADR-017): mock runtime enabled, every other adapter a refusing stub.
+    pub runtimes: crate::runtime::Registry,
+    /// Directory of local manifest fixtures used by `POST /projects/{id}/analyze`.
+    pub fixture_dir: String,
+    /// HMAC secret for the push webhook; `None` disables the route (503).
+    pub webhook_secret: Option<String>,
+    /// v0.2 GitHub metadata client: local fake by default, live only with the `live-github` feature + env flag.
+    pub github: Box<dyn crate::github::GitHubClient>,
 }
 
 pub const NEXUS_ORG: Uuid = Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_00f1);
