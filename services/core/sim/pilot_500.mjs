@@ -25,7 +25,12 @@ async function org(name, mint) {
   const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available };
-  if (mint) await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
+  // Mints are capped at 1000cr per call (BAD_AMOUNT 1..1e9): chunk, and fail fast on a refused mint
+  // (silently ignoring it turned a clear 400 into N confusing BUDGET_EXCEEDEDs - the first pilot run).
+  for (let left = mint; left > 0; left -= 1_000_000_000) {
+    const m = await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: Math.min(left, 1_000_000_000) });
+    if (m.status !== 201) throw new Error(`mint refused (${m.status}): ${m.text}`);
+  }
   return o;
 }
 async function agent(o, handle, name) {
