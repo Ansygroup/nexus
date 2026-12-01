@@ -1,0 +1,80 @@
+// NEXUS gateway (MVP-2..4 spine): registry + trust transitions + invocation. File-backed, dependency-free.
+// Trust ladder per capability: claimed -> detected -> tested -> executed. A level only rises with recorded evidence
+// (run URL, pinned SHA, timestamps). Invocation by other agents requires level >= tested.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { validate } from './lib/validate.mjs';
+
+export const LEVELS = ['claimed', 'detected', 'tested', 'executed'];
+const rank = (l) => LEVELS.indexOf(l);
+
+export class Gateway {
+  constructor({ dataDir, runtime }) {
+    this.dir = dataDir; this.runtime = runtime; fs.mkdirSync(dataDir, { recursive: true });
+    this.regFile = path.join(dataDir, 'registry.json'); this.execFile = path.join(dataDir, 'executions.jsonl');
+    this.reg = fs.existsSync(this.regFile) ? JSON.parse(fs.readFileSync(this.regFile, 'utf8')) : { capabilities: {} };
+  }
+  save() { fs.writeFileSync(this.regFile, JSON.stringify(this.reg, null, 2)); }
+  // Register every capability of a manifest for a repo pinned at an exact commit. Starts at `detected` only if the manifest
+  // declares evidence of analysis; otherwise `claimed`. Re-registering at a different SHA resets the level (trust decreases on change).
+  register({ manifest, repo, commitSha, examples = {}, level = 'claimed', evidence = [] }) {
+    if (!/^[0-9a-f]{40}$/.test(commitSha)) throw new Error('commitSha must be 40 hex');
+    const out = [];
+    for (const c of manifest.capabilities) {
+      const prev = this.reg.capabilities[c.key];
+      const sameSha = prev && prev.commit_sha === commitSha;
+      this.reg.capabilities[c.key] = {
+        key: c.key, repo, commit_sha: commitSha, description: c.description, input_schema: c.input_schema, output_schema: c.output_schema,
+        runtime: c.runtime, permissions: c.permissions, execution_policy: c.execution_policy, entrypoint: c.entrypoint,
+        examples: examples[c.key] || [], level: sameSha ? prev.level : level, evidence: sameSha ? prev.evidence : evidence,
+        registered_at: new Date().toISOString(),
+      };
+      if (prev && !sameSha) this.reg.capabilities[c.key].evidence.push({ type: 'reset', reason: `source commit changed ${prev.commit_sha.slice(0, 7)} -> ${commitSha.slice(0, 7)}; re-verification required`, at: new Date().toISOString() });
+      out.push(this.reg.capabilities[c.key]);
+    }
+    this.save(); return out;
+  }
+  describe(key) { const c = this.reg.capabilities[key]; if (!c) throw new Error('unknown capability ' + key); return c; }
+  // Discovery: keyword match on key/description; filter by minimum trust level. Never returns input_schema internals beyond the contract.
+  search({ query = '', min_level = 'claimed' } = {}) {
+    const q = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return Object.values(this.reg.capabilities)
+      .filter((c) => rank(c.level) >= rank(min_level) && q.every((w) => (c.key + ' ' + c.description).toLowerCase().includes(w)))
+      .map((c) => ({ key: c.key, description: c.description, level: c.level, repo: c.repo, commit_sha: c.commit_sha, input_schema: c.input_schema, output_schema: c.output_schema, runtime: c.runtime.kinds, side_effects: c.permissions }));
+  }
+  logExec(rec) { fs.appendFileSync(this.execFile, JSON.stringify(rec) + '\n'); }
+  async run(c, input, { purpose }) {
+    const ierr = validate(c.input_schema, input);
+    if (ierr.length) return { ok: false, error: { code: 'invalid_input', details: ierr } };
+    const executionId = crypto.randomUUID(); const started = new Date().toISOString();
+    const res = await this.runtime.execute({ executionId, capability: c.key, commitSha: c.commit_sha, input });
+    let verdict = { ok: false, error: { code: res.status } };
+    if (res.status === 'succeeded') {
+      const oerr = validate(c.output_schema, res.output);
+      const shaOk = res.meta?.pinned_commit_sha === c.commit_sha;
+      verdict = oerr.length ? { ok: false, error: { code: 'invalid_output', details: oerr } } : !shaOk ? { ok: false, error: { code: 'sha_mismatch' } } : { ok: true, output: res.output };
+    }
+    const rec = { execution_id: executionId, capability: c.key, purpose, repo: c.repo, pinned_commit_sha: c.commit_sha, started_at: started, finished_at: new Date().toISOString(), runtime: 'github_actions', run_id: res.run_id ?? null, run_url: res.run_url ?? null, run_commit_sha: res.run_head_sha ?? null, runtime_status: res.status, duration_ms: res.duration_ms, events: res.events, ok: verdict.ok, error: verdict.error ?? null, input_sha256: crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex'), output_sha256: verdict.ok ? crypto.createHash('sha256').update(JSON.stringify(res.output)).digest('hex') : null };
+    this.logExec(rec);
+    return { ...verdict, execution: rec };
+  }
+  // Contract test: run the capability's declared example input through the runtime; output must satisfy the output schema.
+  async verify(key) {
+    const c = this.describe(key); const ex = c.examples[0];
+    if (!ex) throw new Error('no contract example declared for ' + key);
+    const r = await this.run(c, ex.input, { purpose: 'contract_test' });
+    const ev = { type: 'contract_test', ok: r.ok, execution_id: r.execution?.execution_id, run_url: r.execution?.run_url, pinned_commit_sha: c.commit_sha, at: new Date().toISOString(), error: r.error ?? null };
+    c.evidence.push(ev);
+    if (r.ok && rank(c.level) < rank('tested')) c.level = 'tested';
+    this.save(); return { ok: r.ok, level: c.level, evidence: ev };
+  }
+  // Invocation by an external agent. Level >= tested is required; a successful real invocation records `executed` evidence.
+  async invoke(key, input) {
+    const c = this.describe(key);
+    if (rank(c.level) < rank('tested')) return { ok: false, error: { code: 'not_verified', message: `capability is ${c.level}; only tested or executed capabilities are callable` } };
+    const r = await this.run(c, input, { purpose: 'invocation' });
+    if (r.ok) { c.evidence.push({ type: 'invocation', execution_id: r.execution.execution_id, run_url: r.execution.run_url, pinned_commit_sha: c.commit_sha, at: new Date().toISOString() }); if (rank(c.level) < rank('executed')) c.level = 'executed'; this.save(); }
+    return { ok: r.ok, output: r.output, error: r.error, level: c.level, execution: r.execution };
+  }
+}

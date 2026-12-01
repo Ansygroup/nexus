@@ -1,0 +1,62 @@
+SKIP  node-cli           register           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+PASS  node-cli           pin                commit c205f6997d0310637813e3c7f06dc8b4f5367b9e
+PASS  node-cli           analyze            caps=['cli'] wrapper=cli_harness sha_matches_lock=True
+PASS  node-cli           manifest           keys=['cli.run'] []
+PASS  node-cli           adapter(dry-run)   locked-down docker command built, not executed (no Docker here)
+PASS  node-cli           contract test      got={'words': 3, 'chars': 6}
+SKIP  node-cli           publish            no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  node-cli           discover           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  node-cli           invoke             no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  node-cli           evidence           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  python-cli         register           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+PASS  python-cli         pin                commit ada6a5cdb19ad3cebff314e71935d63622470fc4
+PASS  python-cli         analyze            caps=['cli'] wrapper=cli_harness sha_matches_lock=True
+PASS  python-cli         manifest           keys=['cli.run'] []
+PASS  python-cli         adapter(dry-run)   locked-down docker command built, not executed (no Docker here)
+PASS  python-cli         contract test      got={'sha256': '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824'}
+SKIP  python-cli         publish            no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  python-cli         discover           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  python-cli         invoke             no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  python-cli         evidence           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  rust-cli           register           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+PASS  rust-cli           pin                commit 5274e3f43c68d2f798c0d9d0363601ce2aedfd72
+PASS  rust-cli           analyze            caps=['cli'] wrapper=cli_harness sha_matches_lock=True
+PASS  rust-cli           manifest           keys=['cli.run'] []
+PASS  rust-cli           adapter(dry-run)   locked-down docker command built, not executed (no Docker here)
+SKIP  rust-cli           contract test      needs cargo (not installed here); CI job with Rust toolchain can build and run `fx-rev abc` -> {"reversed":"cba"}
+SKIP  rust-cli           publish            no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  rust-cli           discover           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  rust-cli           invoke             no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  rust-cli           evidence           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  openapi-service    register           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+PASS  openapi-service    pin                commit 222a963567fa240bcd00c8906b8d1b8b03112f0a
+PASS  openapi-service    analyze            caps=['openapi_api'] wrapper=http_adapter sha_matches_lock=True
+PASS  openapi-service    manifest           keys=['api.call'] []
+PASS  openapi-service    adapter(dry-run)   locked-down docker command built, not executed (no Docker here)
+PASS  openapi-service    contract test      got={'text': 'hi', 'length': 2}
+SKIP  openapi-service    publish            no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  openapi-service    discover           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  openapi-service    invoke             no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  openapi-service    evidence           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  mcp-server         register           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+PASS  mcp-server         pin                commit 1d70a1c91bcd76de9519023889b6deb8cf1bf94e
+PASS  mcp-server         analyze            caps=['mcp_server_or_client'] wrapper=mcp_passthrough sha_matches_lock=True
+PASS  mcp-server         manifest           keys=['mcp.call'] []
+PASS  mcp-server         adapter(dry-run)   locked-down docker command built, not executed (no Docker here)
+PASS  mcp-server         contract test      got={'tools': ['add'], 'sum': '5'}
+SKIP  mcp-server         publish            no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  mcp-server         discover           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  mcp-server         invoke             no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  mcp-server         evidence           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  container-service  register           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+PASS  container-service  pin                commit 629753d2d401670a5d22029f6bb7be1f9cafcd18
+PASS  container-service  analyze            caps=[] wrapper=none sha_matches_lock=True
+SKIP  container-service  manifest           analyzer produced no draft: no wrappable entry point detected (analyzer gap, see README)
+PASS  container-service  adapter(dry-run)   locked-down docker command built, not executed (no Docker here)
+SKIP  container-service  contract test      needs Docker to build/run the image (not installed here)
+SKIP  container-service  publish            no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  container-service  discover           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  container-service  invoke             no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+SKIP  container-service  evidence           no running nexus-core: NEXUS_BASE/NEXUS_ROOT_TOKEN not set (needs Rust toolchain + Postgres, absent in this sandbox)
+
+SUMMARY pass=27 fail=0 skip=33 (skip is NOT success) live_tier=NOT RUN

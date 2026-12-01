@@ -1,0 +1,197 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:36:40.223Z",
+  "project": {
+    "full_name": "camel-ai/mcpify",
+    "html_url": "https://github.com/camel-ai/mcpify",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "ad411fe1c875698c4b70bca95b47530aac817b5f",
+    "tree_sha": "02bc0561393e3df16d12f55ba7a28f9bb29b907e",
+    "repo_id": 992145956,
+    "stars": 72,
+    "archived": false,
+    "pushed_at": "2025-11-28T08:34:25Z"
+  },
+  "tree": {
+    "files": 39,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 228674
+    }
+  ],
+  "dependencies": {
+    "count": 6,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "aiohttp",
+      "mcp",
+      "fastapi",
+      "uvicorn",
+      "pydantic",
+      "python-dateutil"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "FastAPI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "examples/fastapi-todo-server/requirements.txt",
+          "blob_sha": "1b44be0e2fddeab801ffbaf221e8abc311113fb1",
+          "hint": "dependency: fastapi"
+        }
+      ]
+    },
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "7950b9a5ccadbcb222fce63e763839e679c57b8f",
+          "hint": "dependency: mcp"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/publish.yml",
+          "blob_sha": "6ce06cbf87f7a7203459fd1b60633583de921da4"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "examples/fastapi-todo-server/test_api.py",
+          "blob_sha": "f1f048dc9e5842270ced29d650fbdee2c20ae28b"
+        },
+        {
+          "path": "tests/test_validate.py",
+          "blob_sha": "d287db936760864e7a36dc302fda1c47fdcccc85"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "Python console script",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "7950b9a5ccadbcb222fce63e763839e679c57b8f",
+          "hint": "scripts entry"
+        }
+      ]
+    },
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "examples/fastapi-todo-server/requirements.txt",
+          "blob_sha": "1b44be0e2fddeab801ffbaf221e8abc311113fb1",
+          "hint": "dependency: fastapi"
+        }
+      ]
+    },
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "7950b9a5ccadbcb222fce63e763839e679c57b8f",
+          "hint": "dependency: mcp"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "d5bcb3270dff813e2e6a3e219b32ef11e51fcdf0"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "d5bcb3270dff813e2e6a3e219b32ef11e51fcdf0"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: PYPI_API_TOKEN,TEST_PYPI_API_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/publish.yml",
+          "blob_sha": "6ce06cbf87f7a7203459fd1b60633583de921da4"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "384fff8a5a4caaafc7ad0d7e1f7c66040a571cbf"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 7,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 9,
+    "bytes_read": 37766,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

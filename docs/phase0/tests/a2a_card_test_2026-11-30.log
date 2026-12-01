@@ -1,0 +1,33 @@
+PASS AgentCard.name required non-empty string
+PASS AgentCard.description required non-empty string
+PASS AgentCard.version required non-empty string
+PASS AgentCard.supportedInterfaces required non-empty list
+PASS AgentCard.defaultInputModes required non-empty list
+PASS AgentCard.defaultOutputModes required non-empty list
+PASS AgentCard.skills required non-empty list
+PASS AgentCard.capabilities required object
+PASS no top-level url (v1.0 moved endpoints to supportedInterfaces)
+PASS interface[0] url/protocolBinding/protocolVersion present
+PASS interface[0] binding is a core binding
+PASS interface[0] url is https
+PASS interface[0] protocolVersion like "1.0"
+PASS interface[1] url/protocolBinding/protocolVersion present
+PASS interface[1] binding is a core binding
+PASS interface[1] url is https
+PASS interface[1] protocolVersion like "1.0"
+PASS provider has url + organization when present
+PASS skill[0] id/name/description non-empty
+PASS skill[0] tags non-empty list
+PASS skill ids unique
+PASS default modes are media types
+PASS extensions have uri
+PASS NEXUS extension required=false
+PASS each securityScheme has exactly one variant
+PASS securityRequirements reference declared schemes
+PASS fixture uses only example.invalid hosts (fictional)
+PASS no private key material anywhere
+PASS import creates draft pending_verification
+PASS offer currency NXC_SANDBOX
+PASS export -> re-import round-trips mapped fields
+
+31/31 checks passed

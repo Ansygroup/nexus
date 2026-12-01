@@ -1,0 +1,176 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:36:38.338Z",
+  "project": {
+    "full_name": "DEFENSE-SEU/Code2MCP",
+    "html_url": "https://github.com/DEFENSE-SEU/Code2MCP",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "81c93f462d5a9b343451a08237e4bcecf7717867",
+    "tree_sha": "2b700618c57da7f3b8ec246474c9d0119008588b",
+    "repo_id": 1053825095,
+    "stars": 136,
+    "archived": false,
+    "pushed_at": "2026-11-06T11:01:44Z"
+  },
+  "tree": {
+    "files": 65,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 1859091
+    }
+  ],
+  "dependencies": {
+    "count": 26,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "fastmcp",
+      "langgraph",
+      "pytest",
+      "pytest-asyncio",
+      "requests",
+      "aiohttp",
+      "beautifulsoup4",
+      "pydantic",
+      "typing-extensions",
+      "python-dotenv",
+      "click",
+      "rich"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Click/Typer CLI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "requirements.txt",
+          "blob_sha": "04e52572542516acfd8faaaa84ff486d93fdc723",
+          "hint": "dependency: click"
+        }
+      ]
+    },
+    {
+      "name": "LangChain",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "requirements.txt",
+          "blob_sha": "04e52572542516acfd8faaaa84ff486d93fdc723",
+          "hint": "dependency: langchain"
+        }
+      ]
+    },
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "requirements.txt",
+          "blob_sha": "04e52572542516acfd8faaaa84ff486d93fdc723",
+          "hint": "dependency: fastmcp"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "tests/test_agent_validate_mcp_service.py",
+          "blob_sha": "bc0c403e156c92fd789085f86563d4c75e1ad294"
+        },
+        {
+          "path": "tests/test_analysis_source_scope.py",
+          "blob_sha": "191f1290de19ba54de2175afb0b25d32806a5af9"
+        },
+        {
+          "path": "tests/test_benchmark_client_validation.py",
+          "blob_sha": "73af4ddba85b830a5d90823180a42580dd3b7572"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "requirements.txt",
+          "blob_sha": "04e52572542516acfd8faaaa84ff486d93fdc723",
+          "hint": "dependency: fastmcp"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e89963695fa2de7f838d16f575f2a0a0c4f6c47e"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e89963695fa2de7f838d16f575f2a0a0c4f6c47e"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": []
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": null,
+    "trust": "unknown",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 5,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 2,
+    "bytes_read": 21447,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

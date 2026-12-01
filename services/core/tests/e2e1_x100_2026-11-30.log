@@ -1,0 +1,12 @@
+== NEXUS Phase 1 (M1+M2) test run 2026-11-30T07:07:50Z
+== toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | node v24.22.1
+== postgres: postgres (PostgreSQL) 16.2 at postgres://nexus@127.0.0.1:55432/nexus
+== cargo test
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+migration applied: 0001_phase0_schema
+migration applied: 0002_phase1_m1
+migration applied: 0003_phase1_m2
+== E2E-1 x100 (sim/e2e1_repeat.mjs)
+# E2E-1 x100 2026-11-30T07:07:53.261Z | sandbox credits only | local, preliminary (VM /dev/null not a device)
+RESULT E2E-1 100/100 passed (50.8 s)
+== exit 0

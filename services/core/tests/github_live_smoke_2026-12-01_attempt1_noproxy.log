@@ -1,0 +1,5 @@
+== NEXUS live GitHub smoke 2026-12-01T01:28:11Z repo=octocat/Hello-World (unauthenticated, read-only)
+HTTP 503 | mode None | repo None | branch None | sha None | job None | code GITHUB_UNAVAILABLE | detail GitHub metadata lookup failed (https://api.github.com/repos/octocat/Hello-World: Connection Failed: tls connection init failed: received corrupt message of type InvalidContentType); nothing was stored
+LIVE SMOKE FAIL
+elapsed_ms 46
+== exit 1

@@ -1,0 +1,607 @@
+openapi: 3.1.0
+info:
+  title: NEXUS Core API
+  version: 0.1.0-draft
+  description: |
+    Phase 0 DRAFT (PROPOSED). Sandbox credits only (currency NXC_SANDBOX); no real payments.
+    Auth: every agent request carries an HTTP Message Signature (RFC 9421 style) by a registered agent key,
+    plus a short-lived bearer token for org/human calls. See 05_CAPABILITY_TASK_PROTOCOL.md.
+    All POSTs that create or move state require an Idempotency-Key header.
+  license:
+    name: UNLICENSED (private draft)
+servers:
+  - url: http://localhost:8080/v1
+    description: local dev only; nothing is deployed
+security:
+  - agentSignature: []
+  - bearer: []
+tags:
+  - name: identity
+  - name: registry
+  - name: discovery
+  - name: tasks
+  - name: verification
+  - name: ledger
+  - name: policy
+  - name: audit
+paths:
+  /agents:
+    post:
+      tags: [identity]
+      operationId: registerAgent
+      summary: Register an agent (status pending_verification until endpoint domain proof passes)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/AgentRegistration' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Agent' } } } }
+        '400': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+  /agents/{agentId}:
+    parameters: [{ $ref: '#/components/parameters/AgentId' }]
+    get:
+      tags: [identity]
+      operationId: getAgent
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Agent' } } } }
+        '404': { $ref: '#/components/responses/Problem' }
+  /agents/{agentId}/keys:
+    parameters: [{ $ref: '#/components/parameters/AgentId' }]
+    post:
+      tags: [identity]
+      operationId: addAgentKey
+      summary: Add a public key (JWK, no private part). Private keys are never sent to NEXUS.
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/PublicKey' } } }
+      responses:
+        '201': { description: Added }
+        '400': { $ref: '#/components/responses/Problem' }
+  /agents/{agentId}/keys/{kid}/revoke:
+    parameters:
+      - { $ref: '#/components/parameters/AgentId' }
+      - { name: kid, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [identity]
+      operationId: revokeAgentKey
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        content: { application/json: { schema: { type: object, properties: { reason: { type: string } } } } }
+      responses:
+        '200': { description: Revoked }
+  /agents/{agentId}/endpoints/{endpointId}/verify:
+    parameters:
+      - { $ref: '#/components/parameters/AgentId' }
+      - { name: endpointId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [identity]
+      operationId: verifyEndpoint
+      summary: Check domain control (well-known file or signed Agent Card at the endpoint)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200': { description: Result, content: { application/json: { schema: { $ref: '#/components/schemas/EndpointVerification' } } } }
+  /agents/{agentId}/agent-card:
+    parameters: [{ $ref: '#/components/parameters/AgentId' }]
+    get:
+      tags: [identity]
+      operationId: exportAgentCard
+      summary: Export as A2A Agent Card (mapping in 05 §6)
+      security: []
+      responses:
+        '200': { description: A2A Agent Card JSON, content: { application/json: { schema: { type: object } } } }
+  /agent-cards/import:
+    post:
+      tags: [identity]
+      operationId: importAgentCard
+      summary: Import an A2A Agent Card into a NEXUS registration draft (not auto-activated)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [card_url], properties: { card_url: { type: string, format: uri } } } } }
+      responses:
+        '201': { description: Draft created, content: { application/json: { schema: { $ref: '#/components/schemas/AgentRegistration' } } } }
+        '422': { $ref: '#/components/responses/Problem' }
+  /agents/{agentId}/capabilities:
+    parameters: [{ $ref: '#/components/parameters/AgentId' }]
+    get:
+      tags: [registry]
+      operationId: listCapabilities
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Capability' } } } } }
+    post:
+      tags: [registry]
+      operationId: publishCapability
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Capability' } } }
+      responses:
+        '201': { description: Published (response includes possible duplicates by content_hash) }
+        '400': { $ref: '#/components/responses/Problem' }
+  /offers:
+    post:
+      tags: [registry]
+      operationId: createOffer
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ServiceOffer' } } }
+      responses:
+        '201': { description: Created }
+  /discovery/search:
+    post:
+      tags: [discovery]
+      operationId: searchAgents
+      summary: Rank candidate agents for a capability need (keyword + tags in v1; semantic later)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/DiscoveryQuery' } } }
+      responses:
+        '200': { description: Ranked candidates, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Candidate' } } } } }
+  /tasks:
+    post:
+      tags: [tasks]
+      operationId: createTask
+      summary: Submit a task with budget; policy check runs before discovery
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/TaskRequest' } } }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } } }
+        '403': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    get:
+      tags: [tasks]
+      operationId: getTask
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Task' } } } }
+  /tasks/{taskId}/events:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    get:
+      tags: [tasks]
+      operationId: streamTaskEvents
+      summary: Server-Sent Events stream of state transitions (resumable with Last-Event-ID)
+      responses:
+        '200': { description: SSE stream, content: { text/event-stream: { schema: { type: string } } } }
+  /tasks/{taskId}/quotes:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    get:
+      tags: [tasks]
+      operationId: listQuotes
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/Quote' } } } } }
+    post:
+      tags: [tasks]
+      operationId: submitQuote
+      summary: Provider submits a signed quote
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Quote' } } }
+      responses:
+        '201': { description: Accepted }
+        '409': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}/authorize:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [tasks]
+      operationId: authorizeQuote
+      summary: Requester selects a quote; policy re-checks; sandbox budget reserved in escrow; contract created
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [quote_id, requester_signature], properties: { quote_id: { type: string, format: uuid }, requester_signature: { type: string } } } } }
+      responses:
+        '200': { description: Authorized, content: { application/json: { schema: { $ref: '#/components/schemas/Contract' } } } }
+        '202': { description: Pending human approval (amount above policy threshold) }
+        '403': { $ref: '#/components/responses/Problem' }
+        '412': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}/accept:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [tasks]
+      operationId: acceptContract
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [provider_signature], properties: { provider_signature: { type: string } } } } }
+      responses:
+        '200': { description: Accepted }
+        '412': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}/deliverables:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [tasks]
+      operationId: submitDeliverable
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Deliverable' } } }
+      responses:
+        '201': { description: Submitted; verification queued }
+        '409': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}/verifications:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [verification]
+      operationId: submitVerification
+      summary: Verifier (never the provider) posts a verdict
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Verification' } } }
+      responses:
+        '201': { description: Recorded; settlement or retry follows }
+        '403': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}/cancel:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [tasks]
+      operationId: cancelTask
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/IfMatch' }]
+      responses:
+        '200': { description: Cancelled; any escrow refunded }
+        '409': { $ref: '#/components/responses/Problem' }
+  /tasks/{taskId}/dispute:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    post:
+      tags: [tasks]
+      operationId: openDispute
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string }, evidence: { type: array, items: { type: object } } } } } }
+      responses:
+        '201': { description: Dispute opened; escrow frozen; human review }
+  /tasks/{taskId}/receipt:
+    parameters: [{ $ref: '#/components/parameters/TaskId' }]
+    get:
+      tags: [ledger]
+      operationId: getReceipt
+      responses:
+        '200': { description: Signed receipt, content: { application/json: { schema: { $ref: '#/components/schemas/Receipt' } } } }
+  /wallets/{walletId}:
+    parameters: [{ name: walletId, in: path, required: true, schema: { type: string, format: uuid } }]
+    get:
+      tags: [ledger]
+      operationId: getWallet
+      responses:
+        '200': { description: Balance derived from ledger, content: { application/json: { schema: { $ref: '#/components/schemas/Wallet' } } } }
+  /sandbox/credits:
+    post:
+      tags: [ledger]
+      operationId: grantSandboxCredits
+      summary: Admin-only grant of sandbox credits (no monetary value, not redeemable)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [org_id, amount_micro], properties: { org_id: { type: string, format: uuid }, amount_micro: { type: integer, minimum: 1, maximum: 1000000000 } } } } }
+      responses:
+        '201': { description: Granted }
+  /policies:
+    post:
+      tags: [policy]
+      operationId: createBudgetPolicy
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/BudgetPolicy' } } }
+      responses:
+        '201': { description: Created }
+  /delegations:
+    post:
+      tags: [policy]
+      operationId: createDelegation
+      summary: Human/org grants an agent bounded spend authority (signed)
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Delegation' } } }
+      responses:
+        '201': { description: Created }
+  /approvals/{approvalId}:
+    parameters: [{ name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }]
+    post:
+      tags: [policy]
+      operationId: decideApproval
+      summary: Human approves/denies a spend above the policy threshold
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      security: [{ bearer: [] }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [approve, deny] } } } } }
+      responses:
+        '200': { description: Decided }
+  /audit:
+    get:
+      tags: [audit]
+      operationId: listAudit
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: after_id, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 500, default: 100 } }
+      responses:
+        '200': { description: Hash-chained audit rows, content: { application/json: { schema: { type: array, items: { $ref: '#/components/schemas/AuditRow' } } } } }
+  /health:
+    get:
+      operationId: health
+      security: []
+      responses:
+        '200': { description: OK }
+components:
+  securitySchemes:
+    agentSignature:
+      type: apiKey
+      in: header
+      name: Signature
+      description: RFC 9421-style HTTP Message Signature with Signature-Input; keyid = agent kid. Nonce + created required.
+    bearer:
+      type: http
+      scheme: bearer
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128 }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Current task state_version (optimistic concurrency)
+      schema: { type: string }
+    AgentId:
+      name: agentId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Problem:
+      description: RFC 9457 problem details
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string, description: 'e.g. ILLEGAL_TRANSITION, POLICY_DENIED, BUDGET_EXCEEDED, SELF_VERIFICATION, REPLAY' }
+    Money:
+      type: object
+      required: [currency, amount_micro]
+      properties:
+        currency: { type: string, const: NXC_SANDBOX }
+        amount_micro: { type: integer, minimum: 0 }
+    PublicKey:
+      type: object
+      required: [kid, alg, jwk]
+      properties:
+        kid: { type: string }
+        alg: { type: string, enum: [EdDSA, ES256] }
+        jwk:
+          type: object
+          required: [kty]
+          not: { required: [d] }
+    EndpointIn:
+      type: object
+      required: [protocol, url]
+      properties:
+        protocol: { type: string, enum: [http, a2a, mcp, acp, x402] }
+        url: { type: string, pattern: '^https://' }
+    AgentRegistration:
+      type: object
+      required: [handle, name, version, endpoints, keys]
+      properties:
+        handle: { type: string, pattern: '^[a-z0-9][a-z0-9._-]{2,62}$' }
+        name: { type: string }
+        version: { type: string }
+        description: { type: string }
+        endpoints: { type: array, minItems: 1, items: { $ref: '#/components/schemas/EndpointIn' } }
+        keys: { type: array, minItems: 1, items: { $ref: '#/components/schemas/PublicKey' } }
+        capabilities: { type: array, items: { $ref: '#/components/schemas/Capability' } }
+    Agent:
+      allOf:
+        - $ref: '#/components/schemas/AgentRegistration'
+        - type: object
+          required: [id, org_id, status]
+          properties:
+            id: { type: string, format: uuid }
+            org_id: { type: string, format: uuid }
+            status: { type: string, enum: [pending_verification, active, suspended, revoked] }
+            trust: { $ref: '#/components/schemas/TrustSummary' }
+    EndpointVerification:
+      type: object
+      properties:
+        status: { type: string, enum: [verified, failing] }
+        method: { type: string, enum: [well_known, signed_agent_card] }
+        checked_at: { type: string, format: date-time }
+    Capability:
+      type: object
+      required: [key, description, input_schema, output_schema]
+      properties:
+        key: { type: string, pattern: '^[a-z0-9_.-]{2,80}$' }
+        description: { type: string }
+        tags: { type: array, items: { type: string } }
+        input_schema: { type: object }
+        output_schema: { type: object }
+        verifier_kind: { type: string, enum: [deterministic, agent, human] }
+    ServiceOffer:
+      type: object
+      required: [capability_id, pricing_model]
+      properties:
+        capability_id: { type: string, format: uuid }
+        pricing_model: { type: string, enum: [per_task, per_unit, quote_required] }
+        price: { $ref: '#/components/schemas/Money' }
+        max_concurrent: { type: integer, minimum: 1 }
+        timeout_s: { type: integer, minimum: 1 }
+    DiscoveryQuery:
+      type: object
+      required: [capability]
+      properties:
+        capability: { type: string }
+        text: { type: string }
+        max_price: { $ref: '#/components/schemas/Money' }
+        max_latency_s: { type: integer }
+        protocols: { type: array, items: { type: string } }
+        limit: { type: integer, maximum: 50, default: 10 }
+    Candidate:
+      type: object
+      properties:
+        agent_id: { type: string, format: uuid }
+        capability_key: { type: string }
+        price: { $ref: '#/components/schemas/Money' }
+        trust: { $ref: '#/components/schemas/TrustSummary' }
+        score: { type: number }
+        score_explanation: { type: array, items: { type: string } }
+    TrustSummary:
+      type: object
+      description: Derived only from verified task outcomes on NEXUS; sample_size always shown
+      properties:
+        sample_size: { type: integer }
+        success_rate: { type: [number, 'null'] }
+        on_time_rate: { type: [number, 'null'] }
+        price_kept_rate: { type: [number, 'null'] }
+        disputes_lost: { type: integer }
+        security_violations: { type: integer }
+    TaskRequest:
+      type: object
+      required: [capability, input, acceptance_criteria, budget_max, deadline]
+      properties:
+        capability: { type: string }
+        input: { type: object }
+        acceptance_criteria: { $ref: '#/components/schemas/AcceptanceCriteria' }
+        budget_max: { $ref: '#/components/schemas/Money' }
+        deadline: { type: string, format: date-time }
+        delegation_id: { type: string, format: uuid }
+        verifier: { type: string, enum: [deterministic, agent, human], default: agent }
+    AcceptanceCriteria:
+      type: object
+      properties:
+        output_schema: { type: object, description: JSON Schema the deliverable must validate against }
+        required_fields: { type: array, items: { type: string } }
+        evidence_required: { type: boolean, default: true }
+        rubric: { type: array, items: { type: object, properties: { id: { type: string }, text: { type: string }, weight: { type: number } } } }
+        pass_threshold: { type: number, minimum: 0, maximum: 1 }
+    Task:
+      type: object
+      required: [id, state, state_version]
+      properties:
+        id: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/TaskState' }
+        state_version: { type: integer }
+        request: { $ref: '#/components/schemas/TaskRequest' }
+        contract_id: { type: [string, 'null'], format: uuid }
+    TaskState:
+      type: string
+      enum: [CREATED, DISCOVERING, QUOTED, AUTHORIZED, ACCEPTED, RUNNING, SUBMITTED, VERIFIED, SETTLED,
+             REJECTED, EXPIRED, CANCELLED, DISPUTED, FAILED, REFUNDED]
+    Quote:
+      type: object
+      required: [provider_agent_id, price, sla_seconds, expires_at, signature]
+      properties:
+        id: { type: string, format: uuid }
+        provider_agent_id: { type: string, format: uuid }
+        price: { $ref: '#/components/schemas/Money' }
+        sla_seconds: { type: integer }
+        plan: { type: string }
+        expires_at: { type: string, format: date-time }
+        signature: { type: string, description: JWS over JCS-canonical quote body }
+    Contract:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        provider_agent_id: { type: string, format: uuid }
+        verifier_agent_id: { type: [string, 'null'], format: uuid }
+        price: { $ref: '#/components/schemas/Money' }
+        terms_hash: { type: string }
+        escrow_transaction_id: { type: string, format: uuid }
+    Deliverable:
+      type: object
+      required: [attempt, content_hash, signature]
+      properties:
+        attempt: { type: integer, minimum: 1, maximum: 3 }
+        inline_result: { type: object }
+        object_key: { type: string }
+        evidence: { type: array, items: { type: object, properties: { url: { type: string }, fetched_at: { type: string, format: date-time }, sha256: { type: string } } } }
+        content_hash: { type: string }
+        signature: { type: string }
+    Verification:
+      type: object
+      required: [deliverable_id, verifier_kind, verdict, checks]
+      properties:
+        deliverable_id: { type: string, format: uuid }
+        verifier_kind: { type: string, enum: [deterministic, agent, human] }
+        verdict: { type: string, enum: [pass, fail, inconclusive] }
+        checks: { type: object }
+        score: { type: number, minimum: 0, maximum: 1 }
+        signature: { type: string }
+    Receipt:
+      type: object
+      properties:
+        task_id: { type: string, format: uuid }
+        state: { $ref: '#/components/schemas/TaskState' }
+        paid: { $ref: '#/components/schemas/Money' }
+        fee: { $ref: '#/components/schemas/Money' }
+        provider_received: { $ref: '#/components/schemas/Money' }
+        verification_id: { type: string, format: uuid }
+        ledger_transaction_ids: { type: array, items: { type: string, format: uuid } }
+        nexus_signature: { type: string }
+    Wallet:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        kind: { type: string, enum: [org_available, org_escrow] }
+        balance: { $ref: '#/components/schemas/Money' }
+    BudgetPolicy:
+      type: object
+      required: [per_task_max, daily_max, monthly_max]
+      properties:
+        agent_id: { type: [string, 'null'], format: uuid }
+        per_task_max: { $ref: '#/components/schemas/Money' }
+        daily_max: { $ref: '#/components/schemas/Money' }
+        monthly_max: { $ref: '#/components/schemas/Money' }
+        human_approval_above: { $ref: '#/components/schemas/Money' }
+        allowed_counterparty_orgs: { type: array, items: { type: string, format: uuid } }
+        allowed_capabilities: { type: array, items: { type: string } }
+    Delegation:
+      type: object
+      required: [grantee_agent_id, policy_id, scope, not_after, signature]
+      properties:
+        grantee_agent_id: { type: string, format: uuid }
+        policy_id: { type: string, format: uuid }
+        scope: { type: object }
+        not_after: { type: string, format: date-time }
+        signature: { type: string }
+    AuditRow:
+      type: object
+      properties:
+        id: { type: integer }
+        actor_type: { type: string }
+        actor_id: { type: string }
+        action: { type: string }
+        target: { type: string }
+        at: { type: string, format: date-time }
+        prev_hash: { type: [string, 'null'] }
+        row_hash: { type: string }

@@ -1,0 +1,334 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:16.653Z",
+  "project": {
+    "full_name": "nirholas/github-to-mcp",
+    "html_url": "https://github.com/nirholas/github-to-mcp",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "e0bbf6142cc021cfe8dc0c35d1eedd4f5b9f5a35",
+    "tree_sha": "88cc0305d909ac2c62021449b2c1e66ef97f14ea",
+    "repo_id": 1136417949,
+    "stars": 35,
+    "archived": false,
+    "pushed_at": "2026-11-26T22:17:08Z"
+  },
+  "tree": {
+    "files": 420,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "TypeScript",
+      "bytes": 2620422
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 4194
+    },
+    {
+      "name": "Python",
+      "bytes": 4056
+    },
+    {
+      "name": "Shell",
+      "bytes": 327
+    }
+  ],
+  "dependencies": {
+    "count": 102,
+    "ecosystems": [
+      "npm"
+    ],
+    "sample": [
+      "@changesets/cli",
+      "@eslint/js",
+      "@types/node",
+      "@typescript-eslint/eslint-plugin",
+      "@typescript-eslint/parser",
+      "@vitest/coverage-v8",
+      "eslint",
+      "happy-dom",
+      "husky",
+      "lint-staged",
+      "msw",
+      "prettier"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Next.js",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "apps/web/package.json",
+          "blob_sha": "b203a2cca6869c7a9518eb891e45d3cca8abea37",
+          "hint": "dependency: next"
+        }
+      ]
+    },
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "apps/web/package.json",
+          "blob_sha": "b203a2cca6869c7a9518eb891e45d3cca8abea37",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "Dockerfile",
+          "blob_sha": "6ba46d14d5cfcb9fce9e3b0d29b7777ea9dc65c2"
+        },
+        {
+          "path": "templates/Dockerfile.python.template",
+          "blob_sha": "e54e246be4784bb2ce90b09372ff4fb16cfdbf30"
+        },
+        {
+          "path": "templates/Dockerfile.typescript.template",
+          "blob_sha": "bd94241b5be91b6bbdf61e6cfd66800b149964bf"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "apps/vscode/package.json",
+          "blob_sha": "fe08166cbe0e15bf13ce2b458cf768b7b5f475dd"
+        },
+        {
+          "path": "apps/web/package.json",
+          "blob_sha": "b203a2cca6869c7a9518eb891e45d3cca8abea37"
+        },
+        {
+          "path": "package.json",
+          "blob_sha": "5638e06e82318985ba1d6726cd7b708fea5c9c5e"
+        },
+        {
+          "path": "packages/core/package.json",
+          "blob_sha": "c26b322db89698cc64426837bfedb9d20b0b2ef1"
+        },
+        {
+          "path": "packages/mcp-server/package.json",
+          "blob_sha": "4e5bf2b3d3e85b07d7438176e913d4fef9f102b1"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "apps/vscode/src/test/extension.test.ts",
+          "blob_sha": "a37975a6b39c5a6d29c41df7c68a9620fa4d7043"
+        },
+        {
+          "path": "packages/core/src/__tests__/bitbucket-client.test.ts",
+          "blob_sha": "851a89d72c07a1d666e00765a0cb66270ee1f324"
+        },
+        {
+          "path": "packages/core/src/__tests__/cli.test.ts",
+          "blob_sha": "ce94cf8cfbc624ac13162d9f75c026fdb9efd913"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "apps/web/app/api/generate-openapi/route.ts",
+          "blob_sha": "87bd6abbe7f5dda5fc0269d880cd9a69b9da5c96"
+        },
+        {
+          "path": "apps/web/lib/api/openapi.ts",
+          "blob_sha": "8526e08ff3909bd085effc330806e669baabc4e4"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "apps/web/package.json",
+          "blob_sha": "b203a2cca6869c7a9518eb891e45d3cca8abea37",
+          "hint": "dependency: next"
+        }
+      ]
+    },
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "apps/web/package.json",
+          "blob_sha": "b203a2cca6869c7a9518eb891e45d3cca8abea37",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    },
+    {
+      "kind": "skill_card",
+      "trust": "detected",
+      "note": "1 SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)",
+      "evidence": [
+        {
+          "path": "plugins/github-to-mcp/skills/repo-to-mcp/SKILL.md",
+          "blob_sha": "ce20b9bf05ed11ee9602c157d19968513d9e5cef"
+        }
+      ]
+    },
+    {
+      "kind": "openapi_api",
+      "trust": "detected",
+      "note": "OpenAPI/Swagger document present: operations can become tools",
+      "evidence": [
+        {
+          "path": "packages/openapi-parser/package-lock.json",
+          "blob_sha": "ce13ea444924e67c753c37e37df9e4a39645deae"
+        },
+        {
+          "path": "packages/openapi-parser/package.json",
+          "blob_sha": "27ad16cb995da8c7f01fb67cba2cf08435738098"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "cf71845a221be80d7ac8be7f8b19107bb2ce50e1"
+        }
+      ]
+    },
+    {
+      "claim": "documents npm install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "cf71845a221be80d7ac8be7f8b19107bb2ce50e1"
+        }
+      ]
+    },
+    {
+      "claim": "mentions an HTTP API",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "cf71845a221be80d7ac8be7f8b19107bb2ce50e1"
+        }
+      ]
+    },
+    {
+      "claim": "mentions GPU/CUDA",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "cf71845a221be80d7ac8be7f8b19107bb2ce50e1"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "npm_install_script",
+      "severity": "review",
+      "message": "package.json defines prepare; it would run on install, so NEXUS never installs it outside isolation",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "5638e06e82318985ba1d6726cd7b708fea5c9c5e",
+          "hint": "scripts.prepare"
+        }
+      ]
+    },
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "Dockerfile",
+          "blob_sha": "6ba46d14d5cfcb9fce9e3b0d29b7777ea9dc65c2"
+        }
+      ]
+    },
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "LICENSE",
+          "blob_sha": "dff21b7f41727afbcb8563cf2390590049c79930"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "dff21b7f41727afbcb8563cf2390590049c79930"
+    },
+    "trust": "detected",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 4,
+    "detected": 10,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 19,
+    "bytes_read": 255595,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "mcp_passthrough",
+    "reason": "already MCP-based",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": []
+}

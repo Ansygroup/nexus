@@ -1,0 +1,7 @@
+[project]
+name = "fx-py-sha"
+version = "1.0.0"
+license = {text = "MIT"}
+dependencies = ["click"]
+[project.scripts]
+fx-sha = "pycli.__main__:main"

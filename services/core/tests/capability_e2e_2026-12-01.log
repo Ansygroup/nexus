@@ -1,0 +1,70 @@
+== NEXUS Phase 1 (M1+M2) test run 2026-12-01T01:10:09Z
+== toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | node v24.22.1
+== postgres: postgres (PostgreSQL) 16.2 at postgres://nexus@127.0.0.1:55432/nexus
+== cargo test
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+migration applied: 0001_phase0_schema
+migration applied: 0002_phase1_m1
+migration applied: 0003_phase1_m2
+== Capability layer E2E (sim/capability_e2e.mjs, mock runtime only, local fixtures)
+PASS [T-CAP-AUTH-1] no token -> 401
+PASS [T-CAP-SHA-1] register with short id / branch / uppercase / 41 chars / non-hex SHA -> 422 INVALID_COMMIT_SHA
+PASS [T-CAP-SHA-2] no project rows were created for the rejected SHAs
+PASS [T-CAP-SHA-3] database CHECK rejects a non-40-hex commit_sha even if the API is bypassed
+PASS [T-CAP-PROJ-1] POST /projects -> 201 untrusted/registered; same Idempotency-Key replays the same project
+PASS [T-CAP-PROJ-2] fixture path traversal refused (400 BAD_FIELD)
+PASS [T-CAP-ANA-1] analyze (static manifest validation of a local fixture) -> 201, 5 capabilities, version pinned to the SHA
+PASS [T-CAP-ANA-2] project_versions row stores the 40-char SHA and a sha256 of the canonical manifest
+PASS [T-CAP-ANA-3] re-analysing the same commit -> 409 VERSION_EXISTS (versions are immutable)
+PASS [T-CAP-ANA-4] project_versions is append-only (UPDATE rejected by trigger)
+PASS [T-CAP-ANA-5] a capability contract (schemas/permissions/policy/entrypoint) cannot be edited in place
+PASS [T-CAP-PROJ-3] GET /projects lists the org's own projects with status analyzed
+PASS [T-CAP-PROJ-4] GET /projects/{id} shows the pinned version
+PASS [T-CAP-MAN-1] invalid manifest -> 422 INVALID_MANIFEST listing each problem (version, key, runtime kind, handler, schema keyword, extra field)
+PASS [T-CAP-MAN-2] rejected manifest leaves no version or capability rows; project marked rejected
+PASS [T-CAP-MAN-3] manifest commit_sha different from the analysed commit -> 422 commit_mismatch
+PASS [T-CAP-SEC-1] untrusted project asking for secrets -> 422 POLICY_SECRETS_DENIED, no capability created
+PASS [T-CAP-SEC-2] even after review, secrets are refused in this round (no secret store) -> 422 secrets_not_available
+PASS [T-CAP-NET-1] untrusted project asking for open network -> 422 POLICY_NETWORK_DENIED
+PASS [T-CAP-NET-2] an org token cannot mark its own project reviewed (root only) -> 401
+PASS [T-CAP-LIC-1] copyleft (GPL-3.0-only) project cannot be listed publicly -> 422 LICENSE_NOT_PUBLISHABLE
+PASS [T-CAP-LIC-2] same project analysed private -> 201 with a license_not_permissive warning
+PASS [T-CAP-SRC-1] github source without an inline manifest -> 422 SOURCE_FETCH_DISABLED (nothing is cloned or fetched)
+PASS [T-CAP-SRC-2] github source with a caller-supplied manifest -> 201, recorded as "supplied by the caller (not fetched)"
+PASS [T-CAP-CAT-1] GET /capabilities?key= returns own + public active capabilities
+PASS [T-CAP-CAT-2] GET /capabilities/{id} returns schemas, requirements, permissions, policy and the pinned SHA
+PASS [T-CAP-EXE-1] execution on the mock runtime -> 201 succeeded, output validated (words=3)
+PASS [T-CAP-UNAV-1] preferred runtime (container) not enabled -> compatible fallback to mock, fallback_used=true, container reason recorded
+PASS [T-CAP-EXE-2] GET /executions/{id} returns the stored result
+PASS [T-CAP-EXE-3] input that violates input_schema -> 422 INPUT_SCHEMA_MISMATCH
+PASS [T-CAP-EXE-4] mock sha256 handler output is correct (sha256("abc"))
+PASS [T-CAP-EXE-5] timeout above the capability policy -> 400 TIMEOUT_ABOVE_POLICY
+PASS [T-CAP-DUP-1] same Idempotency-Key + same body -> same execution returned, exactly one row
+PASS [T-CAP-DUP-2] same key + different body -> 409 IDEMPOTENCY_MISMATCH
+PASS [T-CAP-DUP-3] database UNIQUE(org_id, idempotency_key) holds even if the API is bypassed
+PASS [T-CAP-DUP-4] execution without Idempotency-Key -> 400
+PASS [T-CAP-BUD-1] request budget below the cheapest compatible estimate (10/s x 60 s = 600) -> 403 BUDGET_EXCEEDED, nothing run
+PASS [T-CAP-BUD-2] org-wide budget policy (per_task_max 300 micro) also caps executions -> 403 BUDGET_EXCEEDED
+PASS [T-CAP-BUD-3] same budget with a 5 s timeout fits (estimate 50) -> 201
+PASS [T-CAP-UNAV-2] region eu: mock is in the wrong region and container-eu is not enabled -> 503 RUNTIME_UNAVAILABLE, nothing run
+PASS [T-CAP-UNAV-5] GPU capability with a command entrypoint -> 503 (gpu runtime not enabled); the command is never run
+PASS [T-CAP-CAN-1] running execution -> cancel -> cancelled; second cancel -> 409 EXECUTION_FINISHED
+PASS [T-CAP-CAN-2] cancelling a succeeded execution -> 409 EXECUTION_FINISHED
+PASS [T-CAP-CAN-3] terminal execution states cannot move back (trigger)
+PASS [T-CAP-XT-1] org B gets 404 for org A's project, analyze, private capability, execution, execute and cancel
+PASS [T-CAP-XT-2] org B's catalogue and project list contain nothing private from org A
+PASS [T-CAP-XT-3] a PUBLIC capability is usable by org B; the execution belongs to B and A cannot read it
+PASS [T-CAP-XT-4] idempotency keys are per tenant: the same key in two orgs gives two separate executions
+PASS [T-CAP-WH-1] webhook with no / wrong-secret / tampered-body signature -> 401 WEBHOOK_SIGNATURE_INVALID, no outbox event
+PASS [T-CAP-WH-2] correctly signed push -> 202, one outbox event per matching project, nothing analysed automatically
+PASS [T-CAP-OUT-1] outbox records project.registered, project.version_analyzed, execution.created, execution.cancelled
+PASS [T-CAP-AUD-1] audit_logs (existing table, reused) has project/execution actions and the hash chain still verifies
+PASS [T-CAP-LOG-1] server log has no tokens, webhook secret or execution input
+
+RESULT 53/53 passed, 0 failed
+== Capability layer, mock runtime disabled (NEXUS_DISABLE_MOCK_RUNTIME=1)
+PASS [T-CAP-UNAV-3] mock runtime switched off: compatible profile list is empty -> 503 RUNTIME_UNAVAILABLE, nothing run, no row
+PASS [T-CAP-UNAV-4] the refusal names every candidate and the reason it was dropped
+
+RESULT 2/2 passed, 0 failed
+== exit 0

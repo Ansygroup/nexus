@@ -1,0 +1,20 @@
+NC-SHA [valid_sha accepts anything] (capability) -> CAUGHT; targets ['T-CAP-SHA-1']; failing checks ['T-CAP-SHA-1']; E2E 52/53; unit 31 passed/2 failed
+NC-TRUST [trust policy returns no issues] (capability) -> CAUGHT; targets ['T-CAP-SEC-1', 'T-CAP-NET-1']; failing checks ['T-CAP-NET-1', 'T-CAP-SEC-1', 'T-CAP-SEC-2']; E2E 50/53; unit 32 passed/1 failed
+NC-MANIFEST [manifest validator returns no issues] (capability) -> CAUGHT; targets ['T-CAP-MAN-1']; failing checks ['T-CAP-MAN-1', 'T-CAP-MAN-2', 'T-CAP-MAN-3', 'T-CAP-WH-2']; E2E 49/53; unit 30 passed/3 failed
+NC-BUDGET [router skips the budget stage] (capability) -> CAUGHT; targets ['T-CAP-BUD-1', 'T-CAP-BUD-2']; failing checks ['T-CAP-BUD-1', 'T-CAP-BUD-2']; E2E 51/53; unit 32 passed/1 failed
+NC-REGION [router skips the region stage] (capability) -> CAUGHT; targets ['T-CAP-UNAV-2']; failing checks ['T-CAP-UNAV-2']; E2E 52/53; unit 32 passed/1 failed
+NC-AVAIL [router ignores availability (stub adapters must still refuse)] (capability) -> CAUGHT; targets ['T-CAP-UNAV-1', 'T-CAP-UNAV-2', 'T-CAP-UNAV-5']; failing checks ['T-CAP-UNAV-1', 'T-CAP-UNAV-2', 'T-CAP-UNAV-3', 'T-CAP-UNAV-4', 'T-CAP-UNAV-5']; E2E 50/53; unit 30 passed/3 failed
+NC-TENANT [org filter dropped from project/capability/execution lookups] (capability) -> CAUGHT; targets ['T-CAP-XT-1']; failing checks ['T-CAP-XT-1', 'T-CAP-XT-3']; E2E 51/53; unit 33 passed/0 failed
+NC-IDEM [execution idempotency replay disabled] (capability) -> CAUGHT; targets ['T-CAP-DUP-1']; failing checks ['T-CAP-DUP-1', 'T-CAP-DUP-2']; E2E 51/53; unit 33 passed/0 failed
+NC-WEBHOOK [webhook signature check always true] (capability) -> CAUGHT; targets ['T-CAP-WH-1']; failing checks ['T-CAP-WH-1', 'T-CAP-WH-2']; E2E 51/53; unit 32 passed/1 failed
+NC-INPUT [execution input not validated against input_schema] (capability) -> CAUGHT; targets ['T-CAP-EXE-3']; failing checks ['T-CAP-EXE-3']; E2E 52/53; unit 33 passed/0 failed
+NC-PRIVATE [private repositories accepted] (registry) -> CAUGHT; targets ['T-REG-4']; failing checks ['T-OUT-1', 'T-REG-4', 'T-REG-5']; E2E 28/31; unit 33 passed/0 failed
+NC-VERSION-UNIQUE [UNIQUE(project_id, commit_sha) dropped from project_versions] (registry) -> CAUGHT; targets ['T-VER-1', 'T-VER-2']; failing checks ['T-REG-1', 'T-REG-2', 'T-REG-3', 'T-REG-5', 'T-VER-1', 'T-VER-2']; E2E 4/8; unit 33 passed/0 failed
+NC-TENANT-QUERY [tenant query parameters silently accepted] (registry) -> CAUGHT; targets ['T-TEN-2']; failing checks ['T-TEN-2']; E2E 30/31; unit 33 passed/0 failed
+NC-TENANT-LIST [project listing not filtered by the caller's org] (registry) -> CAUGHT; targets ['T-TEN-1']; failing checks ['T-TEN-1']; E2E 30/31; unit 33 passed/0 failed
+NC-JOB-STATUS [analysis jobs created as running instead of queued] (registry) -> CAUGHT; targets ['T-REG-1', 'T-OUT-1']; failing checks ['T-OUT-1', 'T-REG-1']; E2E 29/31; unit 33 passed/0 failed
+NC-REG-SUBMIT [registration also submits to a runtime] (registry) -> CAUGHT; targets ['T-REG-NOEXEC-1']; failing checks ['T-REG-NOEXEC-1', 'T-REG-NOEXEC-2']; E2E 29/31; unit 33 passed/0 failed
+NC-EVIDENCE [level raise allowed without evidence (API check AND DB trigger removed)] (registry) -> CAUGHT; targets ['T-EVD-4', 'T-EVD-5']; failing checks ['T-EVD-4', 'T-EVD-5', 'T-EVD-8']; E2E 28/31; unit 33 passed/0 failed
+NC-EXEC-ISOLATION [executed evidence accepted from a non-isolated (mock) execution] (registry) -> CAUGHT; targets ['T-EVD-7']; failing checks ['T-EVD-7']; E2E 30/31; unit 33 passed/0 failed
+real binary rebuilt: rc=0
+NEGATIVE CONTROLS 18/18 caught

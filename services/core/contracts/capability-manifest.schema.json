@@ -1,0 +1,409 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://nexus.local/contracts/capability-manifest.schema.json",
+ "title": "NEXUS capability manifest v1",
+ "description": "Structural contract for the manifest a project version declares (ADR-016). The server validator src/manifest.rs is authoritative and additionally checks: commit_sha equals the analysed commit, capability keys are unique, vram_mb > 0 needs gpu true, and the trust policy (untrusted projects may not request secrets or open network; in round 1 nobody gets secrets or open network). Evidence levels (claimed/detected/tested/executed, ADR-020) are NOT manifest fields: a manifest cannot claim a level, and additionalProperties:false refuses any `evidence_level`. Every capability starts at `claimed`. Parity between this schema and the Rust validator is tested by contracts/manifest_parity_test.py and manifest::tests::schema_parity_cases.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "manifest_version",
+  "project",
+  "commit_sha",
+  "license",
+  "capabilities"
+ ],
+ "properties": {
+  "manifest_version": {
+   "enum": [
+    "1",
+    "1.1"
+   ]
+  },
+  "project": {
+   "type": "string",
+   "minLength": 1,
+   "maxLength": 63
+  },
+  "commit_sha": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{40}$"
+  },
+  "license": {
+   "type": "string",
+   "minLength": 1,
+   "description": "SPDX id; only MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MPL-2.0 can be listed publicly"
+  },
+  "capabilities": {
+   "type": "array",
+   "minItems": 1,
+   "maxItems": 50,
+   "items": {
+    "$ref": "#/$defs/capability"
+   }
+  }
+ },
+ "$defs": {
+  "capability": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "key",
+    "description",
+    "input_schema",
+    "output_schema",
+    "runtime",
+    "permissions",
+    "execution_policy",
+    "entrypoint"
+   ],
+   "properties": {
+    "key": {
+     "type": "string",
+     "maxLength": 64,
+     "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "description": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 500
+    },
+    "input_schema": {
+     "allOf": [
+      {
+       "$ref": "#/$defs/subschema"
+      },
+      {
+       "properties": {
+        "type": {
+         "const": "object"
+        }
+       }
+      }
+     ]
+    },
+    "output_schema": {
+     "allOf": [
+      {
+       "$ref": "#/$defs/subschema"
+      },
+      {
+       "properties": {
+        "type": {
+         "const": "object"
+        }
+       }
+      }
+     ]
+    },
+    "runtime": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "kinds",
+      "gpu",
+      "vram_mb",
+      "memory_mb",
+      "region"
+     ],
+     "properties": {
+      "kinds": {
+       "type": "array",
+       "minItems": 1,
+       "items": {
+        "enum": [
+         "mock",
+         "github_actions",
+         "container",
+         "gpu",
+         "local"
+        ]
+       }
+      },
+      "gpu": {
+       "type": "boolean"
+      },
+      "vram_mb": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 196608
+      },
+      "memory_mb": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 65536
+      },
+      "region": {
+       "type": "string",
+       "minLength": 1,
+       "maxLength": 16
+      }
+     }
+    },
+    "permissions": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "network",
+      "secrets",
+      "filesystem"
+     ],
+     "properties": {
+      "network": {
+       "enum": [
+        "none",
+        "egress_allowlist",
+        "open"
+       ]
+      },
+      "egress_allowlist": {
+       "type": "array",
+       "minItems": 1,
+       "maxItems": 20,
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^/*]+$"
+       }
+      },
+      "secrets": {
+       "type": "array",
+       "maxItems": 10,
+       "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+       },
+       "description": "secret NAMES, never values"
+      },
+      "filesystem": {
+       "enum": [
+        "none",
+        "read_only",
+        "scratch"
+       ]
+      }
+     },
+     "if": {
+      "properties": {
+       "network": {
+        "const": "egress_allowlist"
+       }
+      }
+     },
+     "then": {
+      "required": [
+       "egress_allowlist"
+      ]
+     }
+    },
+    "execution_policy": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "max_timeout_seconds",
+      "max_cost_micro",
+      "idempotent"
+     ],
+     "properties": {
+      "max_timeout_seconds": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 3600
+      },
+      "max_cost_micro": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 1000000000
+      },
+      "idempotent": {
+       "type": "boolean"
+      }
+     }
+    },
+    "entrypoint": {
+     "oneOf": [
+      {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "kind",
+        "handler"
+       ],
+       "properties": {
+        "kind": {
+         "const": "mock"
+        },
+        "handler": {
+         "enum": [
+          "word_count",
+          "sha256",
+          "uppercase",
+          "hold_until_cancel"
+         ]
+        }
+       }
+      },
+      {
+       "type": "object",
+       "additionalProperties": false,
+       "required": [
+        "kind",
+        "argv"
+       ],
+       "description": "recorded only; never executed in round 1",
+       "properties": {
+        "kind": {
+         "const": "command"
+        },
+        "argv": {
+         "type": "array",
+         "minItems": 1,
+         "items": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     ]
+    },
+    "setup": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "steps"
+     ],
+     "description": "v1.1 only. Commands the project's own CI runs, as data. Never executed on add or analysis.",
+     "properties": {
+      "steps": {
+       "type": "array",
+       "maxItems": 20,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "command",
+         "from"
+        ],
+        "properties": {
+         "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+         },
+         "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+         }
+        }
+       }
+      }
+     }
+    },
+    "io": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "input_mode",
+      "output_mode"
+     ],
+     "description": "v1.1 only. How input reaches and output leaves the entrypoint.",
+     "properties": {
+      "input_mode": {
+       "enum": [
+        "argv",
+        "stdin_json",
+        "file_json",
+        "http"
+       ]
+      },
+      "output_mode": {
+       "enum": [
+        "stdout_json",
+        "file_json",
+        "http"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "subschema": {
+   "description": "The JSON Schema subset NEXUS enforces at run time. Any other keyword is rejected so no constraint is silently ignored.",
+   "type": "object",
+   "required": [
+    "type"
+   ],
+   "propertyNames": {
+    "enum": [
+     "type",
+     "properties",
+     "required",
+     "additionalProperties",
+     "enum",
+     "minLength",
+     "maxLength",
+     "minimum",
+     "maximum",
+     "items",
+     "maxItems",
+     "description",
+     "title"
+    ]
+   },
+   "properties": {
+    "type": {
+     "enum": [
+      "object",
+      "string",
+      "integer",
+      "number",
+      "boolean",
+      "array"
+     ]
+    },
+    "properties": {
+     "type": "object",
+     "additionalProperties": {
+      "$ref": "#/$defs/subschema"
+     }
+    },
+    "items": {
+     "$ref": "#/$defs/subschema"
+    }
+   }
+  }
+ },
+ "if": {
+  "properties": {
+   "manifest_version": {
+    "const": "1"
+   }
+  },
+  "required": [
+   "manifest_version"
+  ]
+ },
+ "then": {
+  "properties": {
+   "capabilities": {
+    "items": {
+     "not": {
+      "anyOf": [
+       {
+        "required": [
+         "setup"
+        ]
+       },
+       {
+        "required": [
+         "io"
+        ]
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,186 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:26:36.182Z",
+  "project": {
+    "full_name": "Ansygroup/nexus",
+    "html_url": "https://github.com/Ansygroup/nexus",
+    "default_branch": "main",
+    "pinned_ref": "nexus/v02-registry",
+    "commit_sha": "46b867b807150117e8a2a2ffdc3335d635a8fa54",
+    "tree_sha": "e362ab6c9e341408f56327b7053a56da2d4e2b83",
+    "repo_id": 1477182747,
+    "stars": 0,
+    "archived": false,
+    "pushed_at": "2026-12-01T05:15:44Z"
+  },
+  "tree": {
+    "files": 102,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Rust",
+      "bytes": 239507
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 162217
+    },
+    {
+      "name": "Python",
+      "bytes": 32086
+    },
+    {
+      "name": "Shell",
+      "bytes": 12223
+    }
+  ],
+  "dependencies": {
+    "count": 15,
+    "ecosystems": [
+      "crates"
+    ],
+    "sample": [
+      "axum",
+      "tokio",
+      "sqlx",
+      "serde",
+      "serde_json",
+      "uuid",
+      "chrono",
+      "ed25519-dalek",
+      "rand",
+      "sha2",
+      "base64",
+      "hex"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Axum",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "services/core/Cargo.toml",
+          "blob_sha": "811243caf67ba0e6c117678abfd800cb8388ea8f",
+          "hint": "dependency: axum"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "blob_sha": "f4eb56f02e728614fdb097ac3b651ce74205e700"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/phase0/tests/a2a_card_test.py",
+          "blob_sha": "ee5d796fe69d6dca80c21c23856198e663f4be43"
+        },
+        {
+          "path": "docs/phase0/tests/schema_test.py",
+          "blob_sha": "93c3926e1c5ddbd1915a19511d847e590043b18f"
+        },
+        {
+          "path": "services/core/contracts/manifest_parity_test.py",
+          "blob_sha": "7b5c618802a62bd151e42fb9d70360b89a298285"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/phase0/03_openapi.yaml",
+          "blob_sha": "7b5d1d782369d5c20d1b93285347b8f0505db616"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "services/core/Cargo.toml",
+          "blob_sha": "811243caf67ba0e6c117678abfd800cb8388ea8f",
+          "hint": "dependency: axum"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e9a071cc0aa30d337e2223d24207f980d20e22d9"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e9a071cc0aa30d337e2223d24207f980d20e22d9"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": []
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": null,
+    "trust": "unknown",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 5,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 5,
+    "bytes_read": 22403,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

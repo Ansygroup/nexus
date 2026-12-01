@@ -1,0 +1,45 @@
+name: capability-run
+# Runs ONE capability of this repository at the exact pinned commit. No secrets are used.
+# Trigger: a push to a branch named cap/<execution-id> whose single commit (parent = the pinned SHA)
+# adds .nexus-run/request.json. Inputs are read from that file, never interpolated into a shell command.
+# (workflow_dispatch is not usable until this file is on the default branch; the push trigger works now.)
+on:
+  push:
+    branches: ['cap/**']
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: run capability
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # job-scoped, contents:read, used only for api.github.com rate limit
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/cap
+          CAP=$(jq -r '.capability' .nexus-run/request.json)
+          EXEC_ID=$(jq -r '.execution_id' .nexus-run/request.json)
+          case "$CAP" in
+            repo.analyze) ENTRY=services/analyzer/capability-entry.mjs ;;
+            manifest.draft) ENTRY=services/analyzer/capability-entry-draft.mjs ;;
+            *) echo "unknown capability"; exit 4 ;;
+          esac
+          jq -c '.input' .nexus-run/request.json > /tmp/cap/input.json
+          node "$ENTRY" /tmp/cap/input.json /tmp/cap/output.json
+          jq -n --arg e "$EXEC_ID" --arg c "$(git rev-parse HEAD^)" --arg h "$(git rev-parse HEAD)" '{execution_id:$e, pinned_commit_sha:$c, run_commit_sha:$h}' > /tmp/cap/meta.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: |
+            /tmp/cap/output.json
+            /tmp/cap/meta.json
+          retention-days: 3

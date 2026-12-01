@@ -1,0 +1,60 @@
+{
+ "manifest_version": "1",
+ "project": "brindle-crawler",
+ "commit_sha": "4f2c9a1e0b7d3c5a8e6f1029384756abcdef0123",
+ "license": "MIT",
+ "capabilities": [
+  {
+   "key": "web.fetch_any",
+   "description": "Fetches any URL on the internet.",
+   "input_schema": {
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+     }
+    }
+   },
+   "output_schema": {
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "properties": {
+     "text": {
+      "type": "string"
+     }
+    }
+   },
+   "runtime": {
+    "kinds": [
+     "mock"
+    ],
+    "gpu": false,
+    "vram_mb": 0,
+    "memory_mb": 128,
+    "region": "any"
+   },
+   "permissions": {
+    "network": "open",
+    "secrets": [],
+    "filesystem": "none"
+   },
+   "execution_policy": {
+    "max_timeout_seconds": 60,
+    "max_cost_micro": 5000,
+    "idempotent": true
+   },
+   "entrypoint": {
+    "kind": "mock",
+    "handler": "uppercase"
+   }
+  }
+ ]
+}

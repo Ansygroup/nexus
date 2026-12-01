@@ -1,0 +1,541 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:47.318Z",
+  "project": {
+    "full_name": "ComposioHQ/composio",
+    "html_url": "https://github.com/ComposioHQ/composio",
+    "default_branch": "next",
+    "pinned_ref": "next",
+    "commit_sha": "037871f72e7ee26b5abf80ff6ac77cd0ceff7497",
+    "tree_sha": "9510cb478334cadc3d623e26a8912de424734bed",
+    "repo_id": 762304524,
+    "stars": 31389,
+    "archived": false,
+    "pushed_at": "2026-12-01T06:38:41Z"
+  },
+  "tree": {
+    "files": 5030,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "TypeScript",
+      "bytes": 12392459
+    },
+    {
+      "name": "Python",
+      "bytes": 2766288
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 232410
+    },
+    {
+      "name": "Shell",
+      "bytes": 182480
+    }
+  ],
+  "dependencies": {
+    "count": 138,
+    "ecosystems": [
+      "npm",
+      "pypi"
+    ],
+    "sample": [
+      "@arethetypeswrong/cli",
+      "@ast-grep/cli",
+      "@changesets/apply-release-plan",
+      "@changesets/assemble-release-plan",
+      "@changesets/cli",
+      "@changesets/config",
+      "@changesets/read",
+      "@changesets/types",
+      "@composio/anthropic",
+      "@composio/core",
+      "@composio/openai",
+      "@effect/platform-bun"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Next.js",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/package.json",
+          "blob_sha": "70906fc8000c7842cd879fa2b1ae373e555b5bea",
+          "hint": "dependency: next"
+        }
+      ]
+    },
+    {
+      "name": "LangChain",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/package.json",
+          "blob_sha": "70906fc8000c7842cd879fa2b1ae373e555b5bea",
+          "hint": "dependency: @langchain/core"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "ts/e2e-tests/_utils/Dockerfile.cli",
+          "blob_sha": "7a74c1e7a76e066b703ec4a5749fc956311aa327"
+        },
+        {
+          "path": "ts/e2e-tests/_utils/Dockerfile.cli.dockerignore",
+          "blob_sha": "fbb1f4cadff09ac6f7f12ae0caa084f46626bbe0"
+        },
+        {
+          "path": "ts/e2e-tests/_utils/Dockerfile.install",
+          "blob_sha": "eb42445753b344ef6686688daf2d881041f81ae2"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/agent-substrate.yml",
+          "blob_sha": "3802ca0364842558e20f272736d484a1ab23d67b"
+        },
+        {
+          "path": ".github/workflows/apollo-contract-nightly.yml",
+          "blob_sha": "bb3d48a831cae72e493702c6118dc5fc8a8e8142"
+        },
+        {
+          "path": ".github/workflows/build-cli-binaries.yml",
+          "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/package.json",
+          "blob_sha": "70906fc8000c7842cd879fa2b1ae373e555b5bea"
+        },
+        {
+          "path": "package.json",
+          "blob_sha": "dbca0632e7893286a4678d1c24e5de6d5e622081"
+        },
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "230c3bc267e0a44f3172a0b705d7ebf4252aba1b"
+        },
+        {
+          "path": "python/package.json",
+          "blob_sha": "b828174448efe6d5ad0d650eeafc962b494f1a27"
+        },
+        {
+          "path": "python/providers/anthropic/pyproject.toml",
+          "blob_sha": "890a0ce091deb89e2ca08f451d8b2b37c2c42299"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/scripts/cli-release/update-changelog.test.ts",
+          "blob_sha": "d5be98a32178b090a276220517756272967f455f"
+        },
+        {
+          "path": ".github/workflows/py.test.yml",
+          "blob_sha": "b2a90c88d571a22fd8be405cffa8331a4b30c411"
+        },
+        {
+          "path": ".github/workflows/ts.test.yml",
+          "blob_sha": "067a1990756d15477bd20ef6a33460513d2d24c2"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "docs/lib/openapi-deprecated.ts",
+          "blob_sha": "96ab8af5a6f7134f2adc6d274463876ef23bbb07"
+        },
+        {
+          "path": "docs/lib/openapi-deref.ts",
+          "blob_sha": "68584d7c54aa33979c895abb82843925560a9116"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "docs/package.json",
+          "blob_sha": "70906fc8000c7842cd879fa2b1ae373e555b5bea",
+          "hint": "dependency: next"
+        }
+      ]
+    },
+    {
+      "kind": "skill_card",
+      "trust": "detected",
+      "note": "25 SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)",
+      "evidence": [
+        {
+          "path": ".agents/skills/bug-fixing/SKILL.md",
+          "blob_sha": "fb4f5ecd7f83d58348afe823b61524c8bc80b95a"
+        },
+        {
+          "path": ".agents/skills/cli-binary-size/SKILL.md",
+          "blob_sha": "e213c8e5250e98a9e89faa959ab4c560729ee9c0"
+        },
+        {
+          "path": ".agents/skills/cli-command/SKILL.md",
+          "blob_sha": "b56be17cf9bb8768c3c9e04b32367a9f2ab22735"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "13dc00a7fd0a42167ff1135a87cd04fbab5c99c1"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "13dc00a7fd0a42167ff1135a87cd04fbab5c99c1"
+        }
+      ]
+    },
+    {
+      "claim": "documents npm install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "13dc00a7fd0a42167ff1135a87cd04fbab5c99c1"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "npm_install_script",
+      "severity": "review",
+      "message": "package.json defines prepare; it would run on install, so NEXUS never installs it outside isolation",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "dbca0632e7893286a4678d1c24e5de6d5e622081",
+          "hint": "scripts.prepare"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: COMPOSIO_API_KEY,COMPOSIO_USER_API_KEY,SLACK_POD_DX_WEBHOOK_URL)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/apollo-contract-nightly.yml",
+          "blob_sha": "bb3d48a831cae72e493702c6118dc5fc8a8e8142"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/build-cli-binaries.yml",
+          "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: SDK_RELEASE_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/cli.changelog.yml",
+          "blob_sha": "ee5d1424fa76245d9c32133c3f64386732a09687"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: SLACK_RELEASE_WEBHOOK_URL)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/cli.install-e2e.yml",
+          "blob_sha": "666b53263520b99ae3d3e4fb000e3e2ab0c208d3"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN,SLACK_RELEASE_WEBHOOK_URL)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/cli.install-health-check.yml",
+          "blob_sha": "f1665ff58b42973436ac01d6325728c0941baec2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: COMPOSIO_DOCS_API_KEY,RELEASE_BOT_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/cli.update-toolkit-slugs.yml",
+          "blob_sha": "1b43922065f8493a0c4de74852a24ee98323337c"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: RELEASE_BOT_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/client.update.yml",
+          "blob_sha": "75fb8e9ea965b91d6dd489d06f551d9baad942fa"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: CONTEXT7_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/context7-check.yml",
+          "blob_sha": "59c8410dff1500273586665f79e3fe23b1b56911"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: COMPOSIO_ORG_API_KEY_FOR_CODING_AGENT_EVAL,DEEPSEEK_API_KEY,DOCS_EVAL_APP_ID,DOCS_EVAL_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-agent-eval.yml",
+          "blob_sha": "8d917c74ac62eab56320d74892998f4dfbb81603"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-check-links.yml",
+          "blob_sha": "1eff2699b38b51f1f4ca07d1c16c80a45adb4a98"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: RELEASE_BOT_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-kb-publish.yml",
+          "blob_sha": "a4afdebeffd5f9366ca74f96cfddc76b160650e3"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: OPENAI_API_KEY,RELEASE_BOT_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-rebuild-kb-semantic.yml",
+          "blob_sha": "559ca79bea68873849fa618e24283d3aeb022884"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: ALGOLIA_ADMIN_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docs-search-sync.yml",
+          "blob_sha": "84c06e460698adcc71ad8f20b23129d43273a8ce"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "61479ac154a8e5b534361973fdfa0cce3775de9d"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 3,
+    "detected": 9,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 40,
+    "bytes_read": 214041,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "http_adapter",
+    "reason": "web framework detected, no OpenAPI document (schemas unknown)",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": [
+    {
+      "command": "pnpm install --frozen-lockfile --ignore-scripts",
+      "source": {
+        "path": ".github/workflows/agent-substrate.yml",
+        "blob_sha": "3802ca0364842558e20f272736d484a1ab23d67b"
+      }
+    },
+    {
+      "command": "pnpm test:antislop",
+      "source": {
+        "path": ".github/workflows/agent-substrate.yml",
+        "blob_sha": "3802ca0364842558e20f272736d484a1ab23d67b"
+      }
+    },
+    {
+      "command": "pnpm typecheck:effect-rules",
+      "source": {
+        "path": ".github/workflows/agent-substrate.yml",
+        "blob_sha": "3802ca0364842558e20f272736d484a1ab23d67b"
+      }
+    },
+    {
+      "command": "pnpm lint:antislop",
+      "source": {
+        "path": ".github/workflows/agent-substrate.yml",
+        "blob_sha": "3802ca0364842558e20f272736d484a1ab23d67b"
+      }
+    },
+    {
+      "command": "pnpm install --frozen-lockfile",
+      "source": {
+        "path": ".github/workflows/agent-substrate.yml",
+        "blob_sha": "3802ca0364842558e20f272736d484a1ab23d67b"
+      }
+    },
+    {
+      "command": "pnpm install --frozen-lockfile --ignore-scripts",
+      "source": {
+        "path": ".github/workflows/apollo-contract-nightly.yml",
+        "blob_sha": "bb3d48a831cae72e493702c6118dc5fc8a8e8142"
+      }
+    },
+    {
+      "command": "pnpm install --frozen-lockfile",
+      "source": {
+        "path": ".github/workflows/build-cli-binaries.yml",
+        "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+      }
+    },
+    {
+      "command": "pnpm build:packages",
+      "source": {
+        "path": ".github/workflows/build-cli-binaries.yml",
+        "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+      }
+    },
+    {
+      "command": "pnpm build:binary:cross --target ${{ matrix.target }}",
+      "source": {
+        "path": ".github/workflows/build-cli-binaries.yml",
+        "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+      }
+    },
+    {
+      "command": "pnpm build:binary:package",
+      "source": {
+        "path": ".github/workflows/build-cli-binaries.yml",
+        "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+      }
+    },
+    {
+      "command": "pnpm install --frozen-lockfile",
+      "source": {
+        "path": ".github/workflows/build-cli-binaries.yml",
+        "blob_sha": "6bf0c9c83a4b4498f33cf66e18cea3cec0c60d1c"
+      }
+    },
+    {
+      "command": "pnpm install --frozen-lockfile",
+      "source": {
+        "path": ".github/workflows/cli.install-e2e.yml",
+        "blob_sha": "666b53263520b99ae3d3e4fb000e3e2ab0c208d3"
+      }
+    }
+  ]
+}

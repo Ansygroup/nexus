@@ -1,0 +1,435 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:26:14.630Z",
+  "project": {
+    "full_name": "modelcontextprotocol/servers",
+    "html_url": "https://github.com/modelcontextprotocol/servers",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+    "tree_sha": "f52410a2cb3c08e9655f9dd02be7ee1407f9af03",
+    "repo_id": 890668799,
+    "stars": 92404,
+    "archived": false,
+    "pushed_at": "2026-11-30T11:38:29Z"
+  },
+  "tree": {
+    "files": 468,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "TypeScript",
+      "bytes": 1790835
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 1167283
+    },
+    {
+      "name": "Python",
+      "bytes": 868665
+    }
+  ],
+  "dependencies": {
+    "count": 63,
+    "ecosystems": [
+      "npm",
+      "pypi"
+    ],
+    "sample": [
+      "@modelcontextprotocol/server-everything",
+      "@modelcontextprotocol/server-filesystem",
+      "@modelcontextprotocol/server-memory",
+      "@modelcontextprotocol/server-sequential-thinking",
+      "@changesets/changelog-github",
+      "@changesets/cli",
+      "@eslint/js",
+      "@modelcontextprotocol/client",
+      "eslint",
+      "globals",
+      "mcp-server-diff",
+      "prettier"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Express",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/everything/package.json",
+          "blob_sha": "609c624687f22e8114d10eb39f100eb968c4b50d",
+          "hint": "dependency: express"
+        }
+      ]
+    },
+    {
+      "name": "Click/Typer CLI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/git/pyproject.toml",
+          "blob_sha": "cb7e7b4b76fc147b6ca632d98248b9d47369d255",
+          "hint": "dependency: click"
+        }
+      ]
+    },
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/git/pyproject.toml",
+          "blob_sha": "cb7e7b4b76fc147b6ca632d98248b9d47369d255",
+          "hint": "dependency: mcp"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/everything/Dockerfile",
+          "blob_sha": "76c9ec74a8f2d3714c9fc0ff4b1bcfe5b0d197c4"
+        },
+        {
+          "path": "src/everything/Dockerfile.dockerignore",
+          "blob_sha": "fc25d627495e5c4b1db944f4f1d6b024940e70e2"
+        },
+        {
+          "path": "src/fetch/Dockerfile",
+          "blob_sha": "133b60dacf729b8ecf6cf51a9887a660f15eccea"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dco.yml",
+          "blob_sha": "5e73d413b7b78d832f31194fcf339a0947883217"
+        },
+        {
+          "path": ".github/workflows/dependabot-alerts.yml",
+          "blob_sha": "4f1371765dac5a2968f397bba4fc5a1cf928674c"
+        },
+        {
+          "path": ".github/workflows/dependency-refresh.yml",
+          "blob_sha": "84f1f9cdad2e8ca3eea957466ef957a2b9ff04b3"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "b0e081e0b9862a4b65abad9b5bee9970166667af"
+        },
+        {
+          "path": "src/everything/package.json",
+          "blob_sha": "609c624687f22e8114d10eb39f100eb968c4b50d"
+        },
+        {
+          "path": "src/fetch/pyproject.toml",
+          "blob_sha": "2ca92809d6d6e33dfee19c531cae4e4814affcb7"
+        },
+        {
+          "path": "src/filesystem/package.json",
+          "blob_sha": "21ba5524d5ee4b9f13ab6bfcbc87eeaea0470abb"
+        },
+        {
+          "path": "src/git/pyproject.toml",
+          "blob_sha": "cb7e7b4b76fc147b6ca632d98248b9d47369d255"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "scripts/coverage-py.test.mjs",
+          "blob_sha": "2307575ba5b9d42f15d6fbf7e1d7e732395a9f7b"
+        },
+        {
+          "path": "scripts/dependabot-alerts.test.mjs",
+          "blob_sha": "e48cf457ee1e123ec00286ce305cc45b08bd4848"
+        },
+        {
+          "path": "scripts/dependency-refresh.test.mjs",
+          "blob_sha": "24721b088e02c9d5018191ba43b54c632bed76cc"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "src/everything/package.json",
+          "blob_sha": "609c624687f22e8114d10eb39f100eb968c4b50d",
+          "hint": "dependency: express"
+        }
+      ]
+    },
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "src/git/pyproject.toml",
+          "blob_sha": "cb7e7b4b76fc147b6ca632d98248b9d47369d255",
+          "hint": "dependency: mcp"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "93219eea1b689f9214fd79876946042635ee7ab8"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "93219eea1b689f9214fd79876946042635ee7ab8"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dco.yml",
+          "blob_sha": "5e73d413b7b78d832f31194fcf339a0947883217"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dependabot-alerts.yml",
+          "blob_sha": "4f1371765dac5a2968f397bba4fc5a1cf928674c"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dependency-refresh.yml",
+          "blob_sha": "84f1f9cdad2e8ca3eea957466ef957a2b9ff04b3"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/main-source.yml",
+          "blob_sha": "d1da81dd27849274499d2d488a66fcab96d61abf"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/mcp-interface-diff.yml",
+          "blob_sha": "e8ca5936e72c381e15d12fb34614a32ba5dc0058"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/mcp-interface-diff.yml",
+          "blob_sha": "e8ca5936e72c381e15d12fb34614a32ba5dc0058"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/prepare-python-release.yml",
+          "blob_sha": "78dbb4e873414f3f27c1fa4562a323df6f7811bf"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/python.yml",
+          "blob_sha": "219e515924c33ab4b888ed57a0177495955f5537"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN,ANTHROPIC_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/sdk-watch.yml",
+          "blob_sha": "35ba0dc6eb720605d2598ffc301ea235bc945ef2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/typescript.yml",
+          "blob_sha": "d3fbcd13311afb84d091a731658241c9aa1d55c7"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/version-packages.yml",
+          "blob_sha": "4805685692c4e2beb0e232590390e2b1170221ad"
+        }
+      ]
+    },
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/everything/Dockerfile.dockerignore",
+          "blob_sha": "fc25d627495e5c4b1db944f4f1d6b024940e70e2"
+        }
+      ]
+    },
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/filesystem/Dockerfile.dockerignore",
+          "blob_sha": "c7a1d649c0cdbbbc68d90b715a4b5f356030ed72"
+        }
+      ]
+    },
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/memory/Dockerfile.dockerignore",
+          "blob_sha": "f67194e0cfe4218a27a49b06037dcf1728d50659"
+        }
+      ]
+    },
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "LICENSE",
+          "blob_sha": "4a93985763241755401a10678395303de4e720ba"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "4a93985763241755401a10678395303de4e720ba"
+    },
+    "trust": "detected",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 9,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 40,
+    "bytes_read": 312677,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

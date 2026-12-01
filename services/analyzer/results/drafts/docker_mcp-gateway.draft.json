@@ -1,0 +1,107 @@
+{
+  "manifest": {
+    "manifest_version": "1",
+    "project": "mcp-gateway",
+    "commit_sha": "4b5180c5ba8e1b456c53b36b7f90f17964131a16",
+    "license": "MIT",
+    "capabilities": [
+      {
+        "key": "cli.run",
+        "description": "Runs the command line tool (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "mcp-gateway"
+          ]
+        }
+      }
+    ]
+  },
+  "sidecar": {
+    "source_report": {
+      "full_name": "docker/mcp-gateway",
+      "commit_sha": "4b5180c5ba8e1b456c53b36b7f90f17964131a16",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "cli_harness",
+      "reason": "CLI entry point detected",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "make lint-${{ matrix.platform }}",
+          "from": ".github/workflows/ci.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "make test",
+          "from": ".github/workflows/ci.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "make docker-mcp-${{ matrix.platform }}",
+          "from": ".github/workflows/ci.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "make lint",
+          "from": ".github/workflows/main.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "make test",
+          "from": ".github/workflows/main.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "make docker-mcp-cross",
+          "from": ".github/workflows/main.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "make push-mcp-gateway",
+          "from": ".github/workflows/main.yml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": [
+      "cli.run: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted"
+    ]
+  },
+  "reason": null
+}

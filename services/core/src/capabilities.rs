@@ -1,0 +1,418 @@
+//! Capability layer handlers (ADR-016..018): project registry, analysis (static manifest validation of local
+//! fixtures or a caller-supplied manifest; never a repository fetch), capability catalogue, executions on the
+//! mock runtime, and the push webhook (records an outbox event only).
+use crate::auth::{self, AppState};
+use crate::db::{self, idem_begin, idem_finish, idem_key};
+use crate::error::{ApiError, ApiResult};
+use crate::manifest;
+use crate::registry::{idem_tx, jbody, reply, s, S};
+use crate::runtime::{self, JobSpec, Profile, Requirements, RunStatus};
+use axum::body::Bytes;
+use axum::extract::{Path, Query};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::Response;
+use serde_json::{json, Value};
+use sqlx::Row;
+use std::collections::HashMap;
+use uuid::Uuid;
+
+async fn outbox(tx: &mut db::Tx<'_>, org: Option<Uuid>, agg_type: &str, agg_id: &str, event: &str, payload: Value) -> ApiResult<()> {
+    sqlx::query("INSERT INTO outbox_events(org_id, aggregate_type, aggregate_id, event_type, payload) VALUES ($1,$2,$3,$4,$5)")
+        .bind(org).bind(agg_type).bind(agg_id).bind(event).bind(payload).execute(&mut **tx).await?;
+    Ok(())
+}
+
+fn caller_actor(c: &auth::Caller) -> (&'static str, String) {
+    match c { auth::Caller::Agent(a) => ("agent", a.agent_id.to_string()), auth::Caller::Org(o) => ("human", format!("org:{}", o)) }
+}
+
+fn project_json(r: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "id": r.get::<Uuid,_>("id"), "name": r.get::<String,_>("name"),
+        "source": {"kind": r.get::<String,_>("source_kind"), "repo": r.get::<Option<String>,_>("repo"), "fixture": r.get::<Option<String>,_>("fixture"), "commit_sha": r.get::<String,_>("commit_sha")},
+        "trust_level": r.get::<String,_>("trust_level"), "status": r.get::<String,_>("status"),
+        "provider": r.get::<Option<String>,_>("provider"), "owner": r.get::<Option<String>,_>("repo_owner"), "repository": r.get::<Option<String>,_>("repo_name"),
+        "visibility": r.get::<Option<String>,_>("repo_visibility"), "tracked_branch": r.get::<Option<String>,_>("tracked_branch"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>,_>("created_at"),
+    })
+}
+
+// ---------------------------------------------------------------- projects
+pub async fn create_project(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let b = jbody(&body)?;
+    let name = s(&b, "name")?;
+    let src = &b["source"];
+    let kind = src["kind"].as_str().unwrap_or("");
+    let sha = src["commit_sha"].as_str().unwrap_or("");
+    if !manifest::valid_sha(sha) {
+        return Err(ApiError::unprocessable("INVALID_COMMIT_SHA", "source.commit_sha must be a full 40-character lowercase hex commit id (no short ids, branches or tags)"));
+    }
+    let (repo, fixture) = match kind {
+        "github" => (Some(src["repo"].as_str().ok_or_else(|| ApiError::bad("MISSING_FIELD", "source.repo (owner/name) is required"))?.to_string()), None),
+        "local_fixture" => {
+            let f = src["fixture"].as_str().unwrap_or("");
+            if f.is_empty() || f.contains('/') || f.contains("..") || !f.ends_with(".json") {
+                return Err(ApiError::bad("BAD_FIELD", "source.fixture must be a plain file name like `word_tools.json`"));
+            }
+            (None, Some(f.to_string()))
+        }
+        _ => return Err(ApiError::bad("BAD_FIELD", "source.kind must be github or local_fixture")),
+    };
+    let (atype, aid) = caller_actor(&caller);
+    idem_tx!(st, org, h, uri, body, |tx| {
+        let r = sqlx::query("INSERT INTO projects(org_id, name, source_kind, repo, fixture, commit_sha) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *")
+            .bind(org).bind(&name).bind(kind).bind(&repo).bind(&fixture).bind(sha).fetch_one(&mut *tx).await
+            .map_err(|e| match &e { sqlx::Error::Database(d) if d.message().contains("duplicate") => ApiError::conflict("DUPLICATE", "a project with this name exists"),
+                                     sqlx::Error::Database(_) => ApiError::bad("BAD_FIELD", "name must be 2-63 chars [a-z0-9._-]; repo must be owner/name"), _ => e.into() })?;
+        let id: Uuid = r.get("id");
+        db::audit(&mut tx, Some(org), atype, &aid, "project.register", &id.to_string(), json!({"name": name, "kind": kind, "commit_sha": sha})).await?;
+        outbox(&mut tx, Some(org), "project", &id.to_string(), "project.registered", json!({"commit_sha": sha})).await?;
+        (StatusCode::CREATED, project_json(&r))
+    })
+}
+
+/// Tenant-scoped: the org comes from the caller's credentials. Any tenant-like query parameter is refused, never
+/// honoured (v0.2, ADR-019). Optional filter: `?provider=github`.
+pub async fn list_projects(st: S, Query(q): Query<HashMap<String, String>>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    if let Some(k) = q.keys().find(|k| !matches!(k.as_str(), "provider")) {
+        let tenantish = matches!(k.to_lowercase().as_str(), "org" | "org_id" | "orgid" | "tenant" | "tenant_id" | "tenantid" | "organization" | "organization_id");
+        return Err(ApiError::bad(if tenantish { "TENANT_PARAM_REJECTED" } else { "UNKNOWN_QUERY_PARAM" },
+            if tenantish { "the tenant comes from your credentials; tenant query parameters are refused" } else { "unknown query parameter" }));
+    }
+    let rows = sqlx::query("SELECT * FROM projects WHERE org_id=$1 AND ($2::text IS NULL OR provider=$2) ORDER BY created_at")
+        .bind(org).bind(q.get("provider")).fetch_all(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!({"items": rows.iter().map(project_json).collect::<Vec<_>>()})))
+}
+
+pub async fn get_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    let r = sqlx::query("SELECT * FROM projects WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let mut out = project_json(&r);
+    let v = sqlx::query("SELECT id, commit_sha, manifest_sha256, created_at, resolved_ref FROM project_versions WHERE project_id=$1 ORDER BY created_at").bind(id).fetch_all(&st.pool).await?;
+    out["versions"] = json!(v.iter().map(|r| json!({"id": r.get::<Uuid,_>(0), "commit_sha": r.get::<String,_>(1), "manifest_sha256": r.get::<Option<String>,_>(2), "created_at": r.get::<chrono::DateTime<chrono::Utc>,_>(3), "resolved_ref": r.get::<Option<String>,_>(4)})).collect::<Vec<_>>());
+    Ok(reply(StatusCode::OK, out))
+}
+
+/// Root only: mark a project `reviewed` (stand-in for a human review step).
+pub async fn sandbox_trust(st: S, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let mut tx = st.pool.begin().await?;
+    let r = sqlx::query("UPDATE projects SET trust_level='reviewed' WHERE id=$1 RETURNING org_id").bind(id).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+    db::audit(&mut tx, Some(r.get("org_id")), "system", "sandbox-root", "project.trust_reviewed", &id.to_string(), json!({})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::OK, json!({"id": id, "trust_level": "reviewed"})))
+}
+
+fn analysis_rejected(issues: &[manifest::Issue], code: &'static str) -> (StatusCode, Value) {
+    (StatusCode::UNPROCESSABLE_ENTITY, json!({
+        "type": format!("https://nexus.local/problems/{}", code.to_lowercase()), "title": code, "status": 422, "code": code,
+        "detail": format!("{} problem(s) in the manifest", issues.len()),
+        "issues": issues.iter().map(|i| i.to_json()).collect::<Vec<_>>(),
+    }))
+}
+
+pub async fn analyze_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let b = jbody(&body)?;
+    let p = sqlx::query("SELECT * FROM projects WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let sha = match b.get("commit_sha").and_then(|v| v.as_str()) {
+        Some(x) => x.to_string(),
+        None => p.get::<String, _>("commit_sha"),
+    };
+    if !manifest::valid_sha(&sha) {
+        return Err(ApiError::unprocessable("INVALID_COMMIT_SHA", "commit_sha must be a full 40-character lowercase hex commit id"));
+    }
+    let trust: String = p.get("trust_level");
+    let visibility = b.get("visibility").and_then(|v| v.as_str()).unwrap_or("private").to_string();
+    if visibility != "private" && visibility != "public" {
+        return Err(ApiError::bad("BAD_FIELD", "visibility must be private or public"));
+    }
+    // Source of the manifest: a local fixture file, or a manifest the caller supplies. Never a fetch.
+    let (man, source_note) = match (p.get::<String, _>("source_kind").as_str(), b.get("manifest")) {
+        (_, Some(inline)) => (inline.clone(), "manifest supplied by the caller (not fetched)"),
+        ("local_fixture", None) => {
+            let f: String = p.get::<Option<String>, _>("fixture").unwrap_or_default();
+            let path = std::path::Path::new(&st.fixture_dir).join(&f);
+            let text = std::fs::read_to_string(&path).map_err(|_| ApiError::unprocessable("FIXTURE_NOT_FOUND", "fixture file not found in the local fixture directory"))?;
+            (serde_json::from_str::<Value>(&text).map_err(|_| ApiError::unprocessable("INVALID_MANIFEST", "fixture is not valid JSON"))?, "local fixture file")
+        }
+        _ => return Err(ApiError::unprocessable("SOURCE_FETCH_DISABLED", "fetching repositories is disabled in this round; supply `manifest` in the request body")),
+    };
+    let (atype, aid) = caller_actor(&caller);
+    idem_tx!(st, org, h, uri, body, |tx| {
+        let issues = manifest::validate_manifest(&man, &sha);
+        let trust_iss = if issues.is_empty() { manifest::trust_issues(&man, &trust) } else { vec![] };
+        let lic_ok = manifest::license_permissive(&man);
+        if !issues.is_empty() || !trust_iss.is_empty() || (visibility == "public" && !lic_ok) {
+            let (code, all) = if !issues.is_empty() {
+                ("INVALID_MANIFEST", issues)
+            } else if !trust_iss.is_empty() {
+                (if trust_iss.iter().any(|i| i.code.contains("secrets")) { "POLICY_SECRETS_DENIED" } else { "POLICY_NETWORK_DENIED" }, trust_iss)
+            } else {
+                ("LICENSE_NOT_PUBLISHABLE", vec![manifest::Issue { path: "/license".into(), code: "license_not_permissive", message: "only permissive licences can be listed publicly in round 1".into() }])
+            };
+            sqlx::query("UPDATE projects SET status='rejected' WHERE id=$1").bind(id).execute(&mut *tx).await?;
+            db::audit(&mut tx, Some(org), atype, &aid, "project.analyze_rejected", &id.to_string(), json!({"code": code, "commit_sha": sha, "issues": all.len()})).await?;
+            analysis_rejected(&all, code)
+        } else {
+            // v0.2: a version may already exist from a branch resolve (manifest NULL); attach once. Analysed = immutable.
+            let existing = sqlx::query("SELECT id, manifest IS NOT NULL AS analysed FROM project_versions WHERE project_id=$1 AND commit_sha=$2").bind(id).bind(&sha).fetch_optional(&mut *tx).await?;
+            if existing.as_ref().map(|r| r.get::<bool, _>("analysed")).unwrap_or(false) {
+                return Err(ApiError::conflict("VERSION_EXISTS", "this commit is already analysed; versions are immutable"));
+            }
+            let resolved_vid: Option<Uuid> = existing.map(|r| r.get("id"));
+            let msha = crate::canon::sha256_hex(&crate::canon::canonical(&man));
+            let mut warnings = vec![];
+            if !lic_ok { warnings.push(json!({"code": "license_not_permissive", "message": "kept private; not listable publicly"})); }
+            let analysis = json!({"method": "static manifest validation only", "source": source_note, "license": man["license"], "warnings": warnings,
+                                  "not_done": ["no repository fetch", "no dependency scan", "no code execution"]});
+            let vid: Uuid = match resolved_vid {
+                Some(v) => sqlx::query("UPDATE project_versions SET manifest=$2, manifest_sha256=$3, analysis=$4 WHERE id=$1 RETURNING id")
+                    .bind(v).bind(&man).bind(&msha).bind(&analysis).fetch_one(&mut *tx).await?.get("id"),
+                None => sqlx::query("INSERT INTO project_versions(project_id, commit_sha, manifest, manifest_sha256, analysis) VALUES ($1,$2,$3,$4,$5) RETURNING id")
+                    .bind(id).bind(&sha).bind(&man).bind(&msha).bind(&analysis).fetch_one(&mut *tx).await?.get("id"),
+            };
+            let mut caps = vec![];
+            for c in man["capabilities"].as_array().unwrap() {
+                let cid: Uuid = sqlx::query("INSERT INTO capabilities(project_version_id, org_id, key, description, input_schema, output_schema, runtime_requirements, permissions, execution_policy, entrypoint, visibility) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id")
+                    .bind(vid).bind(org).bind(c["key"].as_str()).bind(c["description"].as_str()).bind(&c["input_schema"]).bind(&c["output_schema"])
+                    .bind(&c["runtime"]).bind(&c["permissions"]).bind(&c["execution_policy"]).bind(&c["entrypoint"]).bind(&visibility)
+                    .fetch_one(&mut *tx).await?.get("id");
+                caps.push(json!({"id": cid, "key": c["key"]}));
+            }
+            sqlx::query("UPDATE projects SET status='analyzed' WHERE id=$1").bind(id).execute(&mut *tx).await?;
+            db::audit(&mut tx, Some(org), atype, &aid, "project.analyzed", &id.to_string(), json!({"version_id": vid, "commit_sha": sha, "capabilities": caps.len()})).await?;
+            outbox(&mut tx, Some(org), "project_version", &vid.to_string(), "project.version_analyzed", json!({"project_id": id, "commit_sha": sha})).await?;
+            (StatusCode::CREATED, json!({"project_id": id, "version_id": vid, "commit_sha": sha, "manifest_sha256": msha, "analysis": analysis, "capabilities": caps, "visibility": visibility}))
+        }
+    })
+}
+
+// ---------------------------------------------------------------- capabilities
+const CAP_SELECT: &str = "SELECT c.*, v.commit_sha, p.name AS project_name, p.trust_level, p.id AS project_id FROM capabilities c \
+    JOIN project_versions v ON v.id=c.project_version_id JOIN projects p ON p.id=v.project_id";
+
+fn cap_json(r: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "id": r.get::<Uuid,_>("id"), "key": r.get::<String,_>("key"), "description": r.get::<String,_>("description"),
+        "project": {"id": r.get::<Uuid,_>("project_id"), "name": r.get::<String,_>("project_name"), "trust_level": r.get::<String,_>("trust_level")},
+        "project_version_id": r.get::<Uuid,_>("project_version_id"), "commit_sha": r.get::<String,_>("commit_sha"),
+        "input_schema": r.get::<Value,_>("input_schema"), "output_schema": r.get::<Value,_>("output_schema"),
+        "runtime_requirements": r.get::<Value,_>("runtime_requirements"), "permissions": r.get::<Value,_>("permissions"),
+        "execution_policy": r.get::<Value,_>("execution_policy"), "visibility": r.get::<String,_>("visibility"), "status": r.get::<String,_>("status"),
+        // ADR-020: only `executed` (ran in an isolated runtime, with stored evidence) is shown as runnable.
+        "evidence_level": r.get::<String,_>("evidence_level"), "runnable": r.get::<String,_>("evidence_level") == "executed",
+    })
+}
+
+pub async fn list_capabilities(st: S, Query(q): Query<HashMap<String, String>>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    let key = q.get("key").cloned();
+    let rows = sqlx::query(&format!("{} WHERE c.status='active' AND (c.org_id=$1 OR c.visibility='public') AND ($2::text IS NULL OR c.key=$2) ORDER BY c.key, c.created_at", CAP_SELECT))
+        .bind(org).bind(key).fetch_all(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!({"items": rows.iter().map(cap_json).collect::<Vec<_>>()})))
+}
+
+async fn visible_cap(st: &AppState, id: Uuid, org: Uuid) -> ApiResult<sqlx::postgres::PgRow> {
+    sqlx::query(&format!("{} WHERE c.id=$1 AND (c.org_id=$2 OR c.visibility='public')", CAP_SELECT))
+        .bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)
+}
+
+pub async fn get_capability(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    let r = visible_cap(&st, id, org).await?;
+    Ok(reply(StatusCode::OK, cap_json(&r)))
+}
+
+// ---------------------------------------------------------------- executions
+async fn profiles(st: &AppState) -> ApiResult<Vec<Profile>> {
+    let rows = sqlx::query("SELECT * FROM runtime_profiles ORDER BY name").fetch_all(&st.pool).await?;
+    Ok(rows.iter().map(|r| Profile {
+        id: r.get("id"), name: r.get("name"), adapter: r.get("adapter"), region: r.get("region"), gpu: r.get("gpu"),
+        vram_mb: r.get::<i32, _>("vram_mb") as i64, memory_mb: r.get::<i32, _>("memory_mb") as i64,
+        max_timeout_seconds: r.get::<i32, _>("max_timeout_seconds") as i64, network: r.get("network"),
+        cost_micro_per_second: r.get("cost_micro_per_second"), enabled: r.get("enabled"),
+    }).collect())
+}
+
+fn exec_json(r: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "execution_id": r.get::<Uuid,_>("id"), "capability_id": r.get::<Uuid,_>("capability_id"), "status": r.get::<String,_>("status"),
+        "runtime": r.get::<Option<String>,_>("adapter"), "input": r.get::<Value,_>("input"), "timeout_seconds": r.get::<i32,_>("timeout_seconds"),
+        "result": r.get::<Option<Value>,_>("result"), "error": r.get::<Option<Value>,_>("error"), "usage": r.get::<Option<Value>,_>("usage"),
+        "estimated_cost_micro": r.get::<i64,_>("estimated_cost_micro"), "routing": r.get::<Value,_>("routing"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>,_>("created_at"), "updated_at": r.get::<chrono::DateTime<chrono::Utc>,_>("updated_at"),
+        "note": "metered in sandbox micro-credits for routing only; nothing is posted to the ledger in this round",
+    })
+}
+
+pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let b = jbody(&body)?;
+    let cap = visible_cap(&st, cap_id, org).await?;
+    if cap.get::<String, _>("status") != "active" { return Err(ApiError::conflict("CAPABILITY_RETIRED", "capability is retired")); }
+    let input = b.get("input").cloned().unwrap_or(json!({}));
+    let errs = manifest::validate_value(&cap.get::<Value, _>("input_schema"), &input);
+    if !errs.is_empty() {
+        return Err(ApiError::unprocessable("INPUT_SCHEMA_MISMATCH", errs.join("; ")));
+    }
+    let policy: Value = cap.get("execution_policy");
+    let perms: Value = cap.get("permissions");
+    let rt: Value = cap.get("runtime_requirements");
+    // Defence in depth: the trust policy is re-checked at execution time, not only at analysis.
+    let trust: String = cap.get("trust_level");
+    let wrapped = json!({"capabilities": [{"permissions": perms}]});
+    if let Some(i) = manifest::trust_issues(&wrapped, &trust).first() {
+        return Err(ApiError::forbidden(if i.code.contains("secrets") { "POLICY_SECRETS_DENIED" } else { "POLICY_NETWORK_DENIED" }, i.message.clone()));
+    }
+    let max_t = policy["max_timeout_seconds"].as_i64().unwrap_or(60);
+    let timeout = b.get("timeout_seconds").map(|v| v.as_i64().filter(|t| *t >= 1).ok_or_else(|| ApiError::bad("BAD_FIELD", "timeout_seconds must be a positive integer"))).transpose()?.unwrap_or(max_t);
+    if timeout > max_t {
+        return Err(ApiError::bad("TIMEOUT_ABOVE_POLICY", format!("timeout_seconds above the capability's max of {}", max_t)));
+    }
+    let mut budget = policy["max_cost_micro"].as_i64().unwrap_or(0);
+    if let Some(v) = b.get("max_cost_micro") {
+        budget = budget.min(v.as_i64().filter(|x| *x >= 0).ok_or_else(|| ApiError::bad("BAD_FIELD", "max_cost_micro must be a non-negative integer"))?);
+    }
+    if let Some(r) = sqlx::query("SELECT per_task_max_micro FROM budget_policies WHERE org_id=$1 AND agent_id IS NULL AND active ORDER BY created_at DESC LIMIT 1").bind(org).fetch_optional(&st.pool).await? {
+        budget = budget.min(r.get::<i64, _>(0));
+    }
+    let req = Requirements {
+        kinds: rt["kinds"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        gpu: rt["gpu"].as_bool().unwrap_or(false), vram_mb: rt["vram_mb"].as_i64().unwrap_or(0), memory_mb: rt["memory_mb"].as_i64().unwrap_or(0),
+        region: b.get("region").and_then(|v| v.as_str()).map(String::from).unwrap_or_else(|| rt["region"].as_str().unwrap_or("any").to_string()),
+        network: perms["network"].as_str().unwrap_or("none").to_string(), timeout_seconds: timeout, budget_micro: budget,
+    };
+    if req.region != "any" && rt["region"].as_str().map(|r| r != "any" && r != req.region).unwrap_or(false) {
+        return Err(ApiError::bad("REGION_CONFLICT", "requested region conflicts with the capability's region requirement"));
+    }
+    let profs = profiles(&st).await?;
+    let reg = &st.runtimes;
+    let decision = runtime::route(&req, &profs, &|k| reg.get(k).map(|a| a.enabled()).unwrap_or(false));
+    let key = idem_key(&h)?;
+    let (atype, aid) = caller_actor(&caller);
+    let mut tx = st.pool.begin().await?;
+    if let Some((c, v)) = idem_begin(&mut tx, org, &key, "POST", uri.path(), &body).await? {
+        tx.commit().await?;
+        return Ok(reply(c, v));
+    }
+    if let Some(code) = decision.failure_code() {
+        // Not stored under the key: a later retry is routed again (a runtime may have become available).
+        let mut e = ApiError::new(if code == "BUDGET_EXCEEDED" { StatusCode::FORBIDDEN } else { StatusCode::SERVICE_UNAVAILABLE }, code,
+            if code == "BUDGET_EXCEEDED" { "no suitable runtime fits the budget" } else { "no enabled runtime meets this capability's requirements; nothing was run" });
+        e.detail = format!("{} | routing: {}", e.detail, decision.to_json());
+        return Err(e);
+    }
+    let chosen = decision.chosen.clone().unwrap();
+    let eid = Uuid::new_v4();
+    sqlx::query("INSERT INTO executions(id, org_id, capability_id, runtime_profile_id, adapter, idempotency_key, request_hash, input, timeout_seconds, status, estimated_cost_micro, routing) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)")
+        .bind(eid).bind(org).bind(cap_id).bind(chosen.profile.id).bind(&chosen.profile.adapter).bind(&key).bind(crate::canon::sha256_hex(&body))
+        .bind(&input).bind(timeout as i32).bind(chosen.estimated_cost_micro).bind(decision.to_json()).execute(&mut *tx).await?;
+    let adapter = reg.get(&chosen.profile.adapter).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE", "adapter missing"))?;
+    let job = JobSpec { execution_id: eid, capability_key: cap.get("key"), entrypoint: cap.get("entrypoint"), input: input.clone(), output_schema: cap.get("output_schema"), timeout_seconds: timeout };
+    adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    st.runtimes.count_submit();
+    let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    let res = adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    let row = sqlx::query("UPDATE executions SET provider_execution_id=$2, status=$3, result=$4, error=$5, usage=$6 WHERE id=$1 RETURNING *")
+        .bind(eid).bind(&receipt.provider_execution_id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&mut *tx).await?;
+    db::audit(&mut tx, Some(org), atype, &aid, "execution.create", &eid.to_string(), json!({"capability_id": cap_id, "runtime": chosen.profile.name, "adapter": adapter.name(), "fallback_used": decision.fallback_used, "submit_status": receipt.status.as_str(), "status": res.status.as_str()})).await?;
+    outbox(&mut tx, Some(org), "execution", &eid.to_string(), "execution.created", json!({"status": res.status.as_str()})).await?;
+    let out = exec_json(&row);
+    idem_finish(&mut tx, org, &key, StatusCode::CREATED, &out).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::CREATED, out))
+}
+
+async fn refresh(st: &AppState, r: sqlx::postgres::PgRow) -> ApiResult<sqlx::postgres::PgRow> {
+    let status: String = r.get("status");
+    if matches!(status.as_str(), "succeeded" | "failed" | "cancelled") { return Ok(r); }
+    let (Some(a), Some(pid)) = (r.get::<Option<String>, _>("adapter"), r.get::<Option<String>, _>("provider_execution_id")) else { return Ok(r) };
+    let Some(ad) = st.runtimes.get(&a) else { return Ok(r) };
+    let id: Uuid = r.get("id");
+    match ad.status(&pid).await {
+        Ok(res) if res.status.as_str() != status => Ok(sqlx::query("UPDATE executions SET status=$2, result=$3, error=$4, usage=$5 WHERE id=$1 RETURNING *")
+            .bind(id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&st.pool).await?),
+        Ok(_) => Ok(r),
+        // Mock jobs live in memory; after a restart the job is gone, so fail it safely instead of guessing.
+        Err(runtime::RuntimeError::NotFound) => Ok(sqlx::query("UPDATE executions SET status='failed', error=$2 WHERE id=$1 RETURNING *")
+            .bind(id).bind(json!({"code": "RUNTIME_JOB_LOST", "message": "the runtime no longer knows this job (mock runtime restarted)"})).fetch_one(&st.pool).await?),
+        Err(_) => Ok(r),
+    }
+}
+
+pub async fn get_execution(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    let r = sqlx::query("SELECT * FROM executions WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let r = refresh(&st, r).await?;
+    Ok(reply(StatusCode::OK, exec_json(&r)))
+}
+
+pub async fn cancel_execution(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let (atype, aid) = caller_actor(&caller);
+    let r = sqlx::query("SELECT * FROM executions WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let r = refresh(&st, r).await?;
+    idem_tx!(st, org, h, uri, body, |tx| {
+        let status: String = r.get("status");
+        if RunStatus::Succeeded.as_str() == status || status == "failed" || status == "cancelled" {
+            return Err(ApiError::conflict("EXECUTION_FINISHED", format!("execution already {}", status)));
+        }
+        let a: String = r.get::<Option<String>, _>("adapter").unwrap_or_default();
+        let pid: String = r.get::<Option<String>, _>("provider_execution_id").unwrap_or_default();
+        let ad = st.runtimes.get(&a).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE", "adapter missing"))?;
+        ad.cancel(&pid).await.map_err(|e| ApiError::conflict(e.code(), e.message()))?;
+        let row = sqlx::query("UPDATE executions SET status='cancelled' WHERE id=$1 RETURNING *").bind(id).fetch_one(&mut *tx).await?;
+        db::audit(&mut tx, Some(org), atype, &aid, "execution.cancel", &id.to_string(), json!({})).await?;
+        outbox(&mut tx, Some(org), "execution", &id.to_string(), "execution.cancelled", json!({})).await?;
+        (StatusCode::OK, exec_json(&row))
+    })
+}
+
+// ---------------------------------------------------------------- webhook
+/// Push webhook (GitHub-style HMAC). Records `project.push_received` for every project registered for that
+/// repository; the new commit still has to be analysed explicitly. No fetch, no build, no execution.
+pub async fn github_webhook(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let Some(secret) = st.webhook_secret.as_ref() else {
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "WEBHOOK_NOT_CONFIGURED", "set NEXUS_GITHUB_WEBHOOK_SECRET to enable the webhook"));
+    };
+    let sig = h.get("x-hub-signature-256").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !crate::webhook::verify_signature(secret.as_bytes(), &body, sig) {
+        return Err(ApiError::unauth("WEBHOOK_SIGNATURE_INVALID", "X-Hub-Signature-256 does not match the body"));
+    }
+    let b = jbody(&body)?;
+    let repo = b["repository"]["full_name"].as_str().unwrap_or("").to_string();
+    let after = b["after"].as_str().unwrap_or("").to_string();
+    if !manifest::valid_sha(&after) {
+        return Err(ApiError::unprocessable("INVALID_COMMIT_SHA", "`after` must be a 40-character commit id"));
+    }
+    let mut tx = st.pool.begin().await?;
+    let rows = sqlx::query("SELECT id, org_id FROM projects WHERE source_kind='github' AND repo=$1").bind(&repo).fetch_all(&mut *tx).await?;
+    for r in &rows {
+        let pid: Uuid = r.get("id");
+        outbox(&mut tx, Some(r.get("org_id")), "project", &pid.to_string(), "project.push_received", json!({"commit_sha": after, "note": "not fetched or analysed automatically"})).await?;
+    }
+    tx.commit().await?;
+    Ok(reply(StatusCode::ACCEPTED, json!({"received": true, "matched_projects": rows.len()})))
+}

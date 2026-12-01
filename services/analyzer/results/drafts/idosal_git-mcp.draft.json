@@ -1,0 +1,128 @@
+{
+  "manifest": {
+    "manifest_version": "1",
+    "project": "git-mcp",
+    "commit_sha": "c487a29895dcfcb5b672247e646426a56e2051c1",
+    "license": "Apache-2.0",
+    "capabilities": [
+      {
+        "key": "mcp.call",
+        "description": "Calls a tool of the MCP server (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "git-mcp"
+          ]
+        }
+      },
+      {
+        "key": "library.call",
+        "description": "Calls a library function (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "git-mcp"
+          ]
+        }
+      }
+    ]
+  },
+  "sidecar": {
+    "source_report": {
+      "full_name": "idosal/git-mcp",
+      "commit_sha": "c487a29895dcfcb5b672247e646426a56e2051c1",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "mcp_passthrough",
+      "reason": "already MCP-based",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "pnpm install --frozen-lockfile",
+          "from": ".github/workflows/e2e-tests.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm run test:e2e",
+          "from": ".github/workflows/e2e-tests.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm install",
+          "from": ".github/workflows/run-tests.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm test",
+          "from": ".github/workflows/run-tests.yml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": [
+      "mcp.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "library.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted"
+    ]
+  },
+  "reason": null
+}

@@ -1,0 +1,144 @@
+{
+  "date": "2026-12-01T09:15:02.521Z",
+  "pinned_commit": "26960274373bf515db6797bfdd7dd10cedb6b5f0",
+  "target": "BurntSushi/ripgrep",
+  "checks": [
+    {
+      "name": "plan refused while capabilities are only claimed",
+      "ok": true
+    },
+    {
+      "name": "both contract tests passed on Actions (-> tested)",
+      "ok": true
+    },
+    {
+      "name": "plan validates and has 2 layers",
+      "ok": true
+    },
+    {
+      "name": "plan executed, 2/2 steps succeeded",
+      "ok": true
+    },
+    {
+      "name": "step 2 consumed step 1 output (same repo + commit)",
+      "ok": true
+    },
+    {
+      "name": "no code executed, drafts stay unverified",
+      "ok": true
+    },
+    {
+      "name": "each step has a distinct Actions run URL",
+      "ok": true
+    },
+    {
+      "name": "both capabilities now executed",
+      "ok": true
+    },
+    {
+      "name": "invalid plan (ref not 40-hex) refused before any run",
+      "ok": true
+    }
+  ],
+  "passed": 9,
+  "total": 9,
+  "plan_result": {
+    "ok": true,
+    "phase": "run",
+    "failed_step": null,
+    "outputs": {
+      "s1": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "stars": 70594,
+        "capability_kinds": [
+          "cli"
+        ],
+        "wrapper_kind": "cli_harness",
+        "draft_manifest_capabilities": [
+          "cli.run"
+        ],
+        "license": "Unlicense",
+        "trust": {
+          "claimed": 1,
+          "detected": 4,
+          "tested": 0,
+          "executed": 0
+        },
+        "code_executed": false
+      },
+      "s2": {
+        "repo": "BurntSushi/ripgrep",
+        "commit_sha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+        "wrappable": true,
+        "wrapper_kind": "cli_harness",
+        "reason": "",
+        "draft_capability_keys": [
+          "cli.run"
+        ],
+        "max_network": "none",
+        "secrets_requested": 0,
+        "trust_level": "claimed",
+        "unverified": true,
+        "code_executed": false
+      }
+    },
+    "trace": [
+      {
+        "step": "s1",
+        "capability": "repo.analyze",
+        "status": "succeeded",
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46614436813",
+        "execution_id": "d2cb9085-43c5-4a02-bac1-482d56ae0855"
+      },
+      {
+        "step": "s2",
+        "capability": "manifest.draft",
+        "status": "succeeded",
+        "error": null,
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46614513820",
+        "execution_id": "729498a1-d88c-4a0f-b541-8b64dedf7ce2"
+      }
+    ],
+    "executed": 2
+  },
+  "caps": {
+    "repo.analyze": [
+      {
+        "type": "contract_test",
+        "ok": true,
+        "execution_id": "8aaa8ecc-a7e7-479d-afa8-81703ca12cb2",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46614308394",
+        "pinned_commit_sha": "26960274373bf515db6797bfdd7dd10cedb6b5f0",
+        "at": "2026-12-01T09:13:40.411Z",
+        "error": null
+      },
+      {
+        "type": "invocation",
+        "execution_id": "d2cb9085-43c5-4a02-bac1-482d56ae0855",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46614436813",
+        "pinned_commit_sha": "26960274373bf515db6797bfdd7dd10cedb6b5f0",
+        "at": "2026-12-01T09:14:33.315Z"
+      }
+    ],
+    "manifest.draft": [
+      {
+        "type": "contract_test",
+        "ok": true,
+        "execution_id": "ad989488-af17-422e-8d35-a1d20b3deb05",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46614370900",
+        "pinned_commit_sha": "26960274373bf515db6797bfdd7dd10cedb6b5f0",
+        "at": "2026-12-01T09:14:04.590Z",
+        "error": null
+      },
+      {
+        "type": "invocation",
+        "execution_id": "729498a1-d88c-4a0f-b541-8b64dedf7ce2",
+        "run_url": "https://github.com/Ansygroup/nexus/actions/runs/46614513820",
+        "pinned_commit_sha": "26960274373bf515db6797bfdd7dd10cedb6b5f0",
+        "at": "2026-12-01T09:15:02.520Z"
+      }
+    ]
+  }
+}

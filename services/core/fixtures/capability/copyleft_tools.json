@@ -1,0 +1,62 @@
+{
+ "manifest_version": "1",
+ "project": "tansy-gpl-tools",
+ "commit_sha": "4f2c9a1e0b7d3c5a8e6f1029384756abcdef0123",
+ "license": "GPL-3.0-only",
+ "capabilities": [
+  {
+   "key": "text.sha256",
+   "description": "Returns the SHA-256 hex digest of a text.",
+   "input_schema": {
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+     }
+    }
+   },
+   "output_schema": {
+    "type": "object",
+    "required": [
+     "sha256"
+    ],
+    "properties": {
+     "sha256": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+     }
+    }
+   },
+   "runtime": {
+    "kinds": [
+     "mock"
+    ],
+    "gpu": false,
+    "vram_mb": 0,
+    "memory_mb": 128,
+    "region": "any"
+   },
+   "permissions": {
+    "network": "none",
+    "secrets": [],
+    "filesystem": "none"
+   },
+   "execution_policy": {
+    "max_timeout_seconds": 60,
+    "max_cost_micro": 5000,
+    "idempotent": true
+   },
+   "entrypoint": {
+    "kind": "mock",
+    "handler": "sha256"
+   }
+  }
+ ]
+}

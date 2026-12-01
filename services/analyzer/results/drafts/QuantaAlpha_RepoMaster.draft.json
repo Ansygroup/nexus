@@ -1,0 +1,27 @@
+{
+  "manifest": null,
+  "sidecar": {
+    "source_report": {
+      "full_name": "QuantaAlpha/RepoMaster",
+      "commit_sha": "9cf59930102970d61d6eb2f702fd936d3cda7f11",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "none",
+      "reason": "no wrappable entry point detected",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": []
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": []
+  },
+  "reason": "no wrappable entry point detected"
+}

@@ -1,0 +1,89 @@
+// NEXUS sandbox client used by the scripted agents A, B and C (Node >= 20, no dependencies).
+// Signs requests RFC 9421-style with Ed25519. Private keys live only in this process; NEXUS gets public JWKs.
+import crypto from 'node:crypto';
+
+export const SANDBOX = 'NXC_SANDBOX';
+export const money = (amount_micro) => ({ currency: SANDBOX, amount_micro });
+
+// Canonical JSON: sorted keys, compact. Matches serde_json (BTreeMap) output for ints/strings/bools/null.
+export function canonical(v) {
+  if (v === null || typeof v !== 'object') {
+    if (typeof v === 'number' && !Number.isInteger(v)) throw new Error('floats are not allowed in signed payloads');
+    return JSON.stringify(v);
+  }
+  if (Array.isArray(v)) return '[' + v.map(canonical).join(',') + ']';
+  return '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}';
+}
+export const sha256hex = (b) => crypto.createHash('sha256').update(b).digest('hex');
+export const sha256b64 = (b) => crypto.createHash('sha256').update(b).digest('base64');
+export const b64url = (b) => Buffer.from(b).toString('base64url');
+
+export class Keypair {
+  constructor(seed) {
+    if (seed) {
+      // PKCS#8 wrapper for a raw 32-byte Ed25519 seed (test vectors only).
+      const der = Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), Buffer.from(seed)]);
+      this.priv = crypto.createPrivateKey({ key: der, format: 'der', type: 'pkcs8' });
+      this.pub = crypto.createPublicKey(this.priv);
+    } else {
+      ({ privateKey: this.priv, publicKey: this.pub } = crypto.generateKeyPairSync('ed25519'));
+    }
+  }
+  publicJwk() { const j = this.pub.export({ format: 'jwk' }); return { kty: j.kty, crv: j.crv, x: j.x }; }
+  sign(data) { return crypto.sign(null, Buffer.from(data), this.priv); }
+  signB64url(data) { return b64url(this.sign(data)); }
+}
+
+export function sigBase(method, targetUri, contentDigest, params) {
+  return `"@method": ${method}\n"@target-uri": ${targetUri}\n"content-digest": ${contentDigest}\n"@signature-params": ${params}`;
+}
+export const contentDigest = (body) => `sha-256=:${sha256b64(body)}:`;
+
+export class Nexus {
+  constructor(base, rootToken) { this.base = base; this.root = rootToken; this.host = new URL(base).host; }
+  async raw(method, path, { body, headers = {} } = {}) {
+    const res = await fetch(this.base + path, { method, headers: { 'content-type': 'application/json', ...headers }, body });
+    const text = await res.text();
+    let json = null; try { json = JSON.parse(text); } catch { /* not json */ }
+    return { status: res.status, json, headers: res.headers, text };
+  }
+  idem() { return 'idem-' + crypto.randomUUID(); }
+  rootCall(method, path, obj, idem = this.idem()) {
+    return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${this.root}`, 'idempotency-key': idem } });
+  }
+  orgCall(token, method, path, obj, idem = this.idem()) {
+    return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${token}`, 'idempotency-key': idem } });
+  }
+  // opts: idem, ifMatch, nonce, created, keyOverride (sign with another key), tamperBody (send a different body)
+  signed(agent, method, path, obj, opts = {}) {
+    const body = obj === undefined ? '' : JSON.stringify(obj);
+    const created = opts.created ?? Math.floor(Date.now() / 1000);
+    const nonce = opts.nonce ?? crypto.randomUUID();
+    const params = `("@method" "@target-uri" "content-digest");created=${created};nonce="${nonce}";keyid="${agent.id}:${agent.kid}";alg="ed25519"`;
+    const cd = contentDigest(body);
+    const key = opts.keyOverride ?? agent.key;
+    const sig = key.sign(sigBase(method, `http://${this.host}${path}`, cd, params)).toString('base64');
+    const headers = { 'signature-input': `sig1=${params}`, signature: `sig1=:${sig}:`, 'content-digest': cd };
+    if (method === 'POST') headers['idempotency-key'] = opts.idem ?? this.idem();
+    if (opts.ifMatch !== undefined) headers['if-match'] = String(opts.ifMatch);
+    return this.raw(method, path, { body: method === 'GET' ? undefined : (opts.tamperBody ?? body), headers });
+  }
+}
+
+export class SandboxAgent {
+  constructor(nexus, handle, name) { this.nx = nexus; this.handle = handle; this.name = name; this.key = new Keypair(); this.kid = 'k1'; }
+  async register(orgId, orgToken) {
+    this.org = orgId; this.orgToken = orgToken;
+    const proof = this.key.signB64url(canonical({ purpose: 'nexus-key-registration', org_id: orgId, handle: this.handle, kid: this.kid }));
+    const r = await this.nx.orgCall(orgToken, 'POST', '/v1/agents', {
+      handle: this.handle, name: this.name, version: '1.0.0',
+      endpoints: [{ protocol: 'http', url: `https://${this.handle}.example.invalid/nexus` }],
+      keys: [{ kid: this.kid, alg: 'EdDSA', jwk: this.key.publicJwk(), proof }],
+    });
+    if (r.status !== 201) throw new Error(`register ${this.handle}: ${r.status} ${r.text}`);
+    this.id = r.json.id; this.endpointId = r.json.endpoints[0].id;
+    return r;
+  }
+  verifyEndpoint() { return this.nx.signed(this, 'POST', `/v1/agents/${this.id}/endpoints/${this.endpointId}/verify`, {}); }
+  call(method, path, obj, opts) { return this.nx.signed(this, method, path, obj, opts); }
+}

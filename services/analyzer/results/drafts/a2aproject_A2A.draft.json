@@ -1,0 +1,33 @@
+{
+  "manifest": null,
+  "sidecar": {
+    "source_report": {
+      "full_name": "a2aproject/A2A",
+      "commit_sha": "34a8c6aa169773f502528ff281a99d2bd34baee4",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "none",
+      "reason": "no wrappable entry point detected",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "uv pip install --system --upgrade -r requirements-docs.txt",
+          "from": ".github/workflows/links.yaml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": []
+  },
+  "reason": "no wrappable entry point detected"
+}

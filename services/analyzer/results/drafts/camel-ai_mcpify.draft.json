@@ -1,0 +1,149 @@
+{
+  "manifest": {
+    "manifest_version": "1",
+    "project": "mcpify",
+    "commit_sha": "ad411fe1c875698c4b70bca95b47530aac817b5f",
+    "license": "MIT",
+    "capabilities": [
+      {
+        "key": "cli.run",
+        "description": "Runs the command line tool (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "mcpify"
+          ]
+        }
+      },
+      {
+        "key": "http.call",
+        "description": "Calls the HTTP service (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "mcpify"
+          ]
+        }
+      },
+      {
+        "key": "mcp.call",
+        "description": "Calls a tool of the MCP server (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "mcpify"
+          ]
+        }
+      }
+    ]
+  },
+  "sidecar": {
+    "source_report": {
+      "full_name": "camel-ai/mcpify",
+      "commit_sha": "ad411fe1c875698c4b70bca95b47530aac817b5f",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "mcp_passthrough",
+      "reason": "already MCP-based",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "python -m build",
+          "from": ".github/workflows/publish.yml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": [
+      "cli.run: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "http.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "mcp.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted"
+    ]
+  },
+  "reason": null
+}

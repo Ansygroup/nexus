@@ -1,0 +1,12 @@
+NC-SHA [valid_sha accepts anything] -> NOT CAUGHT; targets ['T-CAP-SHA-1', 'T-CAP-SHA-2']; failing checks ['T-CAP-SHA-1']; E2E 52/53; unit 28 passed/1 failed
+NC-TRUST [trust policy returns no issues] -> CAUGHT; targets ['T-CAP-SEC-1', 'T-CAP-NET-1']; failing checks ['T-CAP-NET-1', 'T-CAP-SEC-1', 'T-CAP-SEC-2']; E2E 50/53; unit 28 passed/1 failed
+NC-MANIFEST [manifest validator returns no issues] -> CAUGHT; targets ['T-CAP-MAN-1']; failing checks ['T-CAP-MAN-1', 'T-CAP-MAN-2', 'T-CAP-MAN-3', 'T-CAP-WH-2']; E2E 49/53; unit 26 passed/3 failed
+NC-BUDGET [router skips the budget stage] -> CAUGHT; targets ['T-CAP-BUD-1', 'T-CAP-BUD-2']; failing checks ['T-CAP-BUD-1', 'T-CAP-BUD-2']; E2E 51/53; unit 28 passed/1 failed
+NC-REGION [router skips the region stage] -> CAUGHT; targets ['T-CAP-UNAV-2']; failing checks ['T-CAP-UNAV-2']; E2E 52/53; unit 28 passed/1 failed
+NC-AVAIL [router ignores availability (stub adapters must still refuse)] -> CAUGHT; targets ['T-CAP-UNAV-1', 'T-CAP-UNAV-2', 'T-CAP-UNAV-5']; failing checks ['T-CAP-UNAV-1', 'T-CAP-UNAV-2', 'T-CAP-UNAV-3', 'T-CAP-UNAV-4', 'T-CAP-UNAV-5']; E2E 50/53; unit 26 passed/3 failed
+NC-TENANT [org filter dropped from project/capability/execution lookups] -> CAUGHT; targets ['T-CAP-XT-1']; failing checks ['T-CAP-XT-1', 'T-CAP-XT-3']; E2E 51/53; unit 29 passed/0 failed
+NC-IDEM [execution idempotency replay disabled] -> CAUGHT; targets ['T-CAP-DUP-1']; failing checks ['T-CAP-DUP-1', 'T-CAP-DUP-2']; E2E 51/53; unit 29 passed/0 failed
+NC-WEBHOOK [webhook signature check always true] -> CAUGHT; targets ['T-CAP-WH-1']; failing checks ['T-CAP-WH-1', 'T-CAP-WH-2']; E2E 51/53; unit 28 passed/1 failed
+NC-INPUT [execution input not validated against input_schema] -> CAUGHT; targets ['T-CAP-EXE-3']; failing checks ['T-CAP-EXE-3']; E2E 52/53; unit 29 passed/0 failed
+real binary rebuilt: rc=0
+NEGATIVE CONTROLS 9/10 caught

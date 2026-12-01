@@ -1,0 +1,230 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:25.065Z",
+  "project": {
+    "full_name": "idosal/git-mcp",
+    "html_url": "https://github.com/idosal/git-mcp",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "c487a29895dcfcb5b672247e646426a56e2051c1",
+    "tree_sha": "4aecfd909b33cd79d369125ec21aea55fd378679",
+    "repo_id": 956842312,
+    "stars": 8542,
+    "archived": false,
+    "pushed_at": "2026-05-08T14:21:24Z"
+  },
+  "tree": {
+    "files": 173,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "TypeScript",
+      "bytes": 1064903
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 47453
+    }
+  ],
+  "dependencies": {
+    "count": 70,
+    "ecosystems": [
+      "npm"
+    ],
+    "sample": [
+      "@ai-sdk/anthropic",
+      "@ai-sdk/cohere",
+      "@ai-sdk/google",
+      "@ai-sdk/groq",
+      "@ai-sdk/openai",
+      "@ai-sdk/react",
+      "@ai-sdk/xai",
+      "@cloudflare/workers-oauth-provider",
+      "@modelcontextprotocol/sdk",
+      "@radix-ui/react-accordion",
+      "@radix-ui/react-avatar",
+      "@radix-ui/react-dialog"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Playwright",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "457f84b25e33cdf264fd9ef2c7ac8b60bca16eb2",
+          "hint": "dependency: @playwright/test"
+        }
+      ]
+    },
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "457f84b25e33cdf264fd9ef2c7ac8b60bca16eb2",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/e2e-tests.yml",
+          "blob_sha": "228d15bfb8d46527ad9d7445532835a6a25318f5"
+        },
+        {
+          "path": ".github/workflows/run-tests.yml",
+          "blob_sha": "04bb4ef3d9420e0cf748d9ebee8208454ad4e2ab"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/api/tools/commonTools.test.ts",
+          "blob_sha": "d42cbc97ae239a83f65d9c33126a31221659c18a"
+        },
+        {
+          "path": "src/api/tools/index.test.ts",
+          "blob_sha": "7abce06d2fecca6ea9f68d9d81adb5439c76e0f5"
+        },
+        {
+          "path": "src/api/tools/repoHandlers/generic/generic.test.ts",
+          "blob_sha": "f538d68ba7d15621de9def3502c0ff07489dc19b"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "457f84b25e33cdf264fd9ef2c7ac8b60bca16eb2",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    },
+    {
+      "kind": "library",
+      "trust": "detected",
+      "note": "package manifest without a detected CLI or service entry",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "457f84b25e33cdf264fd9ef2c7ac8b60bca16eb2"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "e40e731b0e70f1eef29d362b475ca69c3bd5458a"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "npm_install_script",
+      "severity": "review",
+      "message": "package.json defines prepare; it would run on install, so NEXUS never installs it outside isolation",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "457f84b25e33cdf264fd9ef2c7ac8b60bca16eb2",
+          "hint": "scripts.prepare"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "Apache-2.0",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "bc64f22a22cf2874307d47ef51fc8a643e7e1b00"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 1,
+    "detected": 6,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 6,
+    "bytes_read": 36795,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "mcp_passthrough",
+    "reason": "already MCP-based",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": [
+    {
+      "command": "pnpm install --frozen-lockfile",
+      "source": {
+        "path": ".github/workflows/e2e-tests.yml",
+        "blob_sha": "228d15bfb8d46527ad9d7445532835a6a25318f5"
+      }
+    },
+    {
+      "command": "pnpm run test:e2e",
+      "source": {
+        "path": ".github/workflows/e2e-tests.yml",
+        "blob_sha": "228d15bfb8d46527ad9d7445532835a6a25318f5"
+      }
+    },
+    {
+      "command": "pnpm install",
+      "source": {
+        "path": ".github/workflows/run-tests.yml",
+        "blob_sha": "04bb4ef3d9420e0cf748d9ebee8208454ad4e2ab"
+      }
+    },
+    {
+      "command": "pnpm test",
+      "source": {
+        "path": ".github/workflows/run-tests.yml",
+        "blob_sha": "04bb4ef3d9420e0cf748d9ebee8208454ad4e2ab"
+      }
+    }
+  ]
+}

@@ -1,0 +1,238 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:23.632Z",
+  "project": {
+    "full_name": "probelabs/docs-mcp",
+    "html_url": "https://github.com/probelabs/docs-mcp",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "3b5adac1cefcf51886a57e76a09afa7c375ec0ae",
+    "tree_sha": "5a080357590bd6838d0853e20d16717d57d98d3b",
+    "repo_id": 962538304,
+    "stars": 93,
+    "archived": false,
+    "pushed_at": "2025-10-12T19:14:15Z"
+  },
+  "tree": {
+    "files": 17,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "JavaScript",
+      "bytes": 29926
+    },
+    {
+      "name": "Shell",
+      "bytes": 465
+    }
+  ],
+  "dependencies": {
+    "count": 8,
+    "ecosystems": [
+      "npm"
+    ],
+    "sample": [
+      "@probelabs/probe",
+      "@modelcontextprotocol/sdk",
+      "axios",
+      "fs-extra",
+      "glob",
+      "minimist",
+      "simple-git",
+      "tar"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "f7398b8828a3aff796118ca84cc35e5f57651b78",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "Dockerfile",
+          "blob_sha": "638ef85ad541f3ea480d1676f000e4f04fd2e6dc"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/publish-npm.yml",
+          "blob_sha": "4fd338382e7611a8581ec557f108aedde49ef684"
+        },
+        {
+          "path": ".github/workflows/release-mcp.yml",
+          "blob_sha": "f054f3fc14a016d2ac9ab9c4362f63bfb412d154"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "npm bin entry: mcp",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "f7398b8828a3aff796118ca84cc35e5f57651b78",
+          "hint": "bin field"
+        }
+      ]
+    },
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "f7398b8828a3aff796118ca84cc35e5f57651b78",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "404d0f9fa1ac58dbf2572b5d73c4ae63864f469b"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "Dockerfile",
+          "blob_sha": "638ef85ad541f3ea480d1676f000e4f04fd2e6dc"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NPM_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/publish-npm.yml",
+          "blob_sha": "4fd338382e7611a8581ec557f108aedde49ef684"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NPM_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/release-mcp.yml",
+          "blob_sha": "f054f3fc14a016d2ac9ab9c4362f63bfb412d154"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "97d492caccc2e4f27a3f5752d7726be8304f7de2"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 1,
+    "detected": 5,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 6,
+    "bytes_read": 21882,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "mcp_passthrough",
+    "reason": "already MCP-based",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": [
+    {
+      "command": "npm install",
+      "source": {
+        "path": ".github/workflows/publish-npm.yml",
+        "blob_sha": "4fd338382e7611a8581ec557f108aedde49ef684"
+      }
+    },
+    {
+      "command": "npm run build # Ensure the data directory is prepared",
+      "source": {
+        "path": ".github/workflows/publish-npm.yml",
+        "blob_sha": "4fd338382e7611a8581ec557f108aedde49ef684"
+      }
+    },
+    {
+      "command": "npm publish --access public",
+      "source": {
+        "path": ".github/workflows/publish-npm.yml",
+        "blob_sha": "4fd338382e7611a8581ec557f108aedde49ef684"
+      }
+    },
+    {
+      "command": "npm install",
+      "source": {
+        "path": ".github/workflows/release-mcp.yml",
+        "blob_sha": "f054f3fc14a016d2ac9ab9c4362f63bfb412d154"
+      }
+    },
+    {
+      "command": "npm publish --access public",
+      "source": {
+        "path": ".github/workflows/release-mcp.yml",
+        "blob_sha": "f054f3fc14a016d2ac9ab9c4362f63bfb412d154"
+      }
+    }
+  ]
+}

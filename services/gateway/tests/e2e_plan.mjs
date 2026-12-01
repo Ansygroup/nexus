@@ -1,0 +1,31 @@
+// REAL multi-capability E2E: two capabilities, both executed on GitHub Actions at a pinned commit, chained by the planner.
+// plan: s1 repo.analyze(target) -> s2 manifest.draft(repo=s1.repo, ref=s1.commit_sha). Static analysis only; no third-party code runs.
+// Usage: PIN=<40-hex> NEXUS_GH_TOKEN_FILE=... node tests/e2e_plan.mjs OUTDIR [owner/name]
+import fs from 'node:fs'; import path from 'node:path';
+import { Gateway } from '../gateway.mjs'; import { ActionsRuntime } from '../runtime_actions.mjs'; import { Planner } from '../planner.mjs';
+const OUT = process.argv[2] || '/tmp/e2e-plan'; const TARGET = process.argv[3] || 'BurntSushi/ripgrep'; fs.mkdirSync(OUT, { recursive: true });
+const PIN = process.env.PIN; if (!/^[0-9a-f]{40}$/.test(PIN || '')) throw new Error('PIN must be 40-hex');
+const token = fs.readFileSync(process.env.NEXUS_GH_TOKEN_FILE, 'utf8').trim();
+const data = path.join(OUT, 'data'); fs.rmSync(data, { recursive: true, force: true });
+const man = (d) => JSON.parse(fs.readFileSync(new URL(`../../../capabilities/${d}/nexus.manifest.json`, import.meta.url), 'utf8'));
+let n = 0, fail = 0; const checks = []; const check = (name, ok, d = '') => { n++; if (!ok) fail++; checks.push({ name, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${ok ? '' : d}`); };
+const gw = new Gateway({ dataDir: data, runtime: new ActionsRuntime({ owner: 'Ansygroup', repo: 'nexus', token }) });
+gw.register({ manifest: man('repo-analyze'), repo: 'Ansygroup/nexus', commitSha: PIN, examples: { 'repo.analyze': [{ input: { repo: 'Ansygroup/nexus' } }] } });
+gw.register({ manifest: man('manifest-draft'), repo: 'Ansygroup/nexus', commitSha: PIN, examples: { 'manifest.draft': [{ input: { repo: 'Ansygroup/nexus', ref: PIN } }] } });
+const P = new Planner(gw);
+const steps = [{ id: 's1', capability: 'repo.analyze', input: { repo: TARGET } }, { id: 's2', capability: 'manifest.draft', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }];
+const early = P.plan(steps); check('plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 2);
+const v1 = await gw.verify('repo.analyze'); const v2 = await gw.verify('manifest.draft');
+check('both contract tests passed on Actions (-> tested)', v1.ok && v2.ok && v1.level === 'tested' && v2.level === 'tested', JSON.stringify([v1, v2]));
+const pl = P.plan(steps); check('plan validates and has 2 layers', pl.ok && pl.layers.length === 2);
+const r = await P.run(steps);
+check('plan executed, 2/2 steps succeeded', r.ok && r.executed === 2, JSON.stringify(r));
+check('step 2 consumed step 1 output (same repo + commit)', r.ok && r.outputs.s2.commit_sha === r.outputs.s1.commit_sha && r.outputs.s2.repo === r.outputs.s1.repo);
+check('no code executed, drafts stay unverified', r.ok && r.outputs.s1.code_executed === false && r.outputs.s2.code_executed === false && r.outputs.s2.unverified === true && r.outputs.s2.trust_level === 'claimed');
+check('each step has a distinct Actions run URL', r.ok && new Set(r.trace.map((t) => t.run_url)).size === 2 && r.trace.every((t) => /actions\/runs\/\d+/.test(t.run_url || '')));
+check('both capabilities now executed', gw.describe('repo.analyze').level === 'executed' && gw.describe('manifest.draft').level === 'executed');
+const bad = await P.run([{ id: 'x', capability: 'manifest.draft', input: { repo: TARGET, ref: 'main' } }]);
+check('invalid plan (ref not 40-hex) refused before any run', !bad.ok && bad.phase === 'plan' && bad.executed === 0);
+const ev = { date: new Date().toISOString(), pinned_commit: PIN, target: TARGET, checks, passed: n - fail, total: n, plan_result: r, caps: { 'repo.analyze': gw.describe('repo.analyze').evidence, 'manifest.draft': gw.describe('manifest.draft').evidence } };
+fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify(ev, null, 2));
+console.log(`RESULT ${n - fail}/${n} passed, ${fail} failed`); process.exit(fail ? 1 : 0);

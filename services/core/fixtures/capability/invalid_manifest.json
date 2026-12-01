@@ -1,0 +1,43 @@
+{
+ "manifest_version": "2",
+ "project": "mossgate-broken",
+ "commit_sha": "4f2c9a1e0b7d3c5a8e6f1029384756abcdef0123",
+ "license": "MIT",
+ "extra_top": true,
+ "capabilities": [
+  {
+   "key": "BadKey",
+   "description": "x",
+   "input_schema": {
+    "type": "object",
+    "patternProperties": {}
+   },
+   "output_schema": {
+    "type": "object"
+   },
+   "runtime": {
+    "kinds": [
+     "kubernetes"
+    ],
+    "gpu": false,
+    "vram_mb": 0,
+    "memory_mb": 128,
+    "region": "any"
+   },
+   "permissions": {
+    "network": "none",
+    "secrets": [],
+    "filesystem": "none"
+   },
+   "execution_policy": {
+    "max_timeout_seconds": 60,
+    "max_cost_micro": 10,
+    "idempotent": true
+   },
+   "entrypoint": {
+    "kind": "mock",
+    "handler": "rm_rf"
+   }
+  }
+ ]
+}

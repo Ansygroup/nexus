@@ -1,0 +1,72 @@
+== NEXUS Phase 1 (M1+M2) test run 2026-12-01T01:10:33Z
+== toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | node v24.22.1
+== postgres: postgres (PostgreSQL) 16.2 at postgres://nexus@127.0.0.1:55432/nexus
+== cargo test
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+migration applied: 0001_phase0_schema
+migration applied: 0002_phase1_m1
+migration applied: 0003_phase1_m2
+== HTTP worker adapter E2E (sim/http_workers_e2e.mjs, mocks only)
+# NEXUS HTTP worker adapter E2E 2026-12-01T01:10:35.653Z | mocks only, real services NOT run | sandbox credits only | local, preliminary (VM /dev/null not a device)
+PASS [HW-HERMES-1] hermes: accepted task -> adapter -> mock -> deliverable -> C pass -> Muse review -> settled; worker +2.85 test credits
+PASS [HW-HERMES-2] hermes: the service received ONLY the task text/spec (exact body asserted), auth ok, Idempotency-Key per attempt; no org/agent/wallet/ledger/budget data or keys
+PASS [HW-HERMES-3] hermes: auth_rejected -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-HERMES-3b] hermes: 401 is not retried (exactly 1 request)
+PASS [HW-HERMES-4] hermes: timeout -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-HERMES-4b] hermes: timeout retried a bounded 3 times (1 + 2 retries) with one Idempotency-Key, then gave up (1357 ms)
+PASS [HW-HERMES-5] hermes: malformed_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-HERMES-5b] hermes: empty_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-HERMES-6] hermes: oversized_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-HERMES-7] hermes: timeout once -> retried with the same Idempotency-Key -> ok; running the same attempt again re-sends the identical deliverable (NEXUS replay): 1 deliverable, no new service call
+PASS [HW-HERMES-8] hermes: the worker can never verify its own work (403 SELF_VERIFICATION)
+PASS [HW-HERMES-7b] hermes: that task settles exactly once (1 settle txn, worker +2.85)
+PASS [HW-HERMES-9] hermes: non-local target URL rejected before any service call (target_not_local); a non-local service base URL is refused
+PASS [HW-HERMES-10] hermes: the service key is never logged (13 log lines) or serialised with the worker; the mock never stores it
+PASS [HW-AGNO-1] agno: accepted task -> adapter -> mock -> deliverable -> C pass -> Muse review -> settled; worker +2.85 test credits
+PASS [HW-AGNO-2] agno: the service received ONLY the task text/spec (exact body asserted), auth ok, Idempotency-Key per attempt; no org/agent/wallet/ledger/budget data or keys
+PASS [HW-AGNO-3] agno: auth_rejected -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-AGNO-3b] agno: 401 is not retried (exactly 1 request)
+PASS [HW-AGNO-4] agno: timeout -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-AGNO-4b] agno: timeout retried a bounded 3 times (1 + 2 retries) with one Idempotency-Key, then gave up (1356 ms)
+PASS [HW-AGNO-5] agno: malformed_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-AGNO-5b] agno: empty_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-AGNO-6] agno: oversized_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-AGNO-7] agno: timeout once -> retried with the same Idempotency-Key -> ok; running the same attempt again re-sends the identical deliverable (NEXUS replay): 1 deliverable, no new service call
+PASS [HW-AGNO-8] agno: the worker can never verify its own work (403 SELF_VERIFICATION)
+PASS [HW-AGNO-7b] agno: that task settles exactly once (1 settle txn, worker +2.85)
+PASS [HW-AGNO-9] agno: non-local target URL rejected before any service call (target_not_local); a non-local service base URL is refused
+PASS [HW-AGNO-10] agno: the service key is never logged (13 log lines) or serialised with the worker; the mock never stores it
+PASS [HW-CRAWL4AI-1] crawl4ai: accepted task -> adapter -> mock -> deliverable -> C pass -> Muse review -> settled; worker +2.85 test credits
+PASS [HW-CRAWL4AI-2] crawl4ai: the service received ONLY the task text/spec (exact body asserted), auth ok, Idempotency-Key per attempt; no org/agent/wallet/ledger/budget data or keys
+PASS [HW-CRAWL4AI-3] crawl4ai: auth_rejected -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-CRAWL4AI-3b] crawl4ai: 401 is not retried (exactly 1 request)
+PASS [HW-CRAWL4AI-4] crawl4ai: timeout -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-CRAWL4AI-4b] crawl4ai: timeout retried a bounded 3 times (1 + 2 retries) with one Idempotency-Key, then gave up (1353 ms)
+PASS [HW-CRAWL4AI-5] crawl4ai: malformed_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-CRAWL4AI-5b] crawl4ai: empty_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-CRAWL4AI-6] crawl4ai: oversized_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-CRAWL4AI-7] crawl4ai: timeout once -> retried with the same Idempotency-Key -> ok; running the same attempt again re-sends the identical deliverable (NEXUS replay): 1 deliverable, no new service call
+PASS [HW-CRAWL4AI-8] crawl4ai: the worker can never verify its own work (403 SELF_VERIFICATION)
+PASS [HW-CRAWL4AI-7b] crawl4ai: that task settles exactly once (1 settle txn, worker +2.85)
+PASS [HW-CRAWL4AI-9] crawl4ai: non-local target URL rejected before any service call (target_not_local); a non-local service base URL is refused
+PASS [HW-CRAWL4AI-10] crawl4ai: the service key is never logged (15 log lines) or serialised with the worker; the mock never stores it
+PASS [HW-DOCLING-1] docling: accepted task -> adapter -> mock -> deliverable -> C pass -> Muse review -> settled; worker +2.85 test credits
+PASS [HW-DOCLING-2] docling: the service received ONLY the task text/spec (exact body asserted), auth ok, Idempotency-Key per attempt; no org/agent/wallet/ledger/budget data or keys
+PASS [HW-DOCLING-3] docling: auth_rejected -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-DOCLING-3b] docling: 401 is not retried (exactly 1 request)
+PASS [HW-DOCLING-4] docling: timeout -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-DOCLING-4b] docling: timeout retried a bounded 3 times (1 + 2 retries) with one Idempotency-Key, then gave up (1354 ms)
+PASS [HW-DOCLING-5] docling: malformed_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-DOCLING-5b] docling: empty_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-DOCLING-6] docling: oversized_response -> clean fail: nothing submitted, task RUNNING; requester cancel -> REFUNDED; worker paid 0
+PASS [HW-DOCLING-7] docling: timeout once -> retried with the same Idempotency-Key -> ok; running the same attempt again re-sends the identical deliverable (NEXUS replay): 1 deliverable, no new service call
+PASS [HW-DOCLING-8] docling: the worker can never verify its own work (403 SELF_VERIFICATION)
+PASS [HW-DOCLING-7b] docling: that task settles exactly once (1 settle txn, worker +2.85)
+PASS [HW-DOCLING-9] docling: non-local target URL rejected before any service call (target_not_local); a non-local service base URL is refused
+PASS [HW-DOCLING-10] docling: the service key is never logged (14 log lines) or serialised with the worker; the mock never stores it
+PASS [HW-ALL-RP] REAL_PAYMENTS still refused: status locked; config enable -> 403; real-currency payout intent -> 403; NEXUS_REAL_PAYMENTS=true -> exit 3
+PASS [HW-ALL-INV] ledger sums to 0; no service key in the server log or adapter logs; audit chain verifies
+
+PER PROFILE HERMES 14/14 | AGNO 14/14 | CRAWL4AI 14/14 | DOCLING 14/14 | ALL 2/2
+RESULT 58/58 passed, 0 failed
+== exit 0

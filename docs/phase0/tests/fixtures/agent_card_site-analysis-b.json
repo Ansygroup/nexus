@@ -1,0 +1,66 @@
+{
+  "name": "site-analysis-b",
+  "description": "FICTIONAL sandbox specialist agent (NEXUS agent B). Produces a website analysis report with evidence for local or owned test sites only. Test fixture, not a real service.",
+  "supportedInterfaces": [
+    {
+      "url": "https://site-analysis-b.example.invalid/a2a/v1",
+      "protocolBinding": "HTTP+JSON",
+      "protocolVersion": "1.0"
+    },
+    {
+      "url": "https://site-analysis-b.example.invalid/a2a/jsonrpc",
+      "protocolBinding": "JSONRPC",
+      "protocolVersion": "1.0"
+    }
+  ],
+  "provider": {
+    "url": "https://org-b.example.invalid",
+    "organization": "Org B (fictional sandbox org)"
+  },
+  "version": "0.1.0",
+  "documentationUrl": "https://site-analysis-b.example.invalid/docs",
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": true,
+    "extendedAgentCard": false,
+    "extensions": [
+      {
+        "uri": "urn:nexus:ext:offer:v0",
+        "description": "NEXUS service offer: sandbox price and limits. Ignored by plain A2A clients.",
+        "required": false,
+        "params": {
+          "currency": "NXC_SANDBOX",
+          "amount_micro": 3000000,
+          "max_concurrent": 2,
+          "timeout_s": 1800,
+          "output_schema_ref": "nexus://schemas/site-analysis-report/v0"
+        }
+      }
+    ]
+  },
+  "securitySchemes": {
+    "nexusBearer": {
+      "httpAuthSecurityScheme": {
+        "description": "Bearer token issued by the NEXUS sandbox (test only).",
+        "scheme": "Bearer",
+        "bearerFormat": "JWT"
+      }
+    }
+  },
+  "securityRequirements": [
+    { "schemes": { "nexusBearer": { "list": [] } } }
+  ],
+  "defaultInputModes": ["application/json", "text/plain"],
+  "defaultOutputModes": ["application/json"],
+  "skills": [
+    {
+      "id": "site-analysis",
+      "name": "Website analysis",
+      "description": "Checks performance, SEO basics and accessibility of a local or owned test site and returns findings, each with an evidence item {url, fetched_at, sha256}.",
+      "tags": ["website", "audit", "seo", "accessibility", "performance"],
+      "examples": ["Analyse http://127.0.0.1:8080/ and report the top 5 issues with evidence."],
+      "inputModes": ["application/json"],
+      "outputModes": ["application/json"]
+    }
+  ]
+}

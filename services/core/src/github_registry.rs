@@ -1,0 +1,235 @@
+//! v0.2 GitHub Project Registry (ADR-019) and capability evidence levels (ADR-020).
+//! Registering or re-resolving a project reads repository METADATA through the `GitHubClient` trait (a local fake
+//! in every test) and queues an analysis job row. It never clones, never fetches source and never submits anything
+//! to a runtime.
+use crate::auth;
+use crate::db::{self, idem_begin, idem_finish, idem_key};
+use crate::error::{ApiError, ApiResult};
+use crate::github::{self, GhError};
+use crate::manifest;
+use crate::registry::{idem_tx, jbody, reply, s, S};
+use axum::body::Bytes;
+use axum::extract::Path;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::Response;
+use serde_json::{json, Value};
+use sqlx::Row;
+use uuid::Uuid;
+
+fn gh_err(e: GhError) -> ApiError {
+    let (code, msg) = (e.code(), e.message());
+    match e {
+        GhError::NotFound => ApiError::unprocessable("REPO_NOT_FOUND", "repository not found or not public"),
+        GhError::BranchNotFound => ApiError::unprocessable("BRANCH_NOT_FOUND", "branch not found in the repository"),
+        GhError::Unavailable(_) => ApiError::new(StatusCode::SERVICE_UNAVAILABLE, code, format!("GitHub metadata lookup failed ({}); nothing was stored", msg)),
+        GhError::BadResponse(_) => ApiError::new(StatusCode::BAD_GATEWAY, code, format!("unusable GitHub answer ({}); nothing was stored", msg)),
+    }
+}
+
+fn default_name(owner: &str, repo: &str) -> String {
+    let raw = format!("{}-{}", owner, repo).to_lowercase();
+    let mut n: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' { c } else { '-' }).collect();
+    while n.starts_with(|c: char| !c.is_ascii_alphanumeric()) { n.remove(0); }
+    n.truncate(63);
+    if n.len() < 2 { n = format!("gh-{}", n); }
+    n
+}
+
+async fn outbox(tx: &mut db::Tx<'_>, org: Uuid, agg_type: &str, agg_id: &str, event: &str, payload: Value) -> ApiResult<()> {
+    sqlx::query("INSERT INTO outbox_events(org_id, aggregate_type, aggregate_id, event_type, payload) VALUES ($1,$2,$3,$4,$5)")
+        .bind(org).bind(agg_type).bind(agg_id).bind(event).bind(payload).execute(&mut **tx).await?;
+    Ok(())
+}
+
+/// Insert the version for (project, sha) unless it already exists, and queue one analysis job for it.
+/// Returns (version_id, created, job_id, job_created, job_status read back from the DB).
+async fn record_version(tx: &mut db::Tx<'_>, org: Uuid, project: Uuid, sha: &str, branch: &str, reason: &str) -> ApiResult<(Uuid, bool, Uuid, bool, String)> {
+    let ins = sqlx::query("INSERT INTO project_versions(project_id, commit_sha, resolved_ref, resolved_at) VALUES ($1,$2,$3,now()) ON CONFLICT (project_id, commit_sha) DO NOTHING RETURNING id")
+        .bind(project).bind(sha).bind(format!("refs/heads/{}", branch)).fetch_optional(&mut **tx).await?;
+    let (vid, created) = match ins {
+        Some(r) => (r.get::<Uuid, _>("id"), true),
+        None => (sqlx::query("SELECT id FROM project_versions WHERE project_id=$1 AND commit_sha=$2").bind(project).bind(sha).fetch_one(&mut **tx).await?.get("id"), false),
+    };
+    let job = sqlx::query("INSERT INTO analysis_jobs(org_id, project_id, project_version_id, reason) VALUES ($1,$2,$3,$4) ON CONFLICT (project_version_id, kind) DO NOTHING RETURNING id")
+        .bind(org).bind(project).bind(vid).bind(reason).fetch_optional(&mut **tx).await?;
+    let (jid, jcreated) = match job {
+        Some(r) => (r.get::<Uuid, _>("id"), true),
+        None => (sqlx::query("SELECT id FROM analysis_jobs WHERE project_version_id=$1 AND kind='static_analysis'").bind(vid).fetch_one(&mut **tx).await?.get("id"), false),
+    };
+    if jcreated {
+        outbox(tx, org, "analysis_job", &jid.to_string(), "analysis.requested", json!({"project_id": project, "version_id": vid, "commit_sha": sha, "reason": reason})).await?;
+    }
+    let jstatus: String = sqlx::query("SELECT status FROM analysis_jobs WHERE id=$1").bind(jid).fetch_one(&mut **tx).await?.get("status");
+    Ok((vid, created, jid, jcreated, jstatus))
+}
+
+pub async fn register_github(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let b = jbody(&body)?;
+    for k in ["org_id", "tenant_id", "tenant", "organization_id"] {
+        if b.get(k).is_some() { return Err(ApiError::bad("TENANT_PARAM_REJECTED", "the tenant comes from your credentials, never from the request")); }
+    }
+    let provider = s(&b, "provider")?;
+    if provider != "github" { return Err(ApiError::unprocessable("PROVIDER_NOT_SUPPORTED", "provider must be `github` in v0.2")); }
+    let visibility = s(&b, "visibility")?;
+    if visibility != "public" { return Err(ApiError::unprocessable("VISIBILITY_NOT_SUPPORTED", "only public repositories can be registered in v0.2")); }
+    let owner = s(&b, "owner")?;
+    let repo = s(&b, "repository")?;
+    if !github::valid_owner(&owner) || !github::valid_repo(&repo) {
+        return Err(ApiError::bad("BAD_FIELD", "owner/repository do not match GitHub naming rules"));
+    }
+    let branch_in = b.get("branch").and_then(|v| v.as_str()).map(String::from);
+    if let Some(br) = &branch_in { if !github::valid_branch(br) { return Err(ApiError::bad("BAD_FIELD", "branch is not a valid branch name")); } }
+    let name = match b.get("name").and_then(|v| v.as_str()) { Some(n) => n.to_string(), None => default_name(&owner, &repo) };
+    // Metadata only. The SHA is resolved now and stored; later reads never move with the branch.
+    let info = st.github.repo(&owner, &repo).await.map_err(gh_err)?;
+    if info.private { return Err(ApiError::unprocessable("REPO_NOT_PUBLIC", "the repository is private; v0.2 registers public repositories only")); }
+    let branch = branch_in.unwrap_or_else(|| info.default_branch.clone());
+    let sha = st.github.resolve_branch(&owner, &repo, &branch).await.map_err(gh_err)?;
+    if !manifest::valid_sha(&sha) { return Err(gh_err(GhError::BadResponse("bad sha".into()))); }
+    let mode = st.github.mode();
+    let actor = match &caller { auth::Caller::Agent(a) => ("agent", a.agent_id.to_string()), auth::Caller::Org(o) => ("human", format!("org:{}", o)) };
+    idem_tx!(st, org, h, uri, body, |tx| {
+        let r = sqlx::query("INSERT INTO projects(org_id, name, source_kind, repo, commit_sha, provider, repo_owner, repo_name, repo_visibility, tracked_branch, default_branch) \
+                             VALUES ($1,$2,'github',$3,$4,'github',$5,$6,'public',$7,$8) RETURNING id")
+            .bind(org).bind(&name).bind(format!("{}/{}", owner, repo)).bind(&sha).bind(&owner).bind(&repo).bind(&branch).bind(&info.default_branch)
+            .fetch_one(&mut *tx).await
+            .map_err(|e| match &e {
+                sqlx::Error::Database(d) if d.message().contains("duplicate") => ApiError::conflict("PROJECT_EXISTS", "this repository (or project name) is already registered in your org; use POST /v1/projects/{id}/resolve"),
+                sqlx::Error::Database(_) => ApiError::bad("BAD_FIELD", "name must be 2-63 chars [a-z0-9._-]"),
+                _ => e.into(),
+            })?;
+        let pid: Uuid = r.get("id");
+        let (vid, _, jid, _, jstatus) = record_version(&mut tx, org, pid, &sha, &branch, "registered").await?;
+        db::audit(&mut tx, Some(org), actor.0, &actor.1, "project.github_register", &pid.to_string(), json!({"repo": format!("{}/{}", owner, repo), "branch": branch, "commit_sha": sha, "github_mode": mode})).await?;
+        outbox(&mut tx, org, "project", &pid.to_string(), "project.registered", json!({"commit_sha": sha, "provider": "github"})).await?;
+        (StatusCode::CREATED, json!({
+            "project": {"id": pid, "name": name, "provider": "github", "owner": owner, "repository": repo, "visibility": "public",
+                        "tracked_branch": branch, "default_branch": info.default_branch, "trust_level": "untrusted", "status": "registered",
+                        "github_full_name": info.full_name, "license": info.license_spdx},
+            "version": {"id": vid, "commit_sha": sha, "resolved_ref": format!("refs/heads/{}", branch), "created": true},
+            "analysis_job": {"id": jid, "status": jstatus, "kind": "static_analysis"},
+            "github_mode": mode,
+            "note": "metadata only: nothing was cloned, downloaded or run",
+        }))
+    })
+}
+
+pub async fn resolve_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let b = if body.is_empty() { json!({}) } else { jbody(&body)? };
+    let p = sqlx::query("SELECT * FROM projects WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    if p.get::<Option<String>, _>("provider").as_deref() != Some("github") {
+        return Err(ApiError::unprocessable("NOT_A_GITHUB_PROJECT", "only projects registered through POST /v1/projects/github can be re-resolved"));
+    }
+    let owner: String = p.get("repo_owner");
+    let repo: String = p.get("repo_name");
+    let branch = match b.get("branch").and_then(|v| v.as_str()) {
+        Some(br) if github::valid_branch(br) => br.to_string(),
+        Some(_) => return Err(ApiError::bad("BAD_FIELD", "branch is not a valid branch name")),
+        None => p.get("tracked_branch"),
+    };
+    let info = st.github.repo(&owner, &repo).await.map_err(gh_err)?;
+    if info.private { return Err(ApiError::unprocessable("REPO_NOT_PUBLIC", "the repository became private; v0.2 tracks public repositories only")); }
+    let sha = st.github.resolve_branch(&owner, &repo, &branch).await.map_err(gh_err)?;
+    let actor = match &caller { auth::Caller::Agent(a) => ("agent", a.agent_id.to_string()), auth::Caller::Org(o) => ("human", format!("org:{}", o)) };
+    idem_tx!(st, org, h, uri, body, |tx| {
+        let (vid, created, jid, jcreated, jstatus) = record_version(&mut tx, org, id, &sha, &branch, "re_resolved").await?;
+        db::audit(&mut tx, Some(org), actor.0, &actor.1, "project.resolve", &id.to_string(), json!({"branch": branch, "commit_sha": sha, "new_version": created})).await?;
+        (if created { StatusCode::CREATED } else { StatusCode::OK }, json!({
+            "project_id": id,
+            "version": {"id": vid, "commit_sha": sha, "resolved_ref": format!("refs/heads/{}", branch), "created": created},
+            "analysis_job": {"id": jid, "status": jstatus, "created": jcreated},
+        }))
+    })
+}
+
+pub async fn list_analysis_jobs(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    sqlx::query("SELECT 1 FROM projects WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let rows = sqlx::query("SELECT j.id, j.status, j.kind, j.reason, j.created_at, v.commit_sha FROM analysis_jobs j JOIN project_versions v ON v.id=j.project_version_id WHERE j.project_id=$1 AND j.org_id=$2 ORDER BY j.created_at")
+        .bind(id).bind(org).fetch_all(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!({"items": rows.iter().map(|r| json!({
+        "id": r.get::<Uuid,_>("id"), "status": r.get::<String,_>("status"), "kind": r.get::<String,_>("kind"), "reason": r.get::<String,_>("reason"),
+        "commit_sha": r.get::<String,_>("commit_sha"), "created_at": r.get::<chrono::DateTime<chrono::Utc>,_>("created_at")})).collect::<Vec<_>>()})))
+}
+
+/// Root only: how many times any runtime adapter's `submit` was called since start (registration must not move it).
+pub async fn runtime_stats(st: S, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    Ok(reply(StatusCode::OK, json!({"submits": st.runtimes.submits(), "github_mode": st.github.mode()})))
+}
+
+// ---------------------------------------------------------------- evidence levels (ADR-020)
+pub const LEVELS: [&str; 4] = ["claimed", "detected", "tested", "executed"];
+pub fn rank(l: &str) -> Option<usize> { LEVELS.iter().position(|x| *x == l) }
+
+fn db_refusal(e: sqlx::Error, code: &'static str) -> ApiError {
+    match &e {
+        sqlx::Error::Database(d) => ApiError::conflict(code, d.message().to_string()),
+        _ => e.into(),
+    }
+}
+
+/// Root only (stand-in for NEXUS's own analysers, test runners and isolated runtimes): store an evidence record.
+pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let b = jbody(&body)?;
+    let level = s(&b, "level")?;
+    let kind = s(&b, "kind")?;
+    let art = s(&b, "artifact_sha256")?;
+    let exec = b.get("execution_id").and_then(|v| v.as_str()).map(Uuid::parse_str).transpose().map_err(|_| ApiError::bad("BAD_FIELD", "execution_id"))?;
+    let cap = sqlx::query("SELECT org_id FROM capabilities WHERE id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let org: Uuid = cap.get("org_id");
+    let mut tx = st.pool.begin().await?;
+    let r = sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,'sandbox-root') RETURNING id")
+        .bind(id).bind(org).bind(&level).bind(&kind).bind(exec).bind(&art).bind(b.get("details").cloned().unwrap_or(json!({})))
+        .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
+    let eid: Uuid = r.get("id");
+    db::audit(&mut tx, Some(org), "system", "sandbox-root", "capability.evidence_add", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::CREATED, json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind})))
+}
+
+/// Root only: move a capability's level. Raising needs a stored evidence record AT that level (checked here and by a
+/// DB trigger). Nobody, including the capability's own org, can raise it by assertion.
+pub async fn set_level(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    let b = jbody(&body)?;
+    let level = s(&b, "level")?;
+    let new_rank = rank(&level).ok_or_else(|| ApiError::bad("BAD_FIELD", "level must be claimed|detected|tested|executed"))?;
+    let cap = sqlx::query("SELECT org_id, evidence_level FROM capabilities WHERE id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let old: String = cap.get("evidence_level");
+    let mut tx = st.pool.begin().await?;
+    if new_rank > rank(&old).unwrap_or(0) {
+        let ev = sqlx::query("SELECT 1 FROM capability_evidence WHERE capability_id=$1 AND level=$2").bind(id).bind(&level).fetch_optional(&mut *tx).await?;
+        if ev.is_none() {
+            return Err(ApiError::conflict("EVIDENCE_REQUIRED", format!("no stored evidence record at level `{}`; the level stays `{}`", level, old)));
+        }
+    }
+    sqlx::query("UPDATE capabilities SET evidence_level=$2 WHERE id=$1").bind(id).bind(&level).execute(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REQUIRED"))?;
+    db::audit(&mut tx, Some(cap.get("org_id")), "system", "sandbox-root", "capability.level_set", &id.to_string(), json!({"from": old, "to": level})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::OK, json!({"capability_id": id, "evidence_level": level, "runnable": level == "executed"})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names_and_levels() {
+        assert_eq!(default_name("Quillwort-Labs", "Text.Tools"), "quillwort-labs-text.tools");
+        assert!(rank("executed") > rank("claimed"));
+        assert_eq!(rank("production-ready"), None);
+    }
+}

@@ -1,0 +1,74 @@
+"""No Docker needed. Verifies the runner builds only locked-down commands and refuses loosening."""
+import sys, os, pathlib, tempfile
+STG = tempfile.mkdtemp(); os.environ['NEXUS_SANDBOX_STAGING'] = STG
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import runner
+
+IMG = "python@sha256:" + "a" * 64
+runner.allowed_images = lambda: {IMG}
+d = tempfile.mkdtemp(dir=STG)
+fails = []
+def check(n, c):
+    print(("PASS " if c else "FAIL ") + n)
+    if not c: fails.append(n)
+def refuses(n, **kw):
+    try:
+        runner.build_command(kw.pop("image", IMG), d, ["python", "x.py"], **kw); check(n, False)
+    except runner.PolicyError: check(n, True)
+
+def refuses_dir(n, p):
+    try:
+        runner.build_command(IMG, p, ["python", "x.py"]); check(n, False)
+    except runner.PolicyError: check(n, True)
+refuses_dir("code_dir outside staging (/etc)", "/etc")
+refuses_dir("code_dir outside staging (..)", os.path.join(d, "..", ".."))
+refuses_dir("code_dir is staging root", STG)
+refuses_dir("code_dir missing", os.path.join(STG, "nope"))
+os.symlink("/etc", os.path.join(STG, "link")); refuses_dir("code_dir symlink escaping staging", os.path.join(STG, "link"))
+# output cap while running (no Docker needed): a process printing endlessly is killed at the cap
+r = runner._run_capped(["python3", "-c", "import sys\nwhile True: sys.stdout.write('x'*65536)"], 10)
+check("stdout capped while running and process killed", r.get("output_truncated") and len(r["stdout"]) <= runner.MAX_OUT)
+r = runner._run_capped(["python3", "-c", "import time; time.sleep(30)"], 1)
+check("wall-clock timeout kills process", r.get("timeout") is True)
+
+cmd, _, _ = runner.build_command(IMG, d, ["python", "x.py"])
+s = " ".join(cmd)
+for needle in ["--network none", "--read-only", "--cap-drop ALL", "no-new-privileges", "--pids-limit 64",
+               "--memory 128m", "--memory-swap 128m", "--cpus 0.5", "--user 65534:65534", ":/work:ro", "timeout -s KILL 10"]:
+    check("has " + needle, needle in s)
+check("no privileged", "--privileged" not in s)
+check("no docker.sock", "docker.sock" not in s)
+check("only one -v", cmd.count("-v") == 1)
+refuses("network bridge", network="bridge")
+refuses("network host", network="host")
+refuses("memory 8g", memory_mb=8192)
+refuses("cpus 8", cpus=8)
+refuses("timeout 1h", timeout_s=3600)
+refuses("zero limit", memory_mb=0)
+refuses("extra mount", extra_mounts=["/:/host"])
+refuses("privileged", privileged=True)
+refuses("env", env={"A": "b"})
+refuses("unpinned image", image="python:3")
+refuses("not allowlisted", image="evil@sha256:" + "b" * 64)
+# gates: real run refused by default
+try:
+    runner.run(IMG, d, ["true"], dry_run=False); check("real run gated", False)
+except runner.PolicyError: check("real run gated", True)
+# approval is bound to an exact commit sha (not a bare file-exists flag)
+import tempfile, pathlib
+S1, S2 = "a" * 40, "b" * 40
+fake = pathlib.Path(tempfile.mkdtemp()); (fake / "tests" / "logs").mkdir(parents=True)
+(fake / "tests" / "logs" / "negative_test_x.log").write_text("ALL NEGATIVE TESTS PASSED"); (fake / "runner.py").write_text("x")
+os.utime(fake / "tests" / "logs" / "negative_test_x.log", (4e9, 4e9))
+_h, _e = runner.HERE, os.environ.get("NEXUS_SANDBOX_ENABLE"); runner.HERE = fake; os.environ["NEXUS_SANDBOX_ENABLE"] = "1"
+def gate(sha):
+    try: runner._check_gates(sha); return True
+    except runner.PolicyError: return False
+(fake / "OWNER_APPROVED").write_text("approved\n"); check("free-text OWNER_APPROVED (no sha) approves nothing", not gate(S1))
+(fake / "OWNER_APPROVED").write_text(f"{S1} # owner approved 2026-12-01\n"); check("listed sha passes the approval gate", gate(S1))
+check("a different sha is refused", not gate(S2)); check("no sha is refused", not gate(None)); check("short sha refused", not gate(S1[:7]))
+runner.HERE = _h
+if _e is None: os.environ.pop("NEXUS_SANDBOX_ENABLE", None)
+else: os.environ["NEXUS_SANDBOX_ENABLE"] = _e
+print("ALL POLICY TESTS PASSED" if not fails else f"FAILED: {fails}")
+sys.exit(1 if fails else 0)

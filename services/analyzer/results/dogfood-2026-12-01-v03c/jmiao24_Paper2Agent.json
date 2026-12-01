@@ -1,0 +1,133 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T07:48:13.774Z",
+  "project": {
+    "full_name": "jmiao24/Paper2Agent",
+    "html_url": "https://github.com/jmiao24/Paper2Agent",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "8c2d059165ef8cdcb70dbea76655b9c2b55b38e6",
+    "tree_sha": "48ced32e3379fa44ee4d2be3fa9819b3cb2cf6b3",
+    "repo_id": 1053373003,
+    "stars": 4123,
+    "archived": false,
+    "pushed_at": "2026-09-17T16:56:07Z"
+  },
+  "tree": {
+    "files": 76,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 178653
+    },
+    {
+      "name": "Shell",
+      "bytes": 2348
+    }
+  ],
+  "dependencies": {
+    "count": 0,
+    "ecosystems": [],
+    "sample": []
+  },
+  "frameworks": [],
+  "architecture": [
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "skills/paper2agent/paper2skill/scripts/test_paper_bundle.py",
+          "blob_sha": "36488bbfc7b63b704c8fa42820f2fa0fd38723ff"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "skill_card",
+      "trust": "detected",
+      "note": "4 SKILL.md file(s): agent-facing instructions exist (claimed behavior, not verified)",
+      "evidence": [
+        {
+          "path": "skills/paper2agent/SKILL.md",
+          "blob_sha": "d6e4f7a9997f7f6433d03c6c0573122940ecd2de"
+        },
+        {
+          "path": "skills/paper2agent/paper2agent-paper/SKILL.md",
+          "blob_sha": "901014b33c7f4c50f2388e6bc4dddbd56f77d016"
+        },
+        {
+          "path": "skills/paper2agent/paper2mcp/SKILL.md",
+          "blob_sha": "0695249a2bd508183a641114322f6e87208ef3dd"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "0f3f7cdc7858a35e52be85fff5395f9df8e2df64"
+        }
+      ]
+    },
+    {
+      "claim": "mentions GPU/CUDA",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "0f3f7cdc7858a35e52be85fff5395f9df8e2df64"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "27024f609b93371a212cca734fc3a95b7b7e9de5"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 2,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 6,
+    "bytes_read": 27154,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  },
+  "wrapper_suggestion": {
+    "kind": "skill_only",
+    "reason": "agent-facing docs exist but no safe adapter can be derived",
+    "trust": "detected",
+    "max_listable_trust": "detected",
+    "note": "a wrapper is not callable by others until tested"
+  },
+  "ci_commands": []
+}

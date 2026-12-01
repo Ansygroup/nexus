@@ -1,0 +1,145 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    env:
+      # Sandbox credits only. Real payments stay hard-locked OFF.
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      PSQL: psql
+      PGPASSWORD: nexus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: cargo test
+        run: cargo test --locked 2>&1 | tee /tmp/cargo-test.log
+      - name: build
+        run: cargo build --locked
+      - name: tool check (python3, curl)
+        run: python3 --version && curl --version | head -1
+      - name: run suites
+        env:
+          NEXUS_SERVER_LOG: /tmp/nexus-core.log
+          NEXUS_BIN: ${{ github.workspace }}/services/core/target/debug/nexus-core
+        run: |
+          set +e
+          set -uo pipefail
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export NEXUS_GITHUB_WEBHOOK_SECRET="whsec-ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          rm -rf /tmp/nexus-gh-fixtures; cp -r fixtures/github /tmp/nexus-gh-fixtures
+          export NEXUS_GITHUB_MODE=fake NEXUS_GITHUB_FIXTURES=/tmp/nexus-gh-fixtures
+          FAILS=0
+          start() { # fresh database each time (E2E T-AUD-1 deliberately corrupts the audit chain); rest = extra env
+            pkill -x nexus-core 2>/dev/null || true; sleep 0.5
+            psql -h 127.0.0.1 -U nexus -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS nexus WITH (FORCE)" -c "CREATE DATABASE nexus" >/dev/null || return 1
+            local mig=$1; shift
+            env NEXUS_APPLY_MIGRATIONS=$mig "$@" ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 &
+            for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && return 0; sleep 0.2; done
+            echo "server did not start"; tail -20 /tmp/nexus-core.log; return 1
+          }
+          start 1 || exit 1
+          echo "== E2E (M1+M2)"; node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
+          echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== gateway -> Rust registry bridge"; node sim/gateway_bridge.mjs 2>&1 | tee /tmp/gateway_bridge.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          pkill -x nexus-core || true
+          echo "failed suites: $FAILS"; exit $FAILS
+      - name: upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            /tmp/cargo-test.log
+            /tmp/e2e.log
+            /tmp/registry_e2e.log
+            /tmp/api_smoke.log
+            /tmp/capability_e2e.log
+            /tmp/capability_e2e_nomock.log
+            /tmp/gateway_bridge.log
+            /tmp/nexus-core.log
+
+  analyzer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install jsonschema
+      - name: analyzer + manifest checks (offline, no project code executed)
+        run: |
+          set +e
+          FAILS=0
+          node --check services/analyzer/analyze.mjs || FAILS=$((FAILS+1))
+          node --check services/analyzer/manifest.mjs || FAILS=$((FAILS+1))
+          echo "== manifest parity"; python3 services/core/contracts/manifest_parity_test.py || FAILS=$((FAILS+1))
+          echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
+          echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
+          echo "== planner tests"; node services/gateway/tests/planner_test.mjs || FAILS=$((FAILS+1))
+          echo "== sandbox policy tests (no Docker)"; python3 sandbox/tests/policy_test.py || FAILS=$((FAILS+1))
+          echo "== e2e fixtures pin"; python3 tests/e2e/pin.py --check || FAILS=$((FAILS+1))
+          echo "== adversarial security tests"; python3 tests/e2e/adversarial/test_adversarial.py || FAILS=$((FAILS+1))
+          echo "== lifecycle E2E (offline tier)"; python3 tests/e2e/lifecycle/e2e_lifecycle.py || FAILS=$((FAILS+1))
+          echo "failed suites: $FAILS"; exit $FAILS
+
+  sandbox-negative:
+    # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
+    # No secrets, read-only token. Nothing from a third party runs here.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: negative test
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          echo "image: $IMG"
+          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: negative-test-log
+          path: |
+            /tmp/negative_test.out
+            sandbox/tests/logs/

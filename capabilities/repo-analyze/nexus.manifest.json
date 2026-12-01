@@ -1,0 +1,18 @@
+{
+  "manifest_version": "1",
+  "project": "nexus-analyzer",
+  "commit_sha": "0000000000000000000000000000000000000000",
+  "license": "UNLICENSED",
+  "capabilities": [
+    {
+      "key": "repo.analyze",
+      "description": "Statically analyzes a public GitHub repository (no code is run) and returns detected capability kinds, a wrapper suggestion and trust counts.",
+      "input_schema": { "type": "object", "required": ["repo"], "additionalProperties": false, "properties": { "repo": { "type": "string", "minLength": 3, "maxLength": 100, "description": "owner/name" }, "ref": { "type": "string", "maxLength": 100 } } },
+      "output_schema": { "type": "object", "required": ["repo", "commit_sha", "capability_kinds", "wrapper_kind", "code_executed"], "properties": { "repo": { "type": "string" }, "commit_sha": { "type": "string", "minLength": 40, "maxLength": 40 }, "stars": { "type": "integer", "minimum": 0 }, "capability_kinds": { "type": "array", "items": { "type": "string" } }, "wrapper_kind": { "type": "string" }, "draft_manifest_capabilities": { "type": "array", "items": { "type": "string" } }, "license": { "type": "string" }, "trust": { "type": "object" }, "code_executed": { "type": "boolean" } } },
+      "runtime": { "kinds": ["github_actions"], "gpu": false, "vram_mb": 0, "memory_mb": 512, "region": "any" },
+      "permissions": { "network": "egress_allowlist", "egress_allowlist": ["api.github.com", "raw.githubusercontent.com"], "secrets": [], "filesystem": "scratch" },
+      "execution_policy": { "max_timeout_seconds": 120, "max_cost_micro": 0, "idempotent": true },
+      "entrypoint": { "kind": "command", "argv": ["node", "services/analyzer/capability-entry.mjs"] }
+    }
+  ]
+}

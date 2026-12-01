@@ -1,0 +1,132 @@
+{
+  "manifest": {
+    "manifest_version": "1",
+    "project": "composio",
+    "commit_sha": "037871f72e7ee26b5abf80ff6ac77cd0ceff7497",
+    "license": "MIT",
+    "capabilities": [
+      {
+        "key": "http.call",
+        "description": "Calls the HTTP service (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "composio"
+          ]
+        }
+      }
+    ]
+  },
+  "sidecar": {
+    "source_report": {
+      "full_name": "ComposioHQ/composio",
+      "commit_sha": "037871f72e7ee26b5abf80ff6ac77cd0ceff7497",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "http_adapter",
+      "reason": "web framework detected, no OpenAPI document (schemas unknown)",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "pnpm install --frozen-lockfile --ignore-scripts",
+          "from": ".github/workflows/agent-substrate.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm test:antislop",
+          "from": ".github/workflows/agent-substrate.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm typecheck:effect-rules",
+          "from": ".github/workflows/agent-substrate.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm lint:antislop",
+          "from": ".github/workflows/agent-substrate.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm install --frozen-lockfile",
+          "from": ".github/workflows/agent-substrate.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm install --frozen-lockfile --ignore-scripts",
+          "from": ".github/workflows/apollo-contract-nightly.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm install --frozen-lockfile",
+          "from": ".github/workflows/build-cli-binaries.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm build:packages",
+          "from": ".github/workflows/build-cli-binaries.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm build:binary:cross --target ${{ matrix.target }}",
+          "from": ".github/workflows/build-cli-binaries.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm build:binary:package",
+          "from": ".github/workflows/build-cli-binaries.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm install --frozen-lockfile",
+          "from": ".github/workflows/build-cli-binaries.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "pnpm install --frozen-lockfile",
+          "from": ".github/workflows/cli.install-e2e.yml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": [
+      "http.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted"
+    ]
+  },
+  "reason": null
+}

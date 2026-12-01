@@ -1,0 +1,33 @@
+{
+  "manifest": null,
+  "sidecar": {
+    "source_report": {
+      "full_name": "HKUDS/CLI-Anything",
+      "commit_sha": "34f519533bc175d2fe287ab8316b0dd99bb9cc43",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "skill_only",
+      "reason": "agent-facing docs exist but no safe adapter can be derived",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "pip install awscli",
+          "from": ".github/workflows/deploy-pages.yml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": []
+  },
+  "reason": "skill_only: claimed card, no callable capability"
+}

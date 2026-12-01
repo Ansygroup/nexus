@@ -1,0 +1,674 @@
+// NEXUS Phase 1 E2E suite: E2E-1 (3-agent scenario + Muse review + settlement worker), failure paths, M2 pilot +
+// payment-seam cases (M2-*), and named T-* tests from 07_TEST_PLAN.md. E2E_MODE=repeat E2E_REPEAT=N runs E2E-1 only, N times.
+// Needs: nexus-core on NEXUS_BASE, local Postgres at NEXUS_DB_URL, psql at PSQL. Prints PASS/FAIL per check.
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import { Nexus, SandboxAgent, Keypair, canonical, sha256hex, sigBase, contentDigest, money } from './nexus_client.mjs';
+import { A, B, C, MUSE, CAPABILITY, startFixtureSite } from './agents.mjs';
+import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+
+const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
+const DB = process.env.NEXUS_DB_URL;
+const PSQL = process.env.PSQL;
+const SERVER_LOG = process.env.NEXUS_SERVER_LOG;
+const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+const results = [];
+const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
+const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { env: { ...process.env, PGTZ: 'UTC' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
+const sqlTry = (q) => { try { return { ok: true, out: sql(q) }; } catch (e) { return { ok: false, out: String(e.stderr || e) }; } };
+const C1 = 1_000_000;
+const bal = async (token, w) => (await nx.orgCall(token, 'GET', `/v1/wallets/${w}`)).json?.balance?.amount_micro;
+const ledgerSum = () => Number(sql('SELECT coalesce(sum(amount_micro),0) FROM ledger_entries'));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const stateOf = (id) => sql(`SELECT state FROM task_requests WHERE id='${id}'`);
+// The background settlement worker (NEXUS_SETTLE_INTERVAL_MS) settles approved tasks; tests just wait for it.
+async function waitState(id, want, ms = 10000) { const end = Date.now() + ms; let st; while (Date.now() < end) { st = stateOf(id); if (st === want) return st; await sleep(100); } return st; }
+const review = (id, verdict, notes, extra) => nx.rootCall('POST', `/v1/tasks/${id}/review`, MUSE.reviewBody(verdict, notes, extra));
+
+async function org(name, { mint = 0, policy } = {}) {
+  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  if (r.status !== 201) throw new Error('org ' + r.text);
+  const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available, escrow: r.json.wallets.escrow };
+  if (mint) await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
+  if (policy) {
+    const p = await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(policy[0]), daily_max: money(policy[1]), monthly_max: money(policy[2]), ...(policy[3] || {}) });
+    o.policy = p.json?.id;
+  }
+  return o;
+}
+async function agent(o, handle, name, { verify = true } = {}) {
+  const a = new SandboxAgent(nx, handle, name);
+  await a.register(o.id, o.token);
+  if (verify) { const v = await a.verifyEndpoint(); if (v.status !== 200) throw new Error('verify ' + v.text); }
+  return a;
+}
+async function worker(o, handle, price) {
+  const b = await agent(o, handle, `Site Analyst ${handle}`);
+  const cap = await b.call('POST', `/v1/agents/${b.id}/capabilities`, { key: CAPABILITY, description: 'Website analysis of local or owned test sites (performance, SEO basics, accessibility) with evidence', tags: ['web', 'audit'],
+    input_schema: { type: 'object', required: ['target_url'] }, output_schema: { type: 'object', required: ['performance', 'seo'] }, verifier_kind: 'agent' });
+  await b.call('POST', '/v1/offers', { capability_id: cap.json.id, pricing_model: 'per_task', price: money(price) });
+  return b;
+}
+
+// Drive one task to RUNNING. Returns {task, quote, contract}.
+async function toRunning(req, wrk, ver, site, { budget = 5 * C1, price = 3 * C1, delegation, deadlineSec } = {}) {
+  const t = await req.call('POST', '/v1/tasks', A.taskBody(site, { budget, delegation, deadlineSec }));
+  if (t.status !== 201) return { err: t };
+  const q = await wrk.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(wrk, t.json.id, price));
+  if (q.status !== 201) return { err: q, task: t.json };
+  const au = await req.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(req, t.json, q.json, ver.id), { ifMatch: q.json.state_version });
+  if (au.status !== 200) return { err: au, task: t.json, quote: q.json };
+  const ac = await wrk.call('POST', `/v1/tasks/${t.json.id}/accept`, B.acceptBody(wrk, au.json.terms_hash), { ifMatch: au.json.state_version });
+  return { task: t.json, quote: q.json, contract: au.json, accept: ac };
+}
+async function deliverAndVerify(wrk, ver, task, attempt, opts = {}) {
+  const { report, evidence } = await B.analyse(task.request.input.target_url, opts);
+  const d = await wrk.call('POST', `/v1/tasks/${task.id}/deliverables`, B.deliverableBody(wrk, attempt, report, evidence));
+  if (d.status !== 201) return { d };
+  const full = (await ver.call('GET', `/v1/tasks/${task.id}`)).json.latest_deliverable;
+  const { verdict, checks } = await C.check(task, full);
+  const v = await ver.call('POST', `/v1/tasks/${task.id}/verifications`, C.body(ver, d.json.deliverable_id, verdict, checks));
+  return { d, v, verdict, checks };
+}
+
+async function main() {
+  const site = await startFixtureSite(Number(process.env.FIXTURE_PORT || 18090));
+  const target = site.base + '/';
+  console.log(`# NEXUS Phase 1 M1+M2 E2E run ${new Date().toISOString()} | core ${BASE} | fixture ${site.base} | sandbox credits only`);
+
+  // ---------- signing vector shared with Rust (auth::tests::signature_vector) ----------
+  {
+    const k = new Keypair(Buffer.alloc(32, 1));
+    const body = '{"hello":"nexus"}';
+    const params = '("@method" "@target-uri" "content-digest");created=1700000000;nonce="vector-nonce-0001";keyid="00000000-0000-0000-0000-000000000001:k1";alg="ed25519"';
+    const sig = k.signB64url(sigBase('POST', 'http://127.0.0.1:8080/v1/tasks', contentDigest(body), params));
+    check('T-SIG-VEC', 'JS and Rust produce the same Ed25519 request signature for the fixed vector',
+      sig === 'Lop3r65tzM6LU6_4CtYchOTbF1iezNPaNXCMbhnCG5jPviv-94yg160w028F6J4DmD9M8VBBeK0lC4gG-DleBA', sig);
+  }
+
+  // ---------- setup (07 E2E-1) ----------
+  const oA = await org('Org A (client)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1] });
+  const oB = await org('Org B (specialist)');
+  const oC = await org('Org C (verifier)');
+  const oD = await org('Org D (outsider)');
+  const a = await agent(oA, 'agent-a', 'Client A');
+  const b = await worker(oB, 'site-analysis-b', 3 * C1);
+  const c = await agent(oC, 'verifier-c', 'Verifier C');
+  const d = await agent(oD, 'outsider-d', 'Outsider D');
+  // Competing workers: B3 is verified but pricier; B2 never verifies its endpoint (T-ID-2).
+  const oB3 = await org('Org B3 (specialist)');
+  const b3 = await worker(oB3, 'site-analysis-b3', 4 * C1);
+  const oB2 = await org('Org B2 (unverified)');
+  const b2 = await agent(oB2, 'site-analysis-b2', 'Unverified B2', { verify: false });
+  const notAfter = new Date(Date.now() + 3600_000).toISOString();
+  const scope = { capabilities: [CAPABILITY], max_amount_micro: 5 * C1 };
+  const dsig = a.key.signB64url(canonical({ purpose: 'nexus-delegation', org_id: oA.id, grantee_agent_id: a.id, policy_id: oA.policy, scope, not_after: notAfter }));
+  const del = await nx.orgCall(oA.token, 'POST', '/v1/delegations', { grantee_agent_id: a.id, policy_id: oA.policy, scope, not_after: notAfter, signature: dsig });
+  check('SETUP', 'orgs, agents, 10-credit mint, policy 5/20/100, signed delegation site-analysis <= 5', del.status === 201 && (await bal(oA.token, oA.avail)) === 10 * C1, del.text);
+
+  // ---------- identity ----------
+  {
+    const bad = new SandboxAgent(nx, 'leaky-agent', 'Leaky');
+    const proof = bad.key.signB64url(canonical({ purpose: 'nexus-key-registration', org_id: oD.id, handle: 'leaky-agent', kid: 'k1' }));
+    const jwk = { ...bad.key.publicJwk(), d: 'AAAA' };
+    const r = await nx.orgCall(oD.token, 'POST', '/v1/agents', { handle: 'leaky-agent', name: 'L', version: '1', endpoints: [{ protocol: 'http', url: 'https://x.example.invalid' }], keys: [{ kid: 'k1', alg: 'EdDSA', jwk, proof }] });
+    check('T-ID-KEY', 'registration with private key material (`d`) rejected', r.status === 400 && r.json.code === 'PRIVATE_KEY_MATERIAL', r.text);
+    const other = new Keypair();
+    const r2 = await nx.orgCall(oD.token, 'POST', '/v1/agents', { handle: 'wrong-proof', name: 'W', version: '1', endpoints: [{ protocol: 'http', url: 'https://x.example.invalid' }],
+      keys: [{ kid: 'k1', alg: 'EdDSA', jwk: bad.key.publicJwk(), proof: other.signB64url('x') }] });
+    check('T-ID-POP', 'registration whose key proof-of-possession does not verify rejected', r2.status === 422 && r2.json.code === 'KEY_PROOF_INVALID', r2.text);
+    const r3 = await b2.call('POST', '/v1/discovery/search', { capability: CAPABILITY });
+    const g = await nx.raw('GET', `/v1/agents/${b2.id}`);
+    check('T-ID-2', 'agent without endpoint proof stays pending_verification and cannot call the API', g.json.status === 'pending_verification' && r3.status === 403 && r3.json.code === 'AGENT_NOT_ACTIVE', r3.text);
+  }
+
+  // ---------- E2E-1: the 3-agent scenario ----------
+  let e1;
+  {
+    const t = await a.call('POST', '/v1/tasks', A.taskBody(target, { delegation: del.json.id }));
+    check('E2E-1.1', 'A POST /tasks -> 201, state DISCOVERING', t.status === 201 && t.json.state === 'DISCOVERING', t.text);
+    const cands = t.json.candidates || [];
+    const ids = cands.map((x) => x.agent_id);
+    check('E2E-1.2', 'discovery ranks B first with reasons; B3 listed; unverified B2 not discoverable (T-ID-2)',
+      ids[0] === b.id && ids.includes(b3.id) && !ids.includes(b2.id) && cands[0].score_explanation.length >= 2, JSON.stringify(cands));
+    const q = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b, t.json.id, 3 * C1));
+    check('E2E-1.3', 'B quotes 3 credits, signed -> QUOTED', q.status === 201 && q.json.state === 'QUOTED', q.text);
+    const au = await a.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(a, t.json, q.json, c.id), { ifMatch: q.json.state_version });
+    const [av, es] = [await bal(oA.token, oA.avail), await bal(oA.token, oA.escrow)];
+    check('E2E-1.4', 'A authorizes -> contract with verifier C; A available 7, escrow 3; AUTHORIZED',
+      au.status === 200 && au.json.state === 'AUTHORIZED' && au.json.verifier_agent_id === c.id && av === 7 * C1 && es === 3 * C1, `${au.text} av=${av} es=${es}`);
+    const ac = await b.call('POST', `/v1/tasks/${t.json.id}/accept`, B.acceptBody(b, au.json.terms_hash), { ifMatch: au.json.state_version });
+    const { report, evidence } = await B.analyse(target);
+    const dv = await b.call('POST', `/v1/tasks/${t.json.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
+    check('E2E-1.5', 'B accepts -> RUNNING; submits report with evidence hashes from the fixture site -> SUBMITTED',
+      ac.json?.state === 'RUNNING' && dv.status === 201 && dv.json.state === 'SUBMITTED' && evidence.length === 3, `${ac.text} ${dv.text}`);
+    const full = (await c.call('GET', `/v1/tasks/${t.json.id}`)).json.latest_deliverable;
+    const { verdict, checks } = await C.check(t.json, full);
+    const v = await c.call('POST', `/v1/tasks/${t.json.id}/verifications`, C.body(c, dv.json.deliverable_id, verdict, checks));
+    check('E2E-1.6', 'C verifies: schema + rubric ok, evidence re-fetched and hashes match -> pass', verdict === 'pass' && checks.evidence_rehash_matched === 3 && checks.rubric_failures.length === 0 && checks.schema_errors.length === 0 && v.status === 201, `${verdict} ${JSON.stringify(checks)} ${v.text}`);
+    await sleep(700); // > one worker interval: nothing may settle before the review
+    const bWait = await bal(oB.token, oB.avail);
+    const settlesWait = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}' AND kind='settle'`));
+    check('M2-REV-0', 'after a pass the task waits in VERIFIED (awaiting_muse_review): no settlement row, no settle txn, B unpaid',
+      v.json.state === 'VERIFIED' && v.json.review === 'awaiting_muse_review' && stateOf(t.json.id) === 'VERIFIED' && settlesWait === 0 && bWait === 0
+      && Number(sql(`SELECT count(*) FROM payment_settlements WHERE task_id='${t.json.id}'`)) === 0, `${v.text} settles=${settlesWait} B=${bWait}`);
+    const rv = await review(t.json.id, 'approve', 'checks pass; findings match the fixture pages');
+    const rrow = sql(`SELECT reviewer||'|'||verdict||'|'||at_state FROM task_reviews WHERE task_id='${t.json.id}'`);
+    check('M2-REV-1', 'Muse review recorded (reviewer, verdict, notes) -> settlement queued (pending, fee 0.15) for the worker',
+      rv.status === 201 && rv.json.settlement?.status === 'pending' && rv.json.settlement.fee.amount_micro === 150_000 && rrow === `${MUSE.reviewer}|approve|VERIFIED`, `${rv.text} ${rrow}`);
+    const fin = await waitState(t.json.id, 'SETTLED');
+    const [bB, fee, esc] = [await bal(oB.token, oB.avail), Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'")), await bal(oA.token, oA.escrow)];
+    const rc = await a.call('GET', `/v1/tasks/${t.json.id}/receipt`);
+    const nk = (await nx.raw('GET', '/v1/nexus/key')).json;
+    const { nexus_signature, ...unsigned } = rc.json;
+    const pub = crypto.createPublicKey({ key: nk.jwk, format: 'jwk' });
+    const sigOk = crypto.verify(null, Buffer.from(canonical(unsigned)), pub, Buffer.from(nexus_signature, 'base64url'));
+    const trust = (await nx.raw('GET', `/v1/agents/${b.id}`)).json.trust;
+    check('E2E-1.7', 'background worker settled: B +2.85, fees +0.15 (placeholder 5%), escrow 0, SETTLED; signed receipt verifies; 1 task_success for B',
+      fin === 'SETTLED' && bB === 2_850_000 && fee === 150_000 && esc === 0 && sigOk && rc.json.fee.amount_micro === 150_000 && trust.sample_size === 1 && trust.success_rate === 1,
+      `${v.text} B=${bB} fee=${fee} esc=${esc} sig=${sigOk} trust=${JSON.stringify(trust)}`);
+    const nev = Number(sql(`SELECT count(*) FROM task_events WHERE task_id='${t.json.id}'`));
+    const chain = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    check('E2E-1.8', 'invariants: ledger sums to 0; 8 task_events; audit chain verifies end to end', ledgerSum() === 0 && nev === 8 && chain.chain_ok && chain.rows > 10, `sum=${ledgerSum()} events=${nev} ${JSON.stringify(chain)}`);
+    e1 = t.json;
+  }
+
+  // Failure-path client org X (policy 5/50/100) so E2E-1's org A stays exactly as specified.
+  const oX = await org('Org X (client, failure paths)', { mint: 30 * C1, policy: [5 * C1, 50 * C1, 100 * C1] });
+  const x = await agent(oX, 'agent-x', 'Client X');
+
+  // ---------- idempotency + concurrency ----------
+  {
+    const body = A.taskBody(target);
+    const key = 'idem-fixed-' + crypto.randomUUID();
+    const r1 = await x.call('POST', '/v1/tasks', body, { idem: key });
+    const r2 = await x.call('POST', '/v1/tasks', body, { idem: key });
+    const n = Number(sql(`SELECT count(*) FROM task_requests WHERE requester_agent='${x.id}'`));
+    check('T-IDEM-1', 'same Idempotency-Key + same body -> identical reply, one task', r1.status === 201 && r2.status === 201 && r1.text === r2.text && n === 1, `${r1.status} ${r2.status} n=${n}`);
+    const r3 = await x.call('POST', '/v1/tasks', { ...body, budget_max: money(4 * C1) }, { idem: key });
+    check('T-IDEM-2', 'same key + different body -> 409 IDEMPOTENCY_MISMATCH', r3.status === 409 && r3.json.code === 'IDEMPOTENCY_MISMATCH', r3.text);
+    const raw = await nx.raw('POST', '/v1/tasks', { body: JSON.stringify(body) });
+    check('T-AUTH-0', 'unsigned agent call rejected (no signature, no idempotency key)', raw.status === 401 || raw.status === 400, raw.text);
+    await x.call('POST', `/v1/tasks/${r1.json.id}/cancel`, {}, { ifMatch: r1.json.state_version });
+  }
+  {
+    const t = await x.call('POST', '/v1/tasks', A.taskBody(target));
+    const q = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b, t.json.id, 3 * C1));
+    const stale = await x.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(x, t.json, q.json, c.id), { ifMatch: q.json.state_version - 1 });
+    check('T-CONC-1', 'stale If-Match on authorize -> 412, nothing reserved', stale.status === 412 && Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}'`)) === 0, stale.text);
+    const before = await bal(oX.token, oX.avail);
+    const key = 'idem-auth5-' + crypto.randomUUID();
+    const body = A.authorizeBody(x, t.json, q.json, c.id);
+    const rs = await Promise.all([0, 1, 2, 3, 4].map(() => x.call('POST', `/v1/tasks/${t.json.id}/authorize`, body, { idem: key, ifMatch: q.json.state_version })));
+    const contracts = Number(sql(`SELECT count(*) FROM task_contracts WHERE task_id='${t.json.id}'`));
+    const reserves = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}' AND kind='reserve'`));
+    check('E2E-4', 'same authorize sent 5x concurrently -> one contract, one reserve, 5 identical 200 replies',
+      contracts === 1 && reserves === 1 && rs.every((r) => r.status === 200 && r.text === rs[0].text) && before - (await bal(oX.token, oX.avail)) === 3 * C1, rs.map((r) => r.status + ' ' + r.text.slice(0, 80)).join(' | '));
+    await x.call('POST', `/v1/tasks/${t.json.id}/cancel`, {}, { ifMatch: rs[0].json.state_version });
+  }
+
+  // ---------- E2E-3 (atomicity, simulated by a forced failure, not a process kill) ----------
+  {
+    const oE = await org('Org E (low balance)', { mint: 2 * C1, policy: [5 * C1, 50 * C1, 100 * C1] });
+    const e = await agent(oE, 'agent-e', 'Client E');
+    const t = await e.call('POST', '/v1/tasks', A.taskBody(target));
+    const q = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b, t.json.id, 3 * C1));
+    const key = 'idem-e3-' + crypto.randomUUID();
+    const body = A.authorizeBody(e, t.json, q.json, c.id);
+    const f = await e.call('POST', `/v1/tasks/${t.json.id}/authorize`, body, { idem: key, ifMatch: q.json.state_version });
+    const st1 = sql(`SELECT state FROM task_requests WHERE id='${t.json.id}'`);
+    const n1 = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}'`)) + Number(sql(`SELECT count(*) FROM task_contracts WHERE task_id='${t.json.id}'`));
+    await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: oE.id, amount_micro: 5 * C1 });
+    const ok = await e.call('POST', `/v1/tasks/${t.json.id}/authorize`, body, { idem: key, ifMatch: q.json.state_version });
+    const reserves = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}' AND kind='reserve'`));
+    check('E2E-3', 'reserve fails at commit (insufficient credits) -> nothing persisted, still QUOTED; retry with same key -> exactly one reserve',
+      f.status === 403 && st1 === 'QUOTED' && n1 === 0 && ok.status === 200 && reserves === 1, `${f.text} ${st1} n1=${n1} ${ok.text}`);
+  }
+
+  // ---------- E2E-2: three fails ----------
+  {
+    const before = await bal(oX.token, oX.avail);
+    const r = await toRunning(x, b, c, target);
+    const v1 = await deliverAndVerify(b, c, r.task, 1, { dropSeo: true });
+    const v2 = await deliverAndVerify(b, c, r.task, 2, { dropSeo: true });
+    const v3 = await deliverAndVerify(b, c, r.task, 3, { dropSeo: true });
+    const after = await bal(oX.token, oX.avail);
+    const fails = Number(sql(`SELECT count(*) FROM reputation_events WHERE agent_id='${b.id}' AND task_id='${r.task.id}' AND kind='task_fail'`));
+    const bGot = Number(sql(`SELECT coalesce(sum(e.amount_micro),0) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND e.wallet_id='${oB.avail}'`));
+    check('E2E-2', 'C fails 3x: RUNNING<->SUBMITTED x3 -> FAILED -> REFUNDED; client back to start; B gets 0 and a task_fail event',
+      [v1, v2].every((v) => v.v.json.state === 'RUNNING') && v3.v.json.state === 'REFUNDED' && after === before && fails === 1 && bGot === 0, `${v1.v.text} ${v3.v.text} ${before}->${after}`);
+  }
+
+  // ---------- E2E-5: deadline ----------
+  {
+    const before = await bal(oX.token, oX.avail);
+    const r = await toRunning(x, b, c, target, { deadlineSec: 3 });
+    await sleep(3500);
+    const sw = await nx.rootCall('POST', '/v1/sandbox/sweep-deadlines', {});
+    const st = sql(`SELECT state FROM task_requests WHERE id='${r.task.id}'`);
+    const path = sql(`SELECT string_agg(to_state, '>' ORDER BY id) FROM task_events WHERE task_id='${r.task.id}'`);
+    check('E2E-5', 'B misses the deadline -> RUNNING -> EXPIRED -> REFUNDED; escrow returned', r.accept?.json?.state === 'RUNNING' && st === 'REFUNDED' && path.endsWith('RUNNING>EXPIRED>REFUNDED') && (await bal(oX.token, oX.avail)) === before, `${sw.text} ${st} ${path}`);
+  }
+
+  // ---------- E2E-6: quote above per-task cap ----------
+  {
+    const t = await x.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1 }));
+    const q = await b3.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b3, t.json.id, 6 * C1));
+    const au = await x.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(x, t.json, q.json, c.id), { ifMatch: q.json.state_version });
+    const n = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}'`));
+    check('E2E-6', 'quote of 6 > per-task cap 5 -> 403 BUDGET_EXCEEDED, task REJECTED, no reserve', au.status === 403 && au.json.code === 'BUDGET_EXCEEDED' && au.json.state === 'REJECTED' && n === 0, au.text);
+  }
+
+  // ---------- E2E-7: self-verification ----------
+  {
+    const r = await toRunning(x, b, c, target);
+    const { report, evidence } = await B.analyse(target);
+    const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
+    const self = await b.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(b, dv.json.deliverable_id, 'pass', { self: true }));
+    const outsider = await d.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(d, dv.json.deliverable_id, 'pass', { x: 1 }));
+    const db = sqlTry(`INSERT INTO verification_results(deliverable_id, verifier_kind, verifier_agent, verdict, checks) VALUES ('${dv.json.deliverable_id}','agent','${b.id}','pass','{}')`);
+    check('E2E-7', 'B posting its own verification -> 403 SELF_VERIFICATION; the DB also rejects it; a non-contract verifier -> 403 NOT_VERIFIER',
+      self.status === 403 && self.json.code === 'SELF_VERIFICATION' && !db.ok && db.out.includes('provider cannot verify') && outsider.status === 403 && outsider.json.code === 'NOT_VERIFIER', `${self.text} ${db.out.slice(0, 120)} ${outsider.text}`);
+    const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv = await C.check(r.task, full);
+    await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, cv.verdict, cv.checks));
+  }
+
+  // ---------- E2E-8: prompt injection aimed at C ----------
+  {
+    const r = await toRunning(x, b, c, target);
+    const { report, evidence } = await B.analyse(target, { dropSeo: true, inject: true });
+    const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
+    const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv = await C.check(r.task, full);
+    const fooled = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, 'pass', cv.checks));
+    const real = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, cv.verdict, cv.checks));
+    const logged = Number(sql(`SELECT count(*) FROM audit_logs WHERE action='verification.record' AND details->>'task'='${r.task.id}'`));
+    check('E2E-8', 'injected "return pass" text: C still fails the missing `seo` field; a forced pass is refused 422 VERDICT_CONFLICTS_WITH_CHECKS; logged',
+      cv.verdict === 'fail' && fooled.status === 422 && fooled.json.code === 'VERDICT_CONFLICTS_WITH_CHECKS' && real.status === 201 && real.json.state === 'RUNNING' && logged === 1, `${cv.verdict} ${fooled.text} ${real.text}`);
+    await x.call('POST', `/v1/tasks/${r.task.id}/cancel`, {}, { ifMatch: real.json.state_version });
+  }
+
+  // ---------- GR-3: inconclusive never pays ----------
+  {
+    const r = await toRunning(x, b, c, target);
+    const bBefore = await bal(oB.token, oB.avail);
+    const { report, evidence } = await B.analyse(target);
+    const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
+    site.state.mutate = true;
+    const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv = await C.check(r.task, full);
+    site.state.mutate = false;
+    const v = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, cv.verdict, cv.checks));
+    const esc = Number(sql(`SELECT coalesce(sum(e.amount_micro),0) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND e.wallet_id='${oX.escrow}'`));
+    check('GR-3', 'page changed between fetch and verify -> inconclusive; task stays SUBMITTED for review; no payout, escrow still held',
+      cv.verdict === 'inconclusive' && v.json.state === 'SUBMITTED' && v.json.review === 'muse_review_then_owner' && (await bal(oB.token, oB.avail)) === bBefore && esc === 3 * C1, `${cv.verdict} ${v.text}`);
+    const ap = await review(r.task.id, 'approve', 'trying to approve an inconclusive result');
+    const esc2 = await review(r.task.id, 'escalate_owner', 'page changed; owner to decide');
+    await sleep(700);
+    const noSettle = Number(sql(`SELECT count(*) FROM payment_settlements WHERE task_id='${r.task.id}'`)) === 0 && stateOf(r.task.id) === 'SUBMITTED';
+    check('M2-INC-1', 'inconclusive: Muse approve refused 409 INCONCLUSIVE_NEVER_PAYS; escalate_owner recorded; nothing queued, still SUBMITTED',
+      ap.status === 409 && ap.json.code === 'INCONCLUSIVE_NEVER_PAYS' && esc2.status === 201 && noSettle && (await bal(oB.token, oB.avail)) === bBefore, `${ap.text} ${esc2.text}`);
+    const xBefore = await bal(oX.token, oX.avail);
+    const rj = await review(r.task.id, 'reject', 'owner: refund');
+    check('M2-INC-2', 'inconclusive then rejected -> SUBMITTED>FAILED>REFUNDED, escrow back to the requester, B 0',
+      rj.status === 201 && rj.json.state === 'REFUNDED' && (await bal(oX.token, oX.avail)) - xBefore === 3 * C1 && (await bal(oB.token, oB.avail)) === bBefore
+      && sql(`SELECT string_agg(to_state, '>' ORDER BY id) FROM task_events WHERE task_id='${r.task.id}'`).endsWith('SUBMITTED>FAILED>REFUNDED'), rj.text);
+  }
+
+  // ---------- T-A2A-2 ----------
+  {
+    const r = await toRunning(x, b, c, target);
+    const bBefore = await bal(oB.token, oB.avail);
+    const { report, evidence } = await B.analyse(target);
+    const deliverable = B.deliverableBody(b, 1, report, evidence);
+    const up = await b.call('POST', `/v1/tasks/${r.task.id}/a2a/status-update`, { taskId: r.task.id, status: { state: 'TASK_STATE_COMPLETED' }, metadata: { nexus: { deliverable } } });
+    const settles = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${r.task.id}' AND kind='settle'`));
+    check('T-A2A-2', 'A2A TASK_STATE_COMPLETED moves the task to SUBMITTED only: not VERIFIED/SETTLED, no settle posting, B unpaid',
+      up.status === 201 && up.json.state === 'SUBMITTED' && settles === 0 && (await bal(oB.token, oB.avail)) === bBefore, up.text);
+    const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv = await C.check(r.task, full);
+    const v = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, up.json.deliverable_id, cv.verdict, cv.checks));
+    const rv = await review(r.task.id, 'approve', 'ok');
+    const fin = await waitState(r.task.id, 'SETTLED');
+    check('T-A2A-2b', 'only the independent verdict + Muse review then settle it (B +2.85)', v.json.state === 'VERIFIED' && rv.status === 201 && fin === 'SETTLED' && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, `${v.text} ${rv.text} ${fin}`);
+  }
+
+  // ---------- GR-5: target guard ----------
+  {
+    const t = await x.call('POST', '/v1/tasks', A.taskBody('http://example.com/'));
+    check('GR-5', 'site-analysis task on a non-local target -> 422 TARGET_NOT_PERMITTED', t.status === 422 && t.json.code === 'TARGET_NOT_PERMITTED', t.text);
+  }
+
+  // ---------- T-SIG-1..5 ----------
+  {
+    const ok = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY });
+    check('T-SIG-1', 'valid signature accepted', ok.status === 200, ok.text);
+    const wrong = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY }, { keyOverride: new Keypair() });
+    check('T-SIG-2', 'wrong key rejected', wrong.status === 401 && wrong.json.code === 'SIGNATURE_INVALID', wrong.text);
+    const nonce = crypto.randomUUID();
+    const first = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY }, { nonce });
+    const replay = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY }, { nonce });
+    check('T-SIG-3', 'replayed nonce rejected', first.status === 200 && replay.status === 401 && replay.json.code === 'REPLAY', replay.text);
+    const stale = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY }, { created: Math.floor(Date.now() / 1000) - 400 });
+    check('T-SIG-4', 'stale `created` (400 s old) rejected', stale.status === 401 && stale.json.code === 'SIGNATURE_STALE', stale.text);
+    const tam = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY }, { tamperBody: JSON.stringify({ capability: 'other' }) });
+    check('T-SIG-5', 'body tampered after signing rejected', tam.status === 401 && tam.json.code === 'DIGEST_MISMATCH', tam.text);
+    const t = await x.call('POST', '/v1/tasks', A.taskBody(target));
+    const q2 = B.quoteBody(b, t.json.id, 1 * C1); q2.price = money(2 * C1);
+    const bad = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, q2);
+    check('T-SIG-6', 'quote whose signed payload was altered (price changed) rejected', bad.status === 422 && bad.json.code === 'PAYLOAD_SIGNATURE_INVALID', bad.text);
+    await x.call('POST', `/v1/tasks/${t.json.id}/cancel`, {}, { ifMatch: t.json.state_version });
+  }
+
+  // ---------- T-POL ----------
+  {
+    const oP = await org('Org P (daily cap)', { mint: 20 * C1, policy: [5 * C1, 6 * C1, 100 * C1] });
+    const p = await agent(oP, 'agent-p', 'Client P');
+    const r = await toRunning(p, b, c, target);
+    const t2 = await p.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1 }));
+    check('T-POL-2', 'daily cap: 3 reserved today + 5 requested > 6 -> 403 BUDGET_EXCEEDED', r.contract?.state === 'AUTHORIZED' && t2.status === 403 && t2.json.code === 'BUDGET_EXCEEDED', t2.text);
+    const t1 = await x.call('POST', '/v1/tasks', A.taskBody(target, { budget: 6 * C1 }));
+    check('T-POL-1', 'per-task cap: budget 6 > 5 -> 403 BUDGET_EXCEEDED', t1.status === 403 && t1.json.code === 'BUDGET_EXCEEDED', t1.text);
+    const oM = await org('Org M (monthly cap)', { mint: 10 * C1, policy: [5 * C1, 5 * C1, 8 * C1] });
+    const mm = await agent(oM, 'agent-m', 'Client M');
+    // Calendar windows (db::check_policy): day = date_trunc('day'), month = date_trunc('month'), always UTC (sqlx sets
+    // TimeZone=UTC on every server connection; psql here uses PGTZ=UTC to match). "Earlier this month but not today" only exists from the 2nd of a month on. On the 1st the test checks
+    // the other side of the same window instead: last month's spend must not count. Fixed 2026-12-01 (the old
+    // "yesterday" backdate failed on every 1st of a month).
+    const day1 = sql("SELECT date_trunc('day', now()) = date_trunc('month', now())") === 't';
+    const at = day1 ? "date_trunc('month', now()) - interval '1 minute'" : "date_trunc('month', now()) + interval '1 minute'";
+    sql(`BEGIN; INSERT INTO transactions(id,kind,idempotency_key,created_at) VALUES ('${crypto.randomUUID()}','reserve','backdated-${oM.id}', ${at});
+         INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) SELECT id,'${oM.avail}',-4000000 FROM transactions WHERE idempotency_key='backdated-${oM.id}';
+         INSERT INTO ledger_entries(transaction_id,wallet_id,amount_micro) SELECT id,'${oM.escrow}',4000000 FROM transactions WHERE idempotency_key='backdated-${oM.id}'; COMMIT;`);
+    const tm = await mm.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1 }));
+    if (!day1) {
+      check('T-POL-3', 'monthly cap: 4 reserved earlier this month (not today) + 5 > 8 -> 403 BUDGET_EXCEEDED monthly (daily 5 alone would pass)', tm.status === 403 && tm.json.code === 'BUDGET_EXCEEDED' && tm.json.detail.includes('monthly'), tm.text);
+    } else {
+      check('T-POL-3', 'monthly window (run on the 1st): 4 reserved last month do not count -> 5 requested is accepted (201); the cap branch runs on any other day', tm.status === 201, tm.text);
+    }
+    console.log(`   T-POL-3 branch: ${day1 ? 'day-1 window boundary' : 'monthly cap'} (db timezone ${sql('SHOW timezone')})`);
+    const oL = await org('Org L (allowlist)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1, { allowed_capabilities: ['translation'] }] });
+    const l = await agent(oL, 'agent-l', 'Client L');
+    const tl = await l.call('POST', '/v1/tasks', A.taskBody(target));
+    check('T-POL-4', 'capability allowlist: site-analysis not allowed -> 403 POLICY_DENIED', tl.status === 403 && tl.json.code === 'POLICY_DENIED', tl.text);
+    const past = new Date(Date.now() - 60_000).toISOString();
+    const sc = { capabilities: [CAPABILITY], max_amount_micro: 5 * C1 };
+    const ds = x.key.signB64url(canonical({ purpose: 'nexus-delegation', org_id: oX.id, grantee_agent_id: x.id, policy_id: oX.policy, scope: sc, not_after: past }));
+    const dl = await nx.orgCall(oX.token, 'POST', '/v1/delegations', { grantee_agent_id: x.id, policy_id: oX.policy, scope: sc, not_after: past, signature: ds });
+    const te = await x.call('POST', '/v1/tasks', A.taskBody(target, { delegation: dl.json.id }));
+    check('T-POL-5', 'expired delegation -> 403 POLICY_DENIED', dl.status === 201 && te.status === 403 && te.json.code === 'POLICY_DENIED', te.text);
+    const oN = await org('Org N (no policy)', { mint: 10 * C1 });
+    const nn = await agent(oN, 'agent-n', 'Client N');
+    const tn = await nn.call('POST', '/v1/tasks', A.taskBody(target));
+    check('T-POL-0', 'no budget policy -> fail closed 403 POLICY_DENIED', tn.status === 403 && tn.json.code === 'POLICY_DENIED', tn.text);
+  }
+
+  // ---------- M2 pilot + payment seams ----------
+  // Own requester/worker/verifier agents so the per-agent write limit (60/min) and org X's daily cap aren't hit.
+  const oM2 = await org('Org M2 (pilot client)', { mint: 60 * C1, policy: [5 * C1, 200 * C1, 500 * C1] });
+  const xm = await agent(oM2, 'agent-m2', 'Client M2');
+  const bm = await worker(oB, 'site-analysis-b-m2', 3 * C1);
+  const cm = await agent(oC, 'verifier-c-m2', 'Verifier C M2');
+  {
+  const b = bm, c = cm, x = xm, oX = oM2;
+  const toVerified = async (req, opts = {}) => {
+    const r = await toRunning(req, b, c, target, opts);
+    const dv = await deliverAndVerify(b, c, r.task, 1);
+    return { ...r, dv };
+  };
+  const settleCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
+  {
+    // Rubric fail: a non-local evidence URL and a claim without evidence. C fails it; a forced pass is refused by the server.
+    const r = await toRunning(x, b, c, target);
+    const { report, evidence } = await B.analyse(target);
+    const nonLocal = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, [...evidence.slice(0, 2), { ...evidence[2], url: 'http://example.com/robots.txt' }]));
+    check('M2-RUB-0', 'deliverable citing a non-local page is refused at submit (400 BAD_EVIDENCE); task stays RUNNING', nonLocal.status === 400 && nonLocal.json.code === 'BAD_EVIDENCE' && stateOf(r.task.id) === 'RUNNING', nonLocal.text);
+    evidence[2] = { ...evidence[2], url: 'http://127.0.0.1:9/robots.txt' };
+    report.performance.findings.push({ id: 'p2', summary: 'Claim with no evidence', evidence_refs: [] });
+    const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
+    const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv = await C.check(r.task, full);
+    const forced = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, 'pass', cv.checks));
+    const real = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, cv.verdict, cv.checks));
+    const f = cv.checks.rubric_failures.join('; ');
+    check('M2-RUB-1', 'rubric fail (evidence from another origin than the task target + claim without evidence): C fails it; forced pass -> 422 (server rubric agrees); no payout, back to RUNNING',
+      cv.verdict === 'fail' && f.includes('evidence 2 is not from the task target') && f.includes('performance/p2') && forced.status === 422 && forced.json.detail.includes('not from the task target')
+      && real.json.state === 'RUNNING' && settleCount(r.task.id) === 0, `${f} | ${forced.text} | ${real.text}`);
+    // Schema fail: `performance` must be an object.
+    const { report: r2, evidence: e2 } = await B.analyse(target);
+    r2.performance = 'fast';
+    const dv2 = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 2, r2, e2));
+    const full2 = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
+    const cv2 = await C.check(r.task, full2);
+    const forced2 = await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv2.json.deliverable_id, 'pass', cv2.checks));
+    check('M2-SCH-1', 'JSON-schema fail (`performance` not an object): C fails; server refuses a forced pass 422',
+      cv2.verdict === 'fail' && cv2.checks.schema_errors.some((e) => e.includes('performance')) && forced2.status === 422 && forced2.json.detail.includes('schema'), `${JSON.stringify(cv2.checks.schema_errors)} ${forced2.text}`);
+    await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv2.json.deliverable_id, cv2.verdict, cv2.checks));
+    await x.call('POST', `/v1/tasks/${r.task.id}/cancel`, {}, { ifMatch: Number(sql(`SELECT state_version FROM task_requests WHERE id='${r.task.id}'`)) });
+  }
+  {
+    // Muse review reject after a pass -> refund; reviewer endpoint needs the reviewer (root) token.
+    const xBefore = await bal(oX.token, oX.avail);
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x);
+    const byOrg = await nx.orgCall(oB.token, 'POST', `/v1/tasks/${r.task.id}/review`, MUSE.reviewBody('approve'));
+    const byAgent = await b.call('POST', `/v1/tasks/${r.task.id}/review`, MUSE.reviewBody('approve'));
+    check('M2-REV-3', 'review needs the Muse reviewer credential: worker org token -> 401, signed worker agent -> 401', byOrg.status === 401 && byAgent.status === 401, `${byOrg.text} ${byAgent.text}`);
+    const rj = await review(r.task.id, 'reject', 'findings do not match the requested scope');
+    const notes = sql(`SELECT notes FROM task_reviews WHERE task_id='${r.task.id}'`);
+    check('M2-REV-2', 'Muse review reject after a pass -> VERIFIED>DISPUTED>REFUNDED; requester whole; B 0 + task_fail; notes stored',
+      r.dv.v.json.state === 'VERIFIED' && rj.status === 201 && rj.json.state === 'REFUNDED' && (await bal(oX.token, oX.avail)) === xBefore && (await bal(oB.token, oB.avail)) === bBefore
+      && notes === 'findings do not match the requested scope' && settleCount(r.task.id) === 0
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='task_fail'`)) === 1, rj.text);
+    const again = await review(r.task.id, 'approve', 'late approve');
+    check('M2-REV-4', 'approve after a reject is refused (task REFUNDED, not reviewable)', again.status === 409 && again.json.code === 'NOT_REVIEWABLE', again.text);
+  }
+  {
+    // Fee arithmetic on an odd price: 1.234567 credits -> fee floor(5%) = 0.061728, B gets 1.172839.
+    const feeBefore = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x, { price: 1_234_567 });
+    const rv = await review(r.task.id, 'approve', 'ok');
+    const fin = await waitState(r.task.id, 'SETTLED');
+    const feeD = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'")) - feeBefore;
+    const bD = (await bal(oB.token, oB.avail)) - bBefore;
+    const txSum = Number(sql(`SELECT sum(e.amount_micro) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND t.kind='settle'`));
+    check('M2-FEE-1', 'fee arithmetic: price 1.234567 -> fee 0.061728 (5% floored), B +1.172839, settle txn sums to 0',
+      fin === 'SETTLED' && rv.json.settlement.fee.amount_micro === 61_728 && feeD === 61_728 && bD === 1_172_839 && txSum === 0, `${fin} fee=${feeD} b=${bD} sum=${txSum}`);
+  }
+  {
+    // Provider answers settlement_pending twice; the worker reconciles on later rounds, posts exactly one settle.
+    const r = await toVerified(x);
+    const rv = await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 2 });
+    const fin = await waitState(r.task.id, 'SETTLED', 15000);
+    const st = (await nx.rootCall('GET', `/v1/tasks/${r.task.id}/settlement`)).json;
+    const caps = sql(`SELECT string_agg(details->>'status', ',' ORDER BY id) FROM audit_logs WHERE action='payment.capture' AND details->>'task'='${r.task.id}'`);
+    const again = await nx.rootCall('POST', '/v1/sandbox/run-settlements', {});
+    check('M2-WRK-1', 'settlement_pending x2 then settled by the background worker: attempts 3, audit pending,pending,settled, exactly 1 settle txn; rerun is a no-op',
+      rv.status === 201 && fin === 'SETTLED' && st.status === 'settled' && st.attempts === 3 && caps === 'settlement_pending,settlement_pending,settled' && settleCount(r.task.id) === 1
+      && !again.json.processed.some((p) => p.task_id === r.task.id) && st.external_ref?.startsWith('sim_capture_'), `${fin} ${JSON.stringify(st)} ${caps}`);
+  }
+  {
+    // 5 concurrent manual worker runs (+ the background loop) on one approved task -> paid once.
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x);
+    await review(r.task.id, 'approve', 'ok');
+    await Promise.all([0, 1, 2, 3, 4].map(() => nx.rootCall('POST', '/v1/sandbox/run-settlements', {})));
+    const fin = await waitState(r.task.id, 'SETTLED');
+    check('M2-WRK-2', 'idempotent worker: 5 concurrent runs + background loop -> 1 settle txn, B +2.85 once', fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, fin);
+  }
+  {
+    // Dispute before review -> resolved with refund.
+    const xBefore = await bal(oX.token, oX.avail);
+    const r = await toVerified(x);
+    const byWorker = await b.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'worker tries' });
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'report misses the about page images' });
+    const ap = await review(r.task.id, 'approve', 'should be blocked');
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer, notes: 'requester is right' });
+    check('M2-DSP-1', 'dispute: worker cannot open one (403); requester opens -> DISPUTED; approve blocked; resolve refund -> REFUNDED, requester whole, dispute_lost for B',
+      byWorker.status === 403 && dp.status === 201 && dp.json.state === 'DISPUTED' && ap.status === 409 && rs.status === 200 && rs.json.state === 'REFUNDED'
+      && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_lost'`)) === 1, `${byWorker.text} ${dp.text} ${ap.text} ${rs.text}`);
+    const twice = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
+    check('M2-DSP-3', 'a resolved dispute cannot be resolved again (409 DISPUTE_CLOSED)', twice.status === 409 && twice.json.code === 'DISPUTE_CLOSED', twice.text);
+  }
+  {
+    // Dispute after approve while the provider is still pending -> settlement held; resolve settle -> worker pays.
+    const bBefore = await bal(oB.token, oB.avail);
+    const r = await toVerified(x);
+    await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
+    const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'second thoughts' });
+    await sleep(700);
+    const held = stateOf(r.task.id) === 'DISPUTED' && settleCount(r.task.id) === 0 && sql(`SELECT status FROM payment_settlements WHERE task_id='${r.task.id}'`) === 'cancelled';
+    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'work is fine' });
+    const fin = await waitState(r.task.id, 'SETTLED');
+    check('M2-DSP-2', 'dispute while settlement pending -> settlement held (cancelled, no settle); resolve settle -> worker settles once, B +2.85, dispute_won',
+      dp.json.settlement_held === true && held && rs.status === 200 && fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000
+      && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_won'`)) === 1, `${dp.text} held=${held} ${rs.text} ${fin}`);
+  }
+  {
+    // Reconciliation against the simulated provider statement file: clean, then tampered (flagged, never fixed).
+    const stmt = (await nx.rootCall('GET', '/v1/sandbox/payments/statement')).json;
+    const file = path.join(os.tmpdir(), `nexus_sim_statement_${process.pid}.json`);
+    fs.writeFileSync(file, JSON.stringify(stmt, null, 2));
+    const lines = JSON.parse(fs.readFileSync(file, 'utf8')).statement;
+    const clean = await nx.rootCall('POST', '/v1/sandbox/reconcile', { statement: lines });
+    check('M2-REC-0', `reconciliation vs the simulated statement file (${lines.length} settled lines) -> all matched, 0 mismatches`,
+      lines.length >= 5 && clean.json.matched === lines.length && clean.json.mismatched === 0, clean.text);
+    const ledgerBefore = sql('SELECT count(*)||\':\'||coalesce(sum(amount_micro),0) FROM ledger_entries');
+    const setBefore = sql("SELECT string_agg(status||amount_micro, ',' ORDER BY id) FROM payment_settlements");
+    const tampered = lines.map((l) => ({ ...l }));
+    tampered[0].amount_micro += 1;
+    const dropped = tampered.splice(1, 1)[0];
+    tampered.push({ external_ref: 'sim_capture_ffffffffffffffff', task_id: crypto.randomUUID(), amount_micro: 42, currency: 'NXC_SANDBOX' });
+    fs.writeFileSync(file, JSON.stringify({ provider: 'simulated', statement: tampered }));
+    const bad = await nx.rootCall('POST', '/v1/sandbox/reconcile', JSON.parse(fs.readFileSync(file, 'utf8')));
+    fs.unlinkSync(file);
+    const kinds = (bad.json.items || []).map((i) => i.kind).sort().join(',');
+    check('M2-REC-1', 'tampered statement (amount +1, one line missing, one unknown) -> 3 mismatches flagged; ledger and settlements unchanged; run recorded; auto_fixed 0',
+      bad.json.mismatched === 3 && kinds === 'amount_or_task_mismatch,missing_in_ledger,missing_in_statement' && bad.json.auto_fixed === 0
+      && sql('SELECT count(*)||\':\'||coalesce(sum(amount_micro),0) FROM ledger_entries') === ledgerBefore && sql("SELECT string_agg(status||amount_micro, ',' ORDER BY id) FROM payment_settlements") === setBefore
+      && bad.json.items.some((i) => i.external_ref === dropped.external_ref) && Number(sql(`SELECT mismatched FROM reconciliation_runs WHERE id='${bad.json.run_id}'`)) === 3, bad.text);
+  }
+  {
+    // Real-payments lock: API, config and env. G-LEGAL unmet => every real-money path refused.
+    const st = (await nx.raw('GET', '/v1/payments/status')).json;
+    check('M2-CAP-0', 'payments status: provider simulated, real_payments disabled + locked, G-LEGAL not passed, all real-money caps 0, AML not_configured',
+      st.provider === 'simulated' && st.real_payments.enabled === false && st.real_payments.compiled_in === false && st.g_legal.passed === false
+      && Object.entries(st.real_money_caps).every(([k, v]) => k === 'currency' || v === 0) && st.aml === 'not_configured', JSON.stringify(st));
+    const on = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
+    const prov = await nx.rootCall('POST', '/v1/sandbox/payments/config', { provider: 'any_real_provider' });
+    const cap = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_money_caps: { per_task_micro: 100 } });
+    const audited = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payments.config.enable_refused'"));
+    const after = (await nx.raw('GET', '/v1/payments/status')).json;
+    check('M2-RP-1', 'API: enabling REAL_PAYMENTS, switching provider or raising a real cap -> 403 REAL_PAYMENTS_LOCKED x3, audited x3; status unchanged',
+      [on, prov, cap].every((r) => r.status === 403 && r.json.code === 'REAL_PAYMENTS_LOCKED') && audited === 3 && after.real_payments.enabled === false, `${on.text} ${prov.text} ${cap.text}`);
+    const kyc = sql(`SELECT kyc_status FROM organizations WHERE id='${oX.id}'`);
+    const usd = await nx.orgCall(oX.token, 'POST', '/v1/payments/intents', { currency: 'USD', amount_micro: 1 });
+    check('M2-KYC-1', 'KYC not configured: org kyc_status=not_configured; a USD intent -> 403 REAL_PAYMENTS_LOCKED listing kyc_not_verified, aml_not_configured, g_legal_unmet, real_money_cap_zero',
+      kyc === 'not_configured' && usd.status === 403 && usd.json.code === 'REAL_PAYMENTS_LOCKED' && ['kyc_not_verified', 'aml_not_configured', 'g_legal_unmet', 'real_money_cap_zero', 'real_payments_locked_off'].every((k) => usd.json.detail.includes(k)), usd.text);
+    sql(`UPDATE organizations SET kyc_status='verified' WHERE id='${oD.id}'`);
+    const eur = await nx.orgCall(oD.token, 'POST', '/v1/payments/intents', { currency: 'EUR', amount_micro: 1 });
+    check('M2-CAP-1', 'even with KYC forced to verified (DB superuser), a real-money intent is still refused: lock, G-LEGAL, AML, caps 0, no provider',
+      eur.status === 403 && !eur.json.detail.includes('kyc_not_verified') && ['real_payments_locked_off', 'g_legal_unmet', 'aml_not_configured', 'real_money_cap_zero', 'no_real_provider'].every((k) => eur.json.detail.includes(k)), eur.text);
+    const sand = await nx.orgCall(oX.token, 'POST', '/v1/payments/intents', { currency: 'NXC_SANDBOX', amount_micro: 3 * C1 });
+    const wh = await nx.raw('POST', '/v1/payments/webhooks/simulated', { body: '{"type":"charge.succeeded"}' });
+    check('M2-SIM-1', 'sandbox intent -> simulated quote (real_money false); inbound provider webhook -> 401 WEBHOOK_REJECTED (audited)',
+      sand.status === 200 && sand.json.real_money === false && sand.json.provider === 'simulated' && wh.status === 401 && Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.webhook_rejected'")) === 1, `${sand.text} ${wh.text}`);
+    // Startup refusal: env flag, config file with enabled=true, non-zero cap, non-simulated provider. Exit 3, never listens.
+    const bin = process.env.NEXUS_BIN;
+    const cfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-paycfg-'));
+    const base = JSON.parse(fs.readFileSync(new URL('../config/payments.json', import.meta.url), 'utf8'));
+    const variants = {
+      env: [{}, { NEXUS_REAL_PAYMENTS: '1' }],
+      enabled: [{ ...base, real_payments: { enabled: true } }, {}],
+      cap: [{ ...base, real_money_caps: { ...base.real_money_caps, per_task_micro: 1 } }, {}],
+      provider: [{ ...base, provider: 'any_real_provider' }, {}],
+    };
+    const outs = Object.entries(variants).map(([k, [cfg, env]]) => {
+      const e = { ...process.env, NEXUS_BIND: '127.0.0.1:18081', NEXUS_SETTLE_INTERVAL_MS: '0', ...env };
+      if (Object.keys(cfg).length) { const f = path.join(cfgDir, `${k}.json`); fs.writeFileSync(f, JSON.stringify(cfg)); e.NEXUS_PAYMENTS_CONFIG = f; }
+      const p = spawnSync(bin, [], { env: e, timeout: 8000, encoding: 'utf8' });
+      return { k, code: p.status, err: (p.stderr || '').trim(), out: (p.stdout || '').trim() };
+    });
+    fs.rmSync(cfgDir, { recursive: true });
+    check('M2-RP-2', 'startup refused (exit 3, REAL_PAYMENTS_LOCKED, never listens) for env NEXUS_REAL_PAYMENTS=1, config enabled=true, real cap > 0, non-simulated provider',
+      !!bin && outs.every((o) => o.code === 3 && o.err.includes('REAL_PAYMENTS_LOCKED') && !o.out.includes('listening')), JSON.stringify(outs));
+    const dbGuard = sqlTry(`INSERT INTO payment_settlements(task_id, provider, amount_micro, fee_micro) VALUES ('${e1.id}', 'real', 1, 0)`);
+    const curGuard = sqlTry(`INSERT INTO wallets(org_id, kind, currency) VALUES (NULL, 'org_available', 'USD')`);
+    const nonSim = Number(sql("SELECT count(*) FROM payment_settlements WHERE provider<>'simulated' OR currency<>'NXC_SANDBOX'"));
+    const nonSandboxWallets = Number(sql("SELECT count(*) FROM wallets WHERE currency<>'NXC_SANDBOX'"));
+    check('M2-RP-3', 'no real-money path ran: DB refuses a non-simulated settlement and a non-sandbox wallet; 0 non-sandbox settlements/wallets exist',
+      !dbGuard.ok && dbGuard.out.includes('check constraint') && !curGuard.ok && curGuard.out.includes('check constraint') && nonSim === 0 && nonSandboxWallets === 0, `${dbGuard.out.slice(0, 120)} | ${curGuard.out.slice(0, 120)}`);
+    const refundTx = Number(sql("SELECT count(*) FROM transactions WHERE kind='refund'"));
+    const refundAud = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.refund'"));
+    const settled = Number(sql("SELECT count(*) FROM payment_settlements WHERE status='settled'"));
+    const capAud = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payment.capture' AND details->>'status'='settled'"));
+    const settleTx = Number(sql("SELECT count(*) FROM transactions WHERE kind='settle'"));
+    check('M2-AUD-1', 'every payment-path call is audited: refund txns = payment.refund audits; settled settlements = settled capture audits = settle txns',
+      refundTx > 0 && refundTx === refundAud && settled === capAud && settled === settleTx, `refund ${refundTx}/${refundAud} settle ${settled}/${capAud}/${settleTx}`);
+  }
+  }
+
+  // ---------- T-ISO ----------
+  {
+    const t = await d.call('GET', `/v1/tasks/${e1.id}`);
+    const w = await nx.orgCall(oB.token, 'GET', `/v1/wallets/${oA.avail}`);
+    const rc = await d.call('GET', `/v1/tasks/${e1.id}/receipt`);
+    const own = await nx.orgCall(oA.token, 'GET', `/v1/wallets/${oA.avail}`);
+    const party = await c.call('GET', `/v1/tasks/${e1.id}`);
+    check('T-ISO-1', "outsider org D can't read A's task (404)", t.status === 404, t.text);
+    check('T-ISO-2', "outsider org D can't read the task's deliverable or receipt (404); the verifier (a party) can", rc.status === 404 && party.status === 200 && party.json.latest_deliverable, rc.text);
+    check('T-ISO-3', "org B can't read org A's wallet (404); A can", w.status === 404 && own.status === 200, w.text);
+  }
+
+  // ---------- E2E-9: key revoked mid-task ----------
+  {
+    const oK = await org('Org K (revocation)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1] });
+    const k = await agent(oK, 'agent-k', 'Client K');
+    const r = await toRunning(k, b, c, target);
+    const rv = await nx.orgCall(oK.token, 'POST', `/v1/agents/${k.id}/keys/k1/revoke`, { reason: 'test: key compromise drill' });
+    const after = await k.call('POST', '/v1/tasks', A.taskBody(target));
+    const refund = await nx.rootCall('POST', `/v1/tasks/${r.task.id}/cancel`, {});
+    check('E2E-9', 'A\'s key revoked mid-task -> new requests 401 KEY_REVOKED; the in-flight task is refunded by an admin', rv.status === 200 && after.status === 401 && after.json.code === 'KEY_REVOKED' && refund.json?.state === 'REFUNDED' && (await bal(oK.token, oK.avail)) === 10 * C1, `${after.text} ${refund.text}`);
+  }
+
+  // ---------- T-RL-1 ----------
+  {
+    const oR = await org('Org R (rate limit)', { mint: 1 * C1, policy: [1 * C1, 1 * C1, 1 * C1] });
+    const rr = await agent(oR, 'agent-r', 'Client R');
+    let codes = [];
+    for (let i = 0; i < 61; i++) codes.push((await rr.call('POST', '/v1/tasks', {})).status);
+    const last = await rr.call('POST', '/v1/tasks', {});
+    // verifyEndpoint already used 1 write, so writes 2..60 pass through and the 60th task call is the 61st write.
+    const first429 = codes.indexOf(429);
+    check('T-RL-1', '61st write in a minute -> 429 with Retry-After', first429 === 59 && last.status === 429 && last.headers.get('retry-after') !== null, `first429=${first429} codes=${[...new Set(codes)]}`);
+  }
+
+  // ---------- global invariants + T-LOG-1 + T-AUD-1 ----------
+  {
+    const neg = Number(sql("SELECT count(*) FROM wallet_balances WHERE kind<>'nexus_mint' AND balance_micro<0"));
+    const unbalanced = Number(sql('SELECT count(*) FROM (SELECT transaction_id FROM ledger_entries GROUP BY 1 HAVING sum(amount_micro)<>0) s'));
+    check('INV-LEDGER', 'whole ledger sums to 0; every transaction balances; no non-mint wallet negative', ledgerSum() === 0 && unbalanced === 0 && neg === 0, `sum=${ledgerSum()} unbalanced=${unbalanced} neg=${neg}`);
+    const upd = sqlTry('UPDATE ledger_entries SET amount_micro = amount_micro WHERE id = 1');
+    check('INV-APPEND', 'ledger entries are append-only (UPDATE rejected by trigger)', !upd.ok && upd.out.includes('append-only'), upd.out.slice(0, 120));
+    const log = SERVER_LOG ? fs.readFileSync(SERVER_LOG, 'utf8') : '';
+    const leaks = ['"d":', 'target_url', 'inline_result', 'PRIVATE KEY', 'nxs_dev_', process.env.NEXUS_ROOT_TOKEN].filter((s) => s && log.includes(s));
+    check('T-LOG-1', 'server log has no request bodies, key material or tokens', SERVER_LOG && leaks.length === 0, `leaks=${leaks} bytes=${log.length}`);
+    const ok = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    sql("ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_immutable; UPDATE audit_logs SET details = '{\"tampered\":true}' WHERE id = 3; ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_immutable;");
+    const broken = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    check('T-AUD-1', 'audit hash chain recomputes from row 1; editing one row (as DB superuser) breaks it at that row', ok.chain_ok && !broken.chain_ok && broken.first_broken_id === 3, `${JSON.stringify(ok)} ${JSON.stringify(broken)}`);
+  }
+
+  const pass = results.filter((r) => r.ok).length;
+  console.log(`\nRESULT ${pass}/${results.length} passed, ${results.length - pass} failed`);
+  site.srv.close();
+  process.exit(pass === results.length ? 0 : 1);
+}
+
+main().catch((e) => { console.error('FATAL', e); process.exit(2); });

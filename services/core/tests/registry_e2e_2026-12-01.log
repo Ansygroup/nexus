@@ -1,0 +1,53 @@
+== NEXUS Phase 1 (M1+M2) test run 2026-12-01T01:40:44Z
+== toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | node v24.22.1
+== postgres: postgres (PostgreSQL) 16.2 at postgres://nexus@127.0.0.1:55432/nexus
+== cargo test
+test result: ok. 33 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+migration applied: 0001_phase0_schema
+migration applied: 0002_phase1_m1
+migration applied: 0003_phase1_m2
+== v0.2 GitHub registry E2E (sim/registry_e2e.mjs, fake GitHub fixtures)
+PASS [T-REG-MODE-1] server runs the FAKE GitHub client (no network in tests)
+PASS [T-REG-1] register public repo (default branch) -> 201; branch resolved to the fixed 40-char SHA; version created; analysis job queued
+PASS [T-REG-2] same Idempotency-Key replays the same registration
+PASS [T-REG-3] same repo again (different case, new key) in the same org -> 409 PROJECT_EXISTS
+PASS [T-REG-4] refusals: gitlab, private visibility, private repo, unknown repo/branch, traversal, bad branch, short SHA from provider, outage, tenant in body
+PASS [T-REG-5] refused registrations stored nothing (exactly one project for org A)
+PASS [T-VER-1] re-resolve with the branch unchanged -> 200 created=false; still one version and one job
+PASS [T-VER-2] DB UNIQUE(project_id, commit_sha): the same SHA can never get a second row
+PASS [T-VER-3] a version's SHA can't be changed and versions can't be deleted (trigger)
+PASS [T-VER-4] analysis attaches the manifest to the resolved version (same version id, no new row)
+PASS [T-EVD-1] README-style claims in descriptions ("fully tested", "executed in production") stay at level claimed
+PASS [T-EVD-2] API shows evidence_level claimed and runnable=false; nothing in the catalogue is runnable
+PASS [T-EVD-3] a manifest that sets evidence_level itself is rejected (422 unknown_field)
+PASS [T-EVD-4] setting executed without an evidence record -> 409 EVIDENCE_REQUIRED; level unchanged
+PASS [T-EVD-5] DB trigger refuses raising the level without evidence even if the API is bypassed
+PASS [T-EVD-6] the capability's own org cannot set levels (root-only sandbox stand-in) -> 401
+PASS [T-REG-NOEXEC-1] registration, re-resolve and analysis triggered no runtime submit, no execution row and no execution event
+PASS [T-EVD-7] a succeeded MOCK execution is not isolated-runtime evidence -> 409 EVIDENCE_REJECTED
+PASS [T-EVD-8] with a stored detected record the level can move to detected (still not runnable); tested without its own record -> 409
+PASS [T-EVD-9] evidence kind must match its level, and evidence rows are immutable
+PASS [T-VER-5] branch moved -> 201 new version for the new SHA + a new queued job; resolving again -> 200, nothing new
+PASS [T-VER-6] resolve an explicit other branch -> version for that branch's SHA
+PASS [T-VER-7] resolve on a non-GitHub project -> 422 NOT_A_GITHUB_PROJECT
+PASS [T-TEN-1] listing is tenant-scoped from credentials: A sees its GitHub project, B sees none of A's
+PASS [T-TEN-2] cross-tenant listing via ?tenant_id= / ?org_id= / ?Tenant= is rejected (400 TENANT_PARAM_REJECTED), never honoured
+PASS [T-TEN-3] org B gets 404 for A's project resolve, analysis jobs and detail
+PASS [T-TEN-4] the same public repo can be registered by another tenant, as a separate project
+PASS [T-OUT-1] every analysis job is only queued; one analysis.requested outbox event per job
+PASS [T-REG-NOEXEC-2] runtime submits moved only by the one explicit mock execution in this suite (+1), not by any registry call
+PASS [T-REG-AUD-1] audit has project.github_register, project.resolve, capability.level_set; hash chain verifies
+PASS [T-REG-LOG-1] server log has no tokens
+
+RESULT 31/31 passed, 0 failed
+== v0.2 API smoke (scripts/api_smoke.sh)
+PASS [SMOKE-1] GET /v1/health -> 200
+PASS [SMOKE-2] create sandbox org -> 201
+PASS [SMOKE-3] POST /v1/projects/github -> 201, sha=4f2c9a1e0b7d…, job queued
+PASS [SMOKE-4] GET /v1/projects -> 200 with 1 project
+PASS [SMOKE-5] GET /v1/projects?tenant_id=... -> 400 (tenant never from a query param)
+PASS [SMOKE-6] POST /v1/projects/{id}/resolve, same SHA -> 200 created=false
+PASS [SMOKE-7] GET /v1/projects/{id}/analysis-jobs -> 1 queued job
+PASS [SMOKE-8] register without a token -> 401
+RESULT 8/8 passed, 0 failed
+== exit 0

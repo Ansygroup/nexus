@@ -1,0 +1,138 @@
+{
+  "manifest": {
+    "manifest_version": "1",
+    "project": "openapi-mcp-generator",
+    "commit_sha": "835374e1dea8d984d1cae697c287f72dbca45fd7",
+    "license": "MIT",
+    "capabilities": [
+      {
+        "key": "cli.run",
+        "description": "Runs the command line tool (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "openapi-mcp-generator"
+          ]
+        }
+      },
+      {
+        "key": "mcp.call",
+        "description": "Calls a tool of the MCP server (draft, auto-detected, unverified)",
+        "input_schema": {
+          "type": "object"
+        },
+        "output_schema": {
+          "type": "object"
+        },
+        "runtime": {
+          "kinds": [
+            "container"
+          ],
+          "gpu": false,
+          "vram_mb": 0,
+          "memory_mb": 512,
+          "region": "any"
+        },
+        "permissions": {
+          "network": "none",
+          "secrets": [],
+          "filesystem": "scratch"
+        },
+        "execution_policy": {
+          "max_timeout_seconds": 60,
+          "max_cost_micro": 0,
+          "idempotent": false
+        },
+        "entrypoint": {
+          "kind": "command",
+          "argv": [
+            "openapi-mcp-generator"
+          ]
+        }
+      }
+    ]
+  },
+  "sidecar": {
+    "source_report": {
+      "full_name": "harsha-iiiv/openapi-mcp-generator",
+      "commit_sha": "835374e1dea8d984d1cae697c287f72dbca45fd7",
+      "report_version": "0.3-ref"
+    },
+    "wrapper_suggestion": {
+      "kind": "mcp_passthrough",
+      "reason": "already MCP-based",
+      "trust": "detected",
+      "max_listable_trust": "detected",
+      "note": "a wrapper is not callable by others until tested"
+    },
+    "setup": {
+      "steps": [
+        {
+          "command": "npm ci",
+          "from": ".github/workflows/check.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "npm run format.check",
+          "from": ".github/workflows/check.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "npm run build",
+          "from": ".github/workflows/check.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "npm ci",
+          "from": ".github/workflows/npm-publish.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "npm run build",
+          "from": ".github/workflows/npm-publish.yml",
+          "run_policy": "isolated_sandbox_only"
+        },
+        {
+          "command": "npm publish",
+          "from": ".github/workflows/npm-publish.yml",
+          "run_policy": "isolated_sandbox_only"
+        }
+      ]
+    },
+    "io": {
+      "input_mode": "unknown",
+      "output_mode": "unknown",
+      "output_path": null
+    },
+    "notes": [
+      "cli.run: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "mcp.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted"
+    ]
+  },
+  "reason": null
+}
