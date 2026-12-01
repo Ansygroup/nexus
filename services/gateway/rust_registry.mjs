@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 // One-way mirror: gateway registry -> Rust/Postgres core (/v1/projects + /analyze with a caller-supplied manifest).
 // The core stays the source of truth for tenancy, audit and its own validator; the gateway stays the source of truth for
 // run evidence (Actions runs). The core validates every mirrored manifest with its own rules, so a manifest the core would reject
