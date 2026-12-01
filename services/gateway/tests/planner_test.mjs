@@ -28,4 +28,19 @@ t('failed step aborts dependents (s3 skipped, never called)', !f2.ok && f2.faile
 boom = false; log.length = 0; const par = await P.run([{ id: 'p1', capability: 'a.fetch', input: { q: '1' } }, { id: 'p2', capability: 'a.fetch', input: { q: '2' } }]);
 t('independent steps both run (parallel layer)', par.ok && log.length === 2 && P.plan([{ id: 'p1', capability: 'a.fetch', input: { q: '1' } }, { id: 'p2', capability: 'a.fetch', input: { q: '2' } }]).layers.length === 1);
 t('max steps enforced', !P.plan(Array.from({ length: 21 }, (_, i) => ({ id: 'x' + i, capability: 'a.fetch', input: { q: 'a' } }))).ok);
+// ---- retry + goal planning
+let flaky = 0; const rt2 = { async execute(req) { if (req.capability === 'b.count' && flaky-- > 0) return { status: 'failed', events: [] }; return rt.execute(req); } };
+gw.runtime = rt2;
+flaky = 1; let rr = await P.run([{ id: 'r1', capability: 'a.fetch', input: { q: 'x' } }, { id: 'r2', capability: 'b.count', retries: 1, input: { text: { $ref: 'r1.text' } } }]);
+t('transient runtime failure retried once, then succeeds (attempts=2)', rr.ok && rr.trace.find((x) => x.step === 'r2').attempts === 2);
+flaky = 5; rr = await P.run([{ id: 'r1', capability: 'a.fetch', input: { q: 'x' } }, { id: 'r2', capability: 'b.count', retries: 9, input: { text: { $ref: 'r1.text' } } }]);
+t('retries capped at 2 (3 attempts max), then fails and aborts', !rr.ok && rr.trace.find((x) => x.step === 'r2').attempts === 3);
+flaky = 0; let calls2 = 0; gw.runtime = { async execute(req) { calls2++; return rt.execute(req); } };
+rr = await P.run([{ id: 'r1', capability: 'a.fetch', retries: 2, input: { q: 'x' } }, { id: 'r2', capability: 'a.fetch', retries: 2, input: { q: { $ref: 'r1.nothing' } } }]); t('deterministic failure (bad plan) is never retried or run', !rr.ok && rr.phase === 'plan' && calls2 === 0);
+const ap = P.autoplan({ target: 'b.count', provided: { q: 'hi' } });
+t('autoplan builds a.fetch -> b.count from required-field matching', ap.ok && ap.steps.length === 2 && ap.steps[0].capability === 'a.fetch' && ap.steps[1].input.text.$ref === 's1.text', JSON.stringify(ap));
+const apr = await P.run(ap.steps); t('autoplan result runs and produces the right output (hello hi = 8)', apr.ok && apr.outputs.s2.n === 8);
+t('autoplan refuses when a required field has no verified producer', !P.autoplan({ target: 'a.fetch', provided: {} }).ok);
+t('autoplan refuses an unverified (claimed) target even when its inputs could be produced', !P.autoplan({ target: 'c.lowtrust', provided: {} }).ok);
+t('autoplan unknown target refused', !P.autoplan({ target: 'zzz.none' }).ok);
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
