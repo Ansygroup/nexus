@@ -28,6 +28,9 @@ pub struct AppState {
     pub webhook_secret: Option<String>,
     /// v0.2 GitHub metadata client: local fake by default, live only with the `live-github` feature + env flag.
     pub github: Box<dyn crate::github::GitHubClient>,
+    /// Trusted-runner Ed25519 public keys allowed to sign imported run evidence (ADR-020 import path).
+    /// Empty = the import endpoint refuses everything.
+    pub evidence_import_keys: Vec<ed25519_dalek::VerifyingKey>,
 }
 
 pub const NEXUS_ORG: Uuid = Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_00f1);

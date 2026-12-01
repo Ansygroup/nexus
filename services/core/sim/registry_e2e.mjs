@@ -112,7 +112,7 @@ async function main() {
   // ---- evidence records
   const ex = await call(A, 'POST', `/v1/capabilities/${wc}/executions`, { input: { text: 'one two' } });
   const e1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'executed', kind: 'isolated_execution', execution_id: ex.json?.execution_id, artifact_sha256: 'a'.repeat(64) });
-  check('T-EVD-7', 'a succeeded MOCK execution is not isolated-runtime evidence -> 409 EVIDENCE_REJECTED', ex.status === 201 && e1.status === 409 && e1.json?.code === 'EVIDENCE_REJECTED', `${ex.status} ${e1.status} ${j(e1)}`);
+  check('T-EVD-7', 'a succeeded MOCK execution is not executed evidence -> 403 EVIDENCE_IMPORT_REQUIRED (unsigned executed evidence is refused outright since the import endpoint landed)', ex.status === 201 && e1.status === 403 && e1.json?.code === 'EVIDENCE_IMPORT_REQUIRED', `${ex.status} ${e1.status} ${j(e1)}`);
   const e2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'detected', kind: 'static_analysis', artifact_sha256: 'b'.repeat(64), details: { analyser: 'fixture-stand-in' } });
   const s3 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'detected' });
   const s4 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'tested' });
