@@ -1,0 +1,127 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:36:42.622Z",
+  "project": {
+    "full_name": "QuantaAlpha/RepoMaster",
+    "html_url": "https://github.com/QuantaAlpha/RepoMaster",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "9cf59930102970d61d6eb2f702fd936d3cda7f11",
+    "tree_sha": "f49daa1c2547ace34bdf739a68e92048ac49bb26",
+    "repo_id": 1039478079,
+    "stars": 559,
+    "archived": false,
+    "pushed_at": "2025-11-05T10:27:03Z"
+  },
+  "tree": {
+    "files": 78,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 926990
+    },
+    {
+      "name": "Shell",
+      "bytes": 6418
+    }
+  ],
+  "dependencies": {
+    "count": 36,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "pandas",
+      "typing_extensions",
+      "requests",
+      "tiktoken",
+      "streamlit",
+      "streamlit_extras",
+      "python-dotenv",
+      "beautifulsoup4",
+      "pillow",
+      "autogen-agentchat",
+      "autogen-core",
+      "pyautogen"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "LangChain",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "requirements.txt",
+          "blob_sha": "5776373d7b78622868021d7e042e27842d54d777",
+          "hint": "dependency: langchain"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "src/utils/pip_install_error/test_messages.py",
+          "blob_sha": "24bf8f80bb0ba551d35f892f3342145e3ffd995d"
+        }
+      ]
+    }
+  ],
+  "capabilities": [],
+  "readme_claims": [
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "d6dbe20c2d7ae14dd97d1f877ab394f15ae9963a"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": []
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": null,
+    "trust": "unknown",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 1,
+    "detected": 2,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 3,
+    "bytes_read": 13051,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

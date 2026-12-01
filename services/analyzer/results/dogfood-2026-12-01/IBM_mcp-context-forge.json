@@ -1,0 +1,334 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:36:57.971Z",
+  "project": {
+    "full_name": "IBM/mcp-context-forge",
+    "html_url": "https://github.com/IBM/mcp-context-forge",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "ac9a7d039b13677741839570679e70e1f85e5b65",
+    "tree_sha": "4b469d172efb50bd389f8f218bb60f902eff8b41",
+    "repo_id": 979886407,
+    "stars": 4920,
+    "archived": false,
+    "pushed_at": "2026-11-30T18:29:12Z"
+  },
+  "tree": {
+    "files": 3005,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 41614526
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 3285804
+    },
+    {
+      "name": "Shell",
+      "bytes": 327562
+    }
+  ],
+  "dependencies": {
+    "count": 47,
+    "ecosystems": [
+      "npm",
+      "pypi"
+    ],
+    "sample": [
+      "@alpinejs/csp",
+      "chart.js",
+      "codemirror",
+      "dompurify",
+      "htmx.org",
+      "marked",
+      "@biomejs/biome",
+      "@fortawesome/fontawesome-free",
+      "@stylistic/eslint-plugin",
+      "@tailwindcss/postcss",
+      "@vitest/coverage-istanbul",
+      "@vitest/ui"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "FastAPI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "9f7bcf85bc8a64c6bdfa0f5d521cb2451907fa90",
+          "hint": "dependency: fastapi"
+        }
+      ]
+    },
+    {
+      "name": "Click/Typer CLI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "9f7bcf85bc8a64c6bdfa0f5d521cb2451907fa90",
+          "hint": "dependency: click"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".devcontainer/Dockerfile",
+          "blob_sha": "48899bdf4110f94f29700c8054c34de6c75ce241"
+        },
+        {
+          "path": "infra/nginx/Dockerfile",
+          "blob_sha": "d772d035ec182f0a28ee166b76a1dad9a6815012"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/alembic-upgrade-validation.yml",
+          "blob_sha": "9d51fc00d623ea51c3f3aa9cdb03fbda41fdeefd"
+        },
+        {
+          "path": ".github/workflows/bandit.yml.inactive",
+          "blob_sha": "63e35f0384aa8cf1cd85f1aa3a11a0c5936d9811"
+        },
+        {
+          "path": ".github/workflows/compose-prod-smoke-required.yml",
+          "blob_sha": "0cc669d08aa1636cfb9b7dc5d313372ec3cc0102"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "mcp-servers/python/completion_test_server/pyproject.toml",
+          "blob_sha": "50f5b2df81f96c26b6d711c376f390d7f0059f95"
+        },
+        {
+          "path": "package.json",
+          "blob_sha": "984cd09cf41e258df1fa1a553a167e2431cf228a"
+        },
+        {
+          "path": "plugins/external/cedar/pyproject.toml",
+          "blob_sha": "872a6e9c7331ec4331f095831a436f34f1c46dc8"
+        },
+        {
+          "path": "plugins/external/llmguard/pyproject.toml",
+          "blob_sha": "17f2e12778eb346f91ca851c9a796bd998e047d3"
+        },
+        {
+          "path": "plugins/external/opa/pyproject.toml",
+          "blob_sha": "f2a741879b1ccb58b2c4e504bde43f9f181ca03d"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "charts/mcp-stack/tests/deployment_mcpgateway_test.yaml",
+          "blob_sha": "a6bad20b2665ac09ff0e378ddb84eb0c2d0113d2"
+        },
+        {
+          "path": "charts/mcp-stack/tests/deployment_mcpgateway_tls_test.yaml",
+          "blob_sha": "0535b16022ee07a5b5b380cbdb9ded041a86ca4c"
+        },
+        {
+          "path": "charts/mcp-stack/tests/deployment_redis_test.yaml",
+          "blob_sha": "058e53944ab59050474945777de1335451d0fb51"
+        }
+      ]
+    },
+    {
+      "kind": "declares_openapi",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "mcpgateway/routers/openapi_schema_router.py",
+          "blob_sha": "b485c4e92b9d100da6e50ff511556149ebdec209"
+        },
+        {
+          "path": "mcpgateway/services/openapi_service.py",
+          "blob_sha": "d93121558556daf2fa38c782291212032a6714df"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "Python console script",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "9f7bcf85bc8a64c6bdfa0f5d521cb2451907fa90",
+          "hint": "scripts entry"
+        }
+      ]
+    },
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "9f7bcf85bc8a64c6bdfa0f5d521cb2451907fa90",
+          "hint": "dependency: fastapi"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "95668b05563da23e029f347d6cb8bfc21956ae8c"
+        }
+      ]
+    },
+    {
+      "claim": "documents Docker usage",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "95668b05563da23e029f347d6cb8bfc21956ae8c"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "95668b05563da23e029f347d6cb8bfc21956ae8c"
+        }
+      ]
+    },
+    {
+      "claim": "mentions an HTTP API",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "95668b05563da23e029f347d6cb8bfc21956ae8c"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".devcontainer/Dockerfile",
+          "blob_sha": "48899bdf4110f94f29700c8054c34de6c75ce241"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/docker-multiplatform.yml",
+          "blob_sha": "48e0e19bcde42542272000273f2b8f59d1fd1360"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/helm-publish.yml",
+          "blob_sha": "5b769e65887015aae8770e9190304997d6b6371d"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: SLACK_WEBHOOK_URL)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/notify-slack-failure.yml",
+          "blob_sha": "be9ce2b689e1b3cada91013cff1171149d1ee0e0"
+        }
+      ]
+    },
+    {
+      "code": "committed_env_file",
+      "severity": "high",
+      "message": "a .env-style file is committed (contents not read)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".env.make",
+          "blob_sha": "c63ba468fac90416c7eef14392728b13842e008e"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "Apache-2.0",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 4,
+    "detected": 9,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 40,
+    "bytes_read": 637285,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}
