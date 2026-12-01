@@ -14,7 +14,10 @@
  ],
  "properties": {
   "manifest_version": {
-   "const": "1"
+   "enum": [
+    "1",
+    "1.1"
+   ]
   },
   "project": {
    "type": "string",
@@ -262,6 +265,66 @@
        }
       }
      ]
+    },
+    "setup": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "steps"
+     ],
+     "description": "v1.1 only. Commands the project's own CI runs, as data. Never executed on add or analysis.",
+     "properties": {
+      "steps": {
+       "type": "array",
+       "maxItems": 20,
+       "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "command",
+         "from"
+        ],
+        "properties": {
+         "command": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+         },
+         "from": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+         }
+        }
+       }
+      }
+     }
+    },
+    "io": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "input_mode",
+      "output_mode"
+     ],
+     "description": "v1.1 only. How input reaches and output leaves the entrypoint.",
+     "properties": {
+      "input_mode": {
+       "enum": [
+        "argv",
+        "stdin_json",
+        "file_json",
+        "http"
+       ]
+      },
+      "output_mode": {
+       "enum": [
+        "stdout_json",
+        "file_json",
+        "http"
+       ]
+      }
+     }
     }
    }
   },
@@ -307,6 +370,38 @@
     },
     "items": {
      "$ref": "#/$defs/subschema"
+    }
+   }
+  }
+ },
+ "if": {
+  "properties": {
+   "manifest_version": {
+    "const": "1"
+   }
+  },
+  "required": [
+   "manifest_version"
+  ]
+ },
+ "then": {
+  "properties": {
+   "capabilities": {
+    "items": {
+     "not": {
+      "anyOf": [
+       {
+        "required": [
+         "setup"
+        ]
+       },
+       {
+        "required": [
+         "io"
+        ]
+       }
+      ]
+     }
     }
    }
   }

@@ -106,8 +106,9 @@ pub fn validate_manifest(m: &Value, expected_sha: &str) -> Vec<Issue> {
         return vec![Issue::new("", "bad_manifest", "manifest must be a JSON object")];
     }
     only_keys(m, "", &["manifest_version", "project", "commit_sha", "license", "capabilities"], &mut out);
-    if m["manifest_version"] != "1" {
-        out.push(Issue::new("/manifest_version", "bad_version", "manifest_version must be \"1\""));
+    let v11 = m["manifest_version"] == "1.1";
+    if m["manifest_version"] != "1" && !v11 {
+        out.push(Issue::new("/manifest_version", "bad_version", "manifest_version must be \"1\" or \"1.1\""));
     }
     if !m["project"].as_str().map(|s| !s.is_empty() && s.len() <= 63).unwrap_or(false) {
         out.push(Issue::new("/project", "missing_field", "project name is required"));
@@ -135,7 +136,25 @@ pub fn validate_manifest(m: &Value, expected_sha: &str) -> Vec<Issue> {
             out.push(Issue::new(&p, "bad_capability", "capability must be an object"));
             continue;
         }
-        only_keys(c, &p, &["key", "description", "input_schema", "output_schema", "runtime", "permissions", "execution_policy", "entrypoint"], &mut out);
+        only_keys(c, &p, if v11 { &["key", "description", "input_schema", "output_schema", "runtime", "permissions", "execution_policy", "entrypoint", "setup", "io"] } else { &["key", "description", "input_schema", "output_schema", "runtime", "permissions", "execution_policy", "entrypoint"] }, &mut out);
+        // v1.1 documentary fields. `setup` lists commands a project's own CI runs; they are DATA, never executed on add or analysis.
+        if v11 && c.get("setup").is_some() {
+            let sp = format!("{}/setup", p);
+            only_keys(&c["setup"], &sp, &["steps"], &mut out);
+            let ok = c["setup"]["steps"].as_array().map(|a| a.len() <= 20 && a.iter().all(|st| {
+                st.as_object().map(|o| o.keys().all(|k| k == "command" || k == "from")).unwrap_or(false)
+                    && st["command"].as_str().map(|x| !x.is_empty() && x.len() <= 300).unwrap_or(false)
+                    && st["from"].as_str().map(|x| !x.is_empty() && x.len() <= 200).unwrap_or(false)
+            })).unwrap_or(false);
+            if !ok { out.push(Issue::new(format!("{}/steps", sp), "bad_setup", "setup.steps must be 0..20 items of {command (1..300 chars), from (1..200 chars)}")); }
+        }
+        if v11 && c.get("io").is_some() {
+            let ip = format!("{}/io", p);
+            only_keys(&c["io"], &ip, &["input_mode", "output_mode"], &mut out);
+            let im = matches!(c["io"]["input_mode"].as_str(), Some("argv" | "stdin_json" | "file_json" | "http"));
+            let om = matches!(c["io"]["output_mode"].as_str(), Some("stdout_json" | "file_json" | "http"));
+            if !im || !om { out.push(Issue::new(ip, "bad_io", "io needs input_mode argv|stdin_json|file_json|http and output_mode stdout_json|file_json|http")); }
+        }
         match c["key"].as_str() {
             Some(k) if valid_key(k) => {
                 if !seen.insert(k.to_string()) {
@@ -417,7 +436,7 @@ mod tests {
             assert_eq!(valid, c["valid"].as_bool().unwrap(), "case {}: {:?}", c["name"], issues.iter().map(|i| i.code).collect::<Vec<_>>());
             n += 1;
         }
-        assert_eq!(n, 34);
+        assert_eq!(n, 38);
     }
 
 }
