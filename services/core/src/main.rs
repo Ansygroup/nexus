@@ -34,6 +34,7 @@ const MIGRATIONS: [(&str, &str); 5] = [
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
     ("0004_capability_layer", include_str!("../migrations/0004_capability_layer.sql")),
     ("0005_github_registry", include_str!("../migrations/0005_github_registry.sql")),
+    ("0006_a2a_agent_cards", include_str!("../migrations/0006_a2a_agent_cards.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }

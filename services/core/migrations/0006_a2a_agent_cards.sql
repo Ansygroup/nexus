@@ -2,7 +2,7 @@
 -- An imported card becomes a DRAFT agent profile (pending_verification); the raw card is kept for lossless export.
 CREATE TABLE a2a_agent_cards (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id        uuid NOT NULL REFERENCES orgs(id),
+  org_id        uuid NOT NULL REFERENCES organizations(id),
   name          text NOT NULL,
   description   text NOT NULL,
   version       text NOT NULL,
