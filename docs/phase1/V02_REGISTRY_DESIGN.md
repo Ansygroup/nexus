@@ -2,6 +2,9 @@
 
 Builds on M1/M2 (nexus-core, Axum + SQLx + PostgreSQL). Nothing tested is removed. Owner decisions (2026-12-01) are the master plan.
 
+## Product definition of done (owner, 2026-12-01)
+Task in, finished result out. A client sends a task to NEXUS; NEXUS discovers suitable project-agents, coordinates them, and returns the finished result. The client never searches for a project, clones it, or wires it into Claude Code or another tool. v0.2 to v0.3 deliver the registry and capability manifests that make this possible; v0.5 to v0.8 deliver orchestration, isolated execution, and the marketplace. Every milestone is judged against this end state.
+
 ## Principles (owner directives)
 1. **GitHub is the nucleus.** Projects live in the owner's GitHub (and public repos he points at). NEXUS works with repos in place through the GitHub API.
 2. **No code storage.** The registry stores references and pinned SHAs only: owner/repo, ref, commit SHA, tree SHA, file path + blob SHA for files that analysis reads, and derived metadata. No clones, no mirrors, no tarballs persisted. Analysis reads files through the API into memory, derives facts, discards content. (Short-lived in-memory buffers only; size caps per file.)
