@@ -41,6 +41,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install jsonschema
       - name: cargo test
         run: cargo test --locked 2>&1 | tee /tmp/cargo-test.log
       - name: build
@@ -78,6 +82,11 @@ jobs:
           echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== gateway -> Rust registry bridge"; node sim/gateway_bridge.mjs 2>&1 | tee /tmp/gateway_bridge.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # Live tier of the lifecycle E2E against the running core (real server + Postgres; mock runtime stand-in,
+          # and the test asserts a mock run does NOT raise the evidence level). Fake GitHub fixtures pin the SHAs.
+          python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" --prepare-live /tmp/nexus-gh-live || exit 1
+          start 1 NEXUS_GITHUB_FIXTURES=/tmp/nexus-gh-live || exit 1
+          echo "== lifecycle E2E (offline + live tier vs running core)"; python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" 2>&1 | tee /tmp/lifecycle_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           pkill -x nexus-core || true
           echo "failed suites: $FAILS"; exit $FAILS
       - name: upload logs
@@ -93,6 +102,7 @@ jobs:
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log
             /tmp/gateway_bridge.log
+            /tmp/lifecycle_live.log
             /tmp/nexus-core.log
 
   analyzer:
