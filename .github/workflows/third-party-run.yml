@@ -3,8 +3,16 @@ name: third-party-run
 # No secrets, read-only token, nothing persisted. The commit must be listed in sandbox/OWNER_APPROVED (per exact sha).
 # Stage 1: sandbox negative test must pass. Stage 2: build the pinned commit (network: crates.io + github only, no secrets).
 # Stage 3: run the built binary in the sandbox: --network none, read-only, non-root, caps dropped, cpu/mem/pids/time limits.
+run-name: third-party-run ${{ inputs.execution_id }}
 on:
   workflow_dispatch:
+    inputs:
+      execution_id:
+        description: gateway execution id (uuid) or manual
+        default: manual
+      pattern:
+        description: fixed string to search for in the sandbox corpus
+        default: hello
 permissions:
   contents: read
 jobs:
@@ -41,25 +49,44 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$SHA" ]
           cargo build --release --locked 2>&1 | tail -3
       - name: run in sandbox
+        env:
+          PATTERN: ${{ inputs.pattern }}   # passed via env, never interpolated into a shell command
         run: |
           set -euo pipefail
-          python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json
-      - name: assert results
+          python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json "$PATTERN"
+      - name: assert results and write capability output
+        env:
+          EXEC_ID: ${{ inputs.execution_id }}
         run: |
+          mkdir -p /tmp/cap
           python3 - <<'PY'
-          import json
+          import json, os, subprocess
           r = json.load(open('/tmp/third-party-result.json'))
           v, s = r['runs']
           assert v['exit'] == 0 and 'ripgrep 14.1.1' in v['stdout'], v
-          matches = [json.loads(l) for l in s['stdout'].splitlines() if l.strip()]
-          n = sum(1 for m in matches if m['type'] == 'match')
-          assert s['exit'] == 0 and n == 3, (s['exit'], n)
-          print('OK ripgrep ran in sandbox: version', v['stdout'].splitlines()[0], '| matches', n)
+          assert s['exit'] in (0, 1), s['exit']   # rg: 0 = matches, 1 = no matches
+          ms = [json.loads(l) for l in s['stdout'].splitlines() if l.strip()]
+          ms = [m['data'] for m in ms if m['type'] == 'match']
+          if r['pattern'] == 'hello': assert len(ms) == 3, len(ms)
+          out = {'commit_sha': r['commit_sha'], 'version': v['stdout'].splitlines()[0], 'pattern': r['pattern'], 'match_count': len(ms),
+                 'matches': [{'path': m['path']['text'].replace('/work/corpus/', ''), 'line': m['line_number'], 'text': m['lines']['text'].rstrip('\n')[:200]} for m in ms[:50]],
+                 'sandbox': {'network': 'none', 'read_only': True, 'non_root': True}}
+          json.dump(out, open('/tmp/cap/output.json', 'w'), indent=2)
+          json.dump({'execution_id': os.environ['EXEC_ID'], 'pinned_commit_sha': r['commit_sha'], 'run_commit_sha': os.environ['GITHUB_SHA']}, open('/tmp/cap/meta.json', 'w'))
+          print('OK ripgrep ran in sandbox:', out['version'], '| matches', out['match_count'])
           PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result
+          path: |
+            /tmp/cap/output.json
+            /tmp/cap/meta.json
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: third-party-result
+          name: evidence
           path: |
             /tmp/third-party-result.json
             /tmp/negative_test.out
+          retention-days: 7
