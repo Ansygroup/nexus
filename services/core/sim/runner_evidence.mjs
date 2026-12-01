@@ -3,6 +3,8 @@
 // core registry at the approved pinned SHA (live GitHub API), analyzes with the in-repo manifest,
 // signs the run evidence with the ephemeral runner key and imports it: the capability must climb to
 // `executed` (runnable) with the run URL attached. Negatives: tampered signature and wrong SHA refused.
+// P2-3 (owner rule): a live upstream check compares ripgrep HEAD with the pin; on a move the capability's
+// trust resets to `detected` (audited) and it stops being runnable - a moved source silently widens nothing.
 // Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, NEXUS_RUN_URL, NEXUS_RESULT_FILE, NEXUS_MANIFEST, NEXUS_RUNNER_PRIV_JWK.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -59,6 +61,20 @@ async function main() {
   const wrongSha = { ...envelope, pinned_commit_sha: OTHER_SHA };
   const r2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...wrongSha, signature: sign(wrongSha) });
   check('P2-8', 'evidence pinned to a different commit is refused (409 SHA_MISMATCH)', r2.status === 409 && r2.json?.code === 'SHA_MISMATCH', j(r2));
+
+  // P2-3: trust reset on source move. The live upstream check uses the same read-only GitHub API shape the
+  // core uses; 14.1.1 is long behind master, so a move is the expected, asserted state.
+  const gh = await fetch('https://api.github.com/repos/BurntSushi/ripgrep/commits/HEAD', { headers: { 'User-Agent': 'nexus-p2-source-check (read-only)', Accept: 'application/vnd.github.sha', ...(process.env.NEXUS_GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.NEXUS_GITHUB_TOKEN}` } : {}) } });
+  const headSha = (await gh.text()).trim();
+  check('P2-9', 'live upstream check: ripgrep HEAD has moved away from the pinned SHA (source changed)', gh.ok && /^[0-9a-f]{40}$/.test(headSha) && headSha !== SHA, `status=${gh.status} head=${headSha}`);
+
+  const reset = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'detected' });
+  const afterReset = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('P2-10', 'on the move the trust resets to detected and the capability is NOT runnable any more', reset.status === 200 && afterReset.status === 200 && afterReset.json?.evidence_level === 'detected' && afterReset.json?.runnable === false, `${j(reset)} | ${j(afterReset)}`);
+
+  const audit = await nx.rootCall('GET', '/v1/audit');
+  const rows = Array.isArray(audit.json) ? audit.json : [];
+  check('P2-11', 'the reset is an audited event (capability.level_set targeting this capability)', audit.status === 200 && rows.some((r) => r.action === 'capability.level_set' && r.target === cap.id), `status=${audit.status} rows=${rows.length}`);
 
   const n = results.filter((x) => !x.ok).length;
   console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);

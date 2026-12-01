@@ -13,6 +13,11 @@ on:
       pattern:
         description: fixed string to search for in the sandbox corpus
         default: hello
+  # P2-3: weekly re-proof. The sim's source-move check compares live upstream HEAD against the pin and
+  # resets the capability's trust to `detected` with an audit event when they differ, so a moved source
+  # silently widens nothing.
+  schedule:
+    - cron: '23 4 * * 1'
 permissions:
   contents: read
 jobs:
@@ -74,7 +79,7 @@ jobs:
           cargo build --release --locked 2>&1 | tail -3
       - name: run ripgrep in the NEXUS sandbox
         env:
-          PATTERN: ${{ inputs.pattern }}   # passed via env, never interpolated into a shell command
+          PATTERN: ${{ inputs.pattern || 'hello' }}   # passed via env, never interpolated into a shell command
         run: |
           set -euo pipefail
           python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json "$PATTERN"
