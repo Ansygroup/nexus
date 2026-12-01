@@ -82,6 +82,10 @@ jobs:
           echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== gateway -> Rust registry bridge"; node sim/gateway_bridge.mjs 2>&1 | tee /tmp/gateway_bridge.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== evidence import refused without trusted-runner keys"; CAP_MODE=disabled node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import_disabled.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          node -e 'const c=require("crypto"),f=require("fs");const {privateKey,publicKey}=c.generateKeyPairSync("ed25519");f.writeFileSync("/tmp/ev-priv.jwk",JSON.stringify(privateKey.export({format:"jwk"})));f.writeFileSync("/tmp/ev-pub.jwk",JSON.stringify(publicKey.export({format:"jwk"})))'
+          start 1 NEXUS_EVIDENCE_IMPORT_KEYS="[$(cat /tmp/ev-pub.jwk)]" || exit 1
+          echo "== evidence import (signed trusted-runner evidence + negative tests)"; NEXUS_EVIDENCE_IMPORT_PRIV_JWK=/tmp/ev-priv.jwk node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Live tier of the lifecycle E2E against the running core (real server + Postgres; mock runtime stand-in,
           # and the test asserts a mock run does NOT raise the evidence level). Fake GitHub fixtures pin the SHAs.
           python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" --prepare-live /tmp/nexus-gh-live || exit 1
@@ -102,6 +106,8 @@ jobs:
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log
             /tmp/gateway_bridge.log
+            /tmp/evidence_import.log
+            /tmp/evidence_import_disabled.log
             /tmp/lifecycle_live.log
             /tmp/nexus-core.log
 

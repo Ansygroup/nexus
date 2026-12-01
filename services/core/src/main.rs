@@ -76,6 +76,8 @@ async fn main() {
             Ok(g) => g,
             Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
         },
+        // Trusted-runner public keys (JSON array of Ed25519 JWKs) for the evidence import endpoint; unset = refuse all imports.
+        evidence_import_keys: std::env::var("NEXUS_EVIDENCE_IMPORT_KEYS").ok().and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).map(|ks| ks.iter().filter_map(canon::jwk_to_key).collect()).unwrap_or_default(),
     });
     settlement::spawn_worker(st.clone(), env("NEXUS_SETTLE_INTERVAL_MS", "500").parse().unwrap());
     use registry as r;
@@ -131,6 +133,7 @@ async fn main() {
         .route("/v1/projects/{project_id}/analysis-jobs", get(gr::list_analysis_jobs))
         .route("/v1/sandbox/runtime/stats", get(gr::runtime_stats))
         .route("/v1/sandbox/capabilities/{capability_id}/evidence", post(gr::add_evidence))
+        .route("/v1/sandbox/capabilities/{capability_id}/evidence/import", post(gr::import_evidence))
         .route("/v1/sandbox/capabilities/{capability_id}/level", post(gr::set_level))
         .route("/v1/projects/{project_id}/analyze", post(c::analyze_project))
         .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))

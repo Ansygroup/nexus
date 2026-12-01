@@ -185,6 +185,9 @@ pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes
     auth::require_root(&st, &h)?;
     let b = jbody(&body)?;
     let level = s(&b, "level")?;
+    if level == "executed" {
+        return Err(ApiError::forbidden("EVIDENCE_IMPORT_REQUIRED", "`executed` evidence is only accepted through the signed import endpoint (/evidence/import); unsigned records can never raise a capability to executed"));
+    }
     let kind = s(&b, "kind")?;
     let art = s(&b, "artifact_sha256")?;
     let exec = b.get("execution_id").and_then(|v| v.as_str()).map(Uuid::parse_str).transpose().map_err(|_| ApiError::bad("BAD_FIELD", "execution_id"))?;
@@ -223,9 +226,75 @@ pub async fn set_level(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -
     Ok(reply(StatusCode::OK, json!({"capability_id": id, "evidence_level": level, "runnable": level == "executed"})))
 }
 
+/// Root only: import run evidence produced by an external trusted runner (today: the NEXUS gateway driving
+/// GitHub Actions; a Sigstore attestation verifier replaces the signature check later). The envelope
+/// {capability_id, level, kind, pinned_commit_sha, run_url, artifact_sha256, details} must be Ed25519-signed by a
+/// configured runner key (NEXUS_EVIDENCE_IMPORT_KEYS), the pinned commit must equal the capability's registered
+/// commit, and the run URL must be a GitHub Actions run. Unsigned, wrongly signed or sha-mismatched evidence is
+/// refused: a level never rises on assertion.
+pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_root(&st, &h)?;
+    if st.evidence_import_keys.is_empty() {
+        return Err(ApiError::forbidden("EVIDENCE_IMPORT_DISABLED", "no trusted-runner keys configured (NEXUS_EVIDENCE_IMPORT_KEYS); imported run evidence is refused"));
+    }
+    let b = jbody(&body)?;
+    let level = s(&b, "level")?;
+    if level != "tested" && level != "executed" {
+        return Err(ApiError::bad("BAD_FIELD", "level must be tested|executed"));
+    }
+    let kind = s(&b, "kind")?;
+    let sha = s(&b, "pinned_commit_sha")?;
+    if sha.len() != 40 || !sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+        return Err(ApiError::bad("BAD_FIELD", "pinned_commit_sha must be 40 lowercase hex"));
+    }
+    let run_url = s(&b, "run_url")?;
+    let run_ok = run_url.strip_prefix("https://github.com/").map(|r| r.matches('/').count() == 3 && r.contains("/actions/runs/") && r.rsplit('/').next().is_some_and(|t| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()))).unwrap_or(false);
+    if !run_ok {
+        return Err(ApiError::bad("BAD_FIELD", "run_url must be https://github.com/<owner>/<repo>/actions/runs/<id>"));
+    }
+    let art = s(&b, "artifact_sha256")?;
+    if art.len() != 64 || !art.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+        return Err(ApiError::bad("BAD_FIELD", "artifact_sha256 must be 64 lowercase hex"));
+    }
+    let exec = b.get("execution_id").and_then(|v| v.as_str()).map(Uuid::parse_str).transpose().map_err(|_| ApiError::bad("BAD_FIELD", "execution_id"))?;
+    let sig = crate::canon::b64url_dec(&s(&b, "signature")?).ok_or_else(|| ApiError::bad("BAD_FIELD", "signature must be base64url"))?;
+    let envelope = json!({"artifact_sha256": art, "capability_id": id, "details": b.get("details").cloned().unwrap_or(json!({})), "kind": kind, "level": level, "pinned_commit_sha": sha, "run_url": run_url});
+    let msg = crate::canon::canonical(&envelope);
+    if !st.evidence_import_keys.iter().any(|k| crate::canon::verify(k, &msg, &sig)) {
+        return Err(ApiError::unauth("EVIDENCE_UNTRUSTED", "signature does not verify against any configured trusted-runner key; the evidence is refused"));
+    }
+    let cap = sqlx::query("SELECT c.org_id, v.commit_sha FROM capabilities c JOIN project_versions v ON v.id=c.project_version_id WHERE c.id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let org: Uuid = cap.get("org_id");
+    let csha: String = cap.get("commit_sha");
+    if csha != sha {
+        return Err(ApiError::conflict("SHA_MISMATCH", format!("evidence pinned to {} but the capability is registered at {}; refused", sha, csha)));
+    }
+    let mut tx = st.pool.begin().await?;
+    let r = sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,'trusted-runner-import') RETURNING id")
+        .bind(id).bind(org).bind(&level).bind(&kind).bind(exec).bind(&art).bind(b.get("details").cloned().unwrap_or(json!({})))
+        .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
+    let eid: Uuid = r.get("id");
+    db::audit(&mut tx, Some(org), "system", "trusted-runner-import", "capability.evidence_import", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind, "pinned_commit_sha": sha, "run_url": run_url})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::CREATED, json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind, "pinned_commit_sha": sha})))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn import_envelope_sign_verify() {
+        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let other = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let env = json!({"artifact_sha256":"a","capability_id":"c","details":{},"kind":"executed_run","level":"executed","pinned_commit_sha":"b","run_url":"u"});
+        let msg = crate::canon::canonical(&env);
+        let sig = crate::canon::b64url_dec(&crate::canon::sign_b64url(&sk, &msg)).unwrap();
+        assert!(crate::canon::verify(&sk.verifying_key(), &msg, &sig));
+        let tampered = crate::canon::canonical(&json!({"artifact_sha256":"a","capability_id":"c","details":{},"kind":"executed_run","level":"executed","pinned_commit_sha":"DIFFERENT","run_url":"u"}));
+        assert!(!crate::canon::verify(&sk.verifying_key(), &tampered, &sig));
+        assert!(!crate::canon::verify(&other.verifying_key(), &msg, &sig));
+    }
     #[test]
     fn names_and_levels() {
         assert_eq!(default_name("Quillwort-Labs", "Text.Tools"), "quillwort-labs-text.tools");

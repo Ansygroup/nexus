@@ -1,0 +1,81 @@
+// Evidence import E2E (ADR-020): the signed trusted-runner import endpoint and its refusals.
+// Runs against a server started with NEXUS_EVIDENCE_IMPORT_KEYS='[<pub jwk>]'; the sim signs with the matching
+// private JWK at $NEXUS_EVIDENCE_IMPORT_PRIV_JWK. MODE=disabled instead expects every import to be refused
+// (server started without keys). Prints PASS/FAIL per check and a RESULT line.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { Nexus } from './nexus_client.mjs';
+
+const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
+const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+const MODE = process.env.CAP_MODE || 'full';
+const results = [];
+const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
+const SHA = '4f2c9a1e0b7d3c5a8e6f1029384756abcdef0123';
+const OTHER_SHA = '0123456789abcdef0123456789abcdef01234567';
+const sfx = crypto.randomBytes(3).toString('hex');
+const j = (r) => JSON.stringify(r.json ?? r.text).slice(0, 300);
+const ART = crypto.createHash('sha256').update('nexus-evidence-import-e2e').digest('hex');
+const RUN_URL = 'https://github.com/Ansygroup/nexus/actions/runs/46647180750';
+
+// Canonical JSON matching the Rust canon::canonical (serde_json: sorted keys, compact).
+const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
+const sign = (privJwk, msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
+const envelope = (id, over = {}) => ({ artifact_sha256: ART, capability_id: id, details: {}, kind: 'executed_run', level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL, ...over });
+
+async function org(name) {
+  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  if (r.status !== 201) throw new Error('org ' + r.text);
+  return { id: r.json.org_id, token: r.json.dev_token };
+}
+const imp = (id, body) => nx.rootCall('POST', `/v1/sandbox/capabilities/${id}/evidence/import`, body);
+
+async function main() {
+  const A = await org(`evimp-${sfx}`);
+  const p = await nx.orgCall(A.token, 'POST', '/v1/projects', { name: `quillwort-evimp-${sfx}`, source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: SHA } });
+  if (p.status !== 201) throw new Error('project ' + j(p));
+  const an = await nx.orgCall(A.token, 'POST', `/v1/projects/${p.json.id}/analyze`, {});
+  const cap = an.json?.capabilities?.find((c) => c.key === 'text.word_count');
+  if (an.status !== 201 || !cap) throw new Error('analyze ' + j(an));
+
+  if (MODE === 'disabled') {
+    const r = await imp(cap.id, envelope(cap.id));
+    check('T-EVIMP-DISABLED', 'server without trusted-runner keys refuses every import', r.status === 403 && r.json?.error?.code === 'EVIDENCE_IMPORT_DISABLED', j(r));
+    const n = results.filter((x) => !x.ok).length;
+    console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
+    process.exit(n ? 1 : 0);
+  }
+
+  const privJwk = JSON.parse(fs.readFileSync(process.env.NEXUS_EVIDENCE_IMPORT_PRIV_JWK, 'utf8'));
+  const otherJwk = crypto.generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
+
+  const noSig = await imp(cap.id, envelope(cap.id));
+  check('T-EVIMP-1', 'import without a signature is refused', noSig.status === 400, j(noSig));
+  const badSig = await imp(cap.id, { ...envelope(cap.id), signature: crypto.randomBytes(64).toString('base64url') });
+  check('T-EVIMP-2', 'random signature is refused as untrusted', badSig.status === 401 && badSig.json?.error?.code === 'EVIDENCE_UNTRUSTED', j(badSig));
+  const wrongKey = await imp(cap.id, { ...envelope(cap.id), signature: sign(otherJwk, envelope(cap.id)) });
+  check('T-EVIMP-3', 'signature from a non-configured key is refused', wrongKey.status === 401 && wrongKey.json?.error?.code === 'EVIDENCE_UNTRUSTED', j(wrongKey));
+  const shaEnv = envelope(cap.id, { pinned_commit_sha: OTHER_SHA });
+  const shaMis = await imp(cap.id, { ...shaEnv, signature: sign(privJwk, shaEnv) });
+  check('T-EVIMP-4', 'valid signature but pinned sha != registered commit is refused (SHA_MISMATCH)', shaMis.status === 409 && shaMis.json?.error?.code === 'SHA_MISMATCH', j(shaMis));
+  const urlEnv = envelope(cap.id, { run_url: 'https://example.com/not/a/run' });
+  const badUrl = await imp(cap.id, { ...urlEnv, signature: sign(privJwk, urlEnv) });
+  check('T-EVIMP-5', 'run_url that is not a GitHub Actions run is refused', badUrl.status === 400, j(badUrl));
+  const plain = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'executed', kind: 'executed_run', artifact_sha256: ART });
+  check('T-EVIMP-6', 'plain evidence endpoint no longer accepts executed (import required)', plain.status === 403 && plain.json?.error?.code === 'EVIDENCE_IMPORT_REQUIRED', j(plain));
+  const plainTested = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: ART });
+  check('T-EVIMP-7', 'plain evidence endpoint still accepts tested (unchanged path)', plainTested.status === 201, j(plainTested));
+
+  const env = envelope(cap.id);
+  const okImp = await imp(cap.id, { ...env, signature: sign(privJwk, env) });
+  check('T-EVIMP-8', 'correctly signed executed evidence at the registered sha is accepted', okImp.status === 201 && okImp.json?.level === 'executed', j(okImp));
+  const lvl = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'executed' });
+  check('T-EVIMP-9', 'level rises to executed on imported evidence (runnable=true)', lvl.status === 200 && lvl.json?.evidence_level === 'executed' && lvl.json?.runnable === true, j(lvl));
+  const g = await nx.orgCall(A.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('T-EVIMP-10', 'capability now reads executed', g.status === 200 && g.json?.evidence_level === 'executed', j(g));
+
+  const n = results.filter((x) => !x.ok).length;
+  console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
+  process.exit(n ? 1 : 0);
+}
+main().catch((e) => { console.error('FATAL', e); process.exit(1); });
