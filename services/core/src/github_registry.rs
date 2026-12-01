@@ -228,8 +228,9 @@ pub async fn set_level(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -
 
 /// Root only: import run evidence produced by an external trusted runner (today: the NEXUS gateway driving
 /// GitHub Actions; a Sigstore attestation verifier replaces the signature check later). The envelope
-/// {capability_id, level, kind, pinned_commit_sha, run_url, artifact_sha256, details} must be Ed25519-signed by a
-/// configured runner key (NEXUS_EVIDENCE_IMPORT_KEYS), the pinned commit must equal the capability's registered
+/// {capability_id, level, kind, pinned_commit_sha, run_url, artifact_sha256, details} must be signed (Ed25519 or
+/// ECDSA P-256/ES256, JWK `kty`/`crv`) by a
+/// configured runner key (NEXUS_EVIDENCE_IMPORT_KEYS, multiple keys = rotation window), the pinned commit must equal the capability's registered
 /// commit, and the run URL must be a GitHub Actions run. Unsigned, wrongly signed or sha-mismatched evidence is
 /// refused: a level never rises on assertion.
 pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
@@ -260,7 +261,7 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
     let details = b.get("details").cloned().unwrap_or(json!({}));
     let envelope = json!({"artifact_sha256": art, "capability_id": id, "details": details, "level": level, "pinned_commit_sha": sha, "run_url": run_url});
     let msg = crate::canon::canonical(&envelope);
-    if !st.evidence_import_keys.iter().any(|k| crate::canon::verify(k, &msg, &sig)) {
+    if !st.evidence_import_keys.iter().any(|k| crate::canon::verify_any(k, &msg, &sig)) {
         return Err(ApiError::unauth("EVIDENCE_UNTRUSTED", "signature does not verify against any configured trusted-runner key; the evidence is refused"));
     }
     let cap = sqlx::query("SELECT c.org_id, v.commit_sha FROM capabilities c JOIN project_versions v ON v.id=c.project_version_id WHERE c.id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;

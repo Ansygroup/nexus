@@ -1,8 +1,10 @@
 //! Canonical JSON (sorted keys, compact: the JCS subset NEXUS uses — integers, strings, bools, null, arrays,
-//! objects; no floats in signed payloads), hashes and Ed25519 helpers.
+//! objects; no floats in signed payloads), hashes and signature helpers (Ed25519; ECDSA P-256/ES256 for
+//! trusted-runner keys).
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use p256::ecdsa::{Signature as Es256Signature, VerifyingKey as Es256VerifyingKey};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -48,6 +50,48 @@ pub fn verify(key: &VerifyingKey, msg: &[u8], sig: &[u8]) -> bool {
     }
 }
 
+/// A trusted-runner public key: Ed25519 (OKP JWK) or ECDSA P-256/ES256 (EC JWK). Agent credentials stay
+/// Ed25519-only (`jwk_to_key` above); the multi-algorithm path exists for runner evidence signing so keys
+/// can rotate across algorithms. Private material (`d`) is always rejected.
+pub enum TrustedKey {
+    Ed(VerifyingKey),
+    Es256(Es256VerifyingKey),
+}
+
+/// Public OKP/Ed25519 or EC/P-256 JWK -> trusted-runner key. Rejects private material and other curves.
+pub fn jwk_to_trusted(jwk: &Value) -> Option<TrustedKey> {
+    if jwk.get("d").is_some() {
+        return None;
+    }
+    match (jwk.get("kty")?.as_str()?, jwk.get("crv")?.as_str()?) {
+        ("OKP", "Ed25519") => jwk_to_key(jwk).map(TrustedKey::Ed),
+        ("EC", "P-256") => {
+            let x = b64url_dec(jwk.get("x")?.as_str()?)?;
+            let y = b64url_dec(jwk.get("y")?.as_str()?)?;
+            if x.len() != 32 || y.len() != 32 {
+                return None;
+            }
+            let mut pt = Vec::with_capacity(65);
+            pt.push(0x04);
+            pt.extend_from_slice(&x);
+            pt.extend_from_slice(&y);
+            Es256VerifyingKey::from_sec1_bytes(&pt).ok().map(TrustedKey::Es256)
+        }
+        _ => None,
+    }
+}
+
+/// Verify a raw signature (Ed25519 64B, or ES256 IEEE-P1363 r||s 64B as JWS produces) against a trusted key.
+pub fn verify_any(key: &TrustedKey, msg: &[u8], sig: &[u8]) -> bool {
+    match key {
+        TrustedKey::Ed(k) => verify(k, msg, sig),
+        TrustedKey::Es256(k) => match Es256Signature::from_slice(sig) {
+            Ok(s) => k.verify(msg, &s).is_ok(),
+            Err(_) => false,
+        },
+    }
+}
+
 pub fn sign_b64url(k: &SigningKey, msg: &[u8]) -> String {
     b64url(&k.sign(msg).to_bytes())
 }
@@ -80,6 +124,61 @@ mod tests {
         assert!(jwk_to_key(&jwk).is_some());
         jwk["d"] = json!("AAAA");
         assert!(jwk_to_key(&jwk).is_none());
+        assert!(jwk_to_trusted(&jwk).is_none());
+    }
+
+    #[test]
+    fn es256_jwk_roundtrip_and_tampering() {
+        use p256::ecdsa::signature::Signer as _;
+        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+        let pt = sk.verifying_key().to_encoded_point(false);
+        let jwk = json!({"kty":"EC","crv":"P-256","x": b64url(pt.x().unwrap()), "y": b64url(pt.y().unwrap())});
+        let key = jwk_to_trusted(&jwk).expect("P-256 jwk parses");
+        let msg = b"nexus es256 roundtrip";
+        let sig: p256::ecdsa::Signature = sk.sign(msg);
+        assert!(verify_any(&key, msg, &sig.to_bytes()));
+        assert!(!verify_any(&key, b"tampered message", &sig.to_bytes()));
+        let other = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+        let pt2 = other.verifying_key().to_encoded_point(false);
+        let jwk2 = json!({"kty":"EC","crv":"P-256","x": b64url(pt2.x().unwrap()), "y": b64url(pt2.y().unwrap())});
+        assert!(!verify_any(&jwk_to_trusted(&jwk2).unwrap(), msg, &sig.to_bytes()));
+        // wrong curve / wrong size are refused
+        assert!(jwk_to_trusted(&json!({"kty":"EC","crv":"P-384","x":"AA","y":"AA"})).is_none());
+        assert!(jwk_to_trusted(&json!({"kty":"EC","crv":"P-256","x": b64url(&[1u8; 31]), "y": b64url(pt.y().unwrap())})).is_none());
+    }
+
+    #[test]
+    fn es256_cross_impl_vector_from_node_jws() {
+        // Produced by Node.js crypto.sign("sha256", msg, {key, dsaEncoding:"ieee-p1363"}) (JWS ES256 wire form).
+        // Pins the exact byte format the gateway emits so the two implementations can never drift apart silently.
+        let jwk = json!({"kty":"EC","crv":"P-256","x":"-rJQrngutsRgirpDKpBgGZul3pem28Cp2Khd5lRZnNw","y":"2ONrrUTkdrXCsisyJ9mei_UzighDY7HMjl3VpDdb5QU"});
+        let key = jwk_to_trusted(&jwk).expect("vector jwk parses");
+        let sig = b64url_dec("3OI9j1tOBu7nXxFXcYkDNwXz0wh9JBCfkDdem7JnToBxyIOEyt4sSfI7qjip5UOrwojedtES_IJlbrpPU934Ew").unwrap();
+        assert!(verify_any(&key, b"nexus es256 cross-impl vector v1", &sig));
+        assert!(!verify_any(&key, b"nexus es256 cross-impl vector v2", &sig));
+    }
+
+    #[test]
+    fn trusted_key_list_supports_rotation_window() {
+        // Rotation = the old and the new key are both configured during the window; each verifies its own
+        // signatures and not the other's, regardless of algorithm.
+        use p256::ecdsa::signature::Signer as _;
+        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        let old_ed = SigningKey::from_bytes(&[9u8; 32]);
+        let new_es = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
+        let pt = new_es.verifying_key().to_encoded_point(false);
+        let keys = vec![
+            jwk_to_trusted(&public_jwk(&old_ed)).unwrap(),
+            jwk_to_trusted(&json!({"kty":"EC","crv":"P-256","x": b64url(pt.x().unwrap()), "y": b64url(pt.y().unwrap())})).unwrap(),
+        ];
+        let msg = b"rotation window message";
+        let sig_ed = b64url_dec(&sign_b64url(&old_ed, msg)).unwrap();
+        let sig_es: p256::ecdsa::Signature = new_es.sign(msg);
+        assert!(keys.iter().any(|k| verify_any(k, msg, &sig_ed)));
+        assert!(keys.iter().any(|k| verify_any(k, msg, &sig_es.to_bytes())));
+        assert!(!verify_any(&keys[0], msg, &sig_es.to_bytes()));
+        assert!(!verify_any(&keys[1], msg, &sig_ed));
     }
 
     #[test]
