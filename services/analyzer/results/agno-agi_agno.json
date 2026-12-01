@@ -1,0 +1,307 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:26:29.145Z",
+  "project": {
+    "full_name": "agno-agi/agno",
+    "html_url": "https://github.com/agno-agi/agno",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "be03acbe3495b42d12b149a78039a569499a1487",
+    "tree_sha": "c11f2ab3456210e51b50df48bcb9f095a82a74da",
+    "repo_id": 488641606,
+    "stars": 43348,
+    "archived": false,
+    "pushed_at": "2026-12-01T06:09:39Z"
+  },
+  "tree": {
+    "files": 6688,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 57015794
+    },
+    {
+      "name": "Shell",
+      "bytes": 51647
+    },
+    {
+      "name": "TypeScript",
+      "bytes": 11761
+    }
+  ],
+  "dependencies": {
+    "count": 342,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "agno",
+      "agnoctl",
+      "aiohappyeyeballs",
+      "aiohttp",
+      "aiosignal",
+      "annotated-doc",
+      "annotated-types",
+      "anyio",
+      "attrs",
+      "bcrypt",
+      "beautifulsoup4",
+      "build"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "FastAPI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "cookbook/00_quickstart/requirements.txt",
+          "blob_sha": "91ed7c4bd1b6de2050e1b6d796b7527072e49356",
+          "hint": "dependency: fastapi"
+        }
+      ]
+    },
+    {
+      "name": "Click/Typer CLI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "cookbook/00_quickstart/requirements.txt",
+          "blob_sha": "91ed7c4bd1b6de2050e1b6d796b7527072e49356",
+          "hint": "dependency: click,typer"
+        },
+        {
+          "path": "cookbook/00_quickstart/requirements.txt",
+          "blob_sha": "91ed7c4bd1b6de2050e1b6d796b7527072e49356",
+          "hint": "dependency: click,typer"
+        }
+      ]
+    },
+    {
+      "name": "MCP SDK",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "cookbook/01_demo/requirements.txt",
+          "blob_sha": "b9147d0deddf33875380a99df663ff1159587d1c",
+          "hint": "dependency: mcp"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "cookbook/frameworks/sandbox/Dockerfile",
+          "blob_sha": "4aa830348bf4cc52b70613e981485e2b595898de"
+        },
+        {
+          "path": "libs/agno/tests/system/Dockerfile.adk",
+          "blob_sha": "f87263e2354010e712a0a2728c4ca5dec34aee86"
+        },
+        {
+          "path": "libs/agno/tests/system/Dockerfile.agno_a2a",
+          "blob_sha": "801db3182c9868b98b891848fa58ba88014fa2ff"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/claude.yml",
+          "blob_sha": "8ef777c29bac5f6dd885781a277a1738c42237ac"
+        },
+        {
+          "path": ".github/workflows/issue-rate-limit.yml",
+          "blob_sha": "cdbae3d6549dbe4b4119a12f66e8bcc5abf3076b"
+        },
+        {
+          "path": ".github/workflows/performance.yml",
+          "blob_sha": "bbd62992a8304df66c7a70d9dea9a706e045b283"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "cookbook/05_agent_os/16_agui/openui/frontend/package.json",
+          "blob_sha": "d0059db827b034f2b040b45aaabb43e327dd2dd0"
+        },
+        {
+          "path": "cookbook/91_tools/mcp/mcp_toolbox_demo/pyproject.toml",
+          "blob_sha": "13b9d88f18acba924c69efbdce6179b2359558ab"
+        },
+        {
+          "path": "libs/agno/pyproject.toml",
+          "blob_sha": "6526fb7ffca7c2c5cc0434809af6aa5944501395"
+        },
+        {
+          "path": "libs/agno_infra/pyproject.toml",
+          "blob_sha": "99875980ed5b873cf29d9d2fd067e410b10ef820"
+        },
+        {
+          "path": "libs/agnoctl/pyproject.toml",
+          "blob_sha": "dea78f5e97ee37719b818375556e2b2f9357eba0"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "cookbook/05_agent_os/07_security/test_scopes.py",
+          "blob_sha": "831f073979d5db717cd85ca2fc963499202d6db8"
+        },
+        {
+          "path": "cookbook/05_agent_os/16_agui/openui/frontend/src/agno.test.ts",
+          "blob_sha": "2227129ffaa9d08dd1747b86bd7b6aee8b715a62"
+        },
+        {
+          "path": "cookbook/05_agent_os/16_agui/openui/frontend/src/library.test.ts",
+          "blob_sha": "158974eedb3fa92917b916262729918fe719c1d4"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "cookbook/00_quickstart/requirements.txt",
+          "blob_sha": "91ed7c4bd1b6de2050e1b6d796b7527072e49356",
+          "hint": "dependency: fastapi"
+        }
+      ]
+    },
+    {
+      "kind": "mcp_server_or_client",
+      "trust": "detected",
+      "note": "depends on an MCP SDK",
+      "evidence": [
+        {
+          "path": "cookbook/01_demo/requirements.txt",
+          "blob_sha": "b9147d0deddf33875380a99df663ff1159587d1c",
+          "hint": "dependency: mcp"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "5d0d4b7a149df35a1cbbe6c3cb6db51022f04405"
+        }
+      ]
+    },
+    {
+      "claim": "mentions an HTTP API",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "5d0d4b7a149df35a1cbbe6c3cb6db51022f04405"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: ANTHROPIC_CI_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/claude.yml",
+          "blob_sha": "8ef777c29bac5f6dd885781a277a1738c42237ac"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: OPENAI_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/performance.yml",
+          "blob_sha": "bbd62992a8304df66c7a70d9dea9a706e045b283"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/pr-triage.yml",
+          "blob_sha": "422cb54519034a5d7f66412c42f157a917bed9ec"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: OPENAI_API_KEY,EXA_API_KEY,GOOGLE_API_KEY,GOOGLE_CLOUD_PROJECT,ANTHROPIC_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/test_on_release.yml",
+          "blob_sha": "e66de3b65d724ff945a127caf030d832095bc790"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "Apache-2.0",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "51032f045aafc8732c072ed31aa96f2994f29081"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 9,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 40,
+    "bytes_read": 271661,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

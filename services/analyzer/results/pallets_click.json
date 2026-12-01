@@ -1,0 +1,174 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:25:59.134Z",
+  "project": {
+    "full_name": "pallets/click",
+    "html_url": "https://github.com/pallets/click",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "08b803cf32ceb2ae6a772c62d5da42757a897d44",
+    "tree_sha": "0b2f5e2ef708d53fd38855c6593de35498b57399",
+    "repo_id": 19103692,
+    "stars": 17853,
+    "archived": false,
+    "pushed_at": "2026-11-16T17:03:40Z"
+  },
+  "tree": {
+    "files": 179,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 1008033
+    },
+    {
+      "name": "Shell",
+      "bytes": 165
+    }
+  ],
+  "dependencies": {
+    "count": 11,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "click",
+      "click",
+      "click",
+      "click",
+      "click",
+      "pillow",
+      "click",
+      "click",
+      "click",
+      "click",
+      "click"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Click/Typer CLI",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "examples/aliases/pyproject.toml",
+          "blob_sha": "e37d416e11fe81fd3c8e7f190fdb74556e31419b",
+          "hint": "dependency: click"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/lock.yaml",
+          "blob_sha": "5296b963423cf84231a7ee8273e86b05411d1b25"
+        },
+        {
+          "path": ".github/workflows/nightly.yaml",
+          "blob_sha": "1e732baaa9412716b7dccd0d129d0bfda05f7a4f"
+        },
+        {
+          "path": ".github/workflows/pre-commit.yaml",
+          "blob_sha": "0324944ec470150558b36bd5ea8a52b03730553a"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "examples/aliases/pyproject.toml",
+          "blob_sha": "e37d416e11fe81fd3c8e7f190fdb74556e31419b"
+        },
+        {
+          "path": "examples/colors/pyproject.toml",
+          "blob_sha": "e3b6367bca288e8b68285f21a7733fa21fecfe73"
+        },
+        {
+          "path": "examples/completion/pyproject.toml",
+          "blob_sha": "37ed4456c8ee8b7e890f341059bbf86e14db0a54"
+        },
+        {
+          "path": "examples/complex/pyproject.toml",
+          "blob_sha": "593f0759d60770cda905d27479ea25245a9ecbca"
+        },
+        {
+          "path": "examples/imagepipe/pyproject.toml",
+          "blob_sha": "99ef94bb42122a71fbc787f6cdf5a4a38075d7c0"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "tests/test_abort_interrupt.py",
+          "blob_sha": "6d285d6d6f69be1fcd389f4c193e562e75c635e2"
+        },
+        {
+          "path": "tests/test_arguments.py",
+          "blob_sha": "f22a5257963f28c686bb5db578b86c5b02790e8c"
+        },
+        {
+          "path": "tests/test_basic.py",
+          "blob_sha": "1a98d9c24e83b45c8618e24f2727557ea0ae6179"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "library",
+      "trust": "detected",
+      "note": "package manifest without a detected CLI or service entry",
+      "evidence": [
+        {
+          "path": "examples/aliases/pyproject.toml",
+          "blob_sha": "e37d416e11fe81fd3c8e7f190fdb74556e31419b"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [],
+  "license": {
+    "spdx_id": "BSD-3-Clause",
+    "license_file": {
+      "path": "LICENSE.txt",
+      "blob_sha": "d12a849186982399c537c5b9a8fd77bf2edd5eab"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 0,
+    "detected": 5,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 30,
+    "bytes_read": 24315,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

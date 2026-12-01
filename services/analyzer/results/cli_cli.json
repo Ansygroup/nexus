@@ -1,0 +1,257 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:26:08.933Z",
+  "project": {
+    "full_name": "cli/cli",
+    "html_url": "https://github.com/cli/cli",
+    "default_branch": "trunk",
+    "pinned_ref": "trunk",
+    "commit_sha": "aec38089147ae38264668843fa6126022c56a0e4",
+    "tree_sha": "42a73ee8018e214834421806e9437ebdca2ccbf0",
+    "repo_id": 212613049,
+    "stars": 47366,
+    "archived": false,
+    "pushed_at": "2026-11-30T14:03:27Z"
+  },
+  "tree": {
+    "files": 1712,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Go",
+      "bytes": 10381426
+    },
+    {
+      "name": "JavaScript",
+      "bytes": 369915
+    },
+    {
+      "name": "TypeScript",
+      "bytes": 272497
+    },
+    {
+      "name": "Shell",
+      "bytes": 115460
+    }
+  ],
+  "dependencies": {
+    "count": 189,
+    "ecosystems": [
+      "go",
+      "npm"
+    ],
+    "sample": [
+      "charm.land/bubbles/v2",
+      "charm.land/bubbletea/v2",
+      "charm.land/glamour/v2",
+      "charm.land/huh/v2",
+      "charm.land/lipgloss/v2",
+      "github.com/alecaivazis/survey/v2",
+      "github.com/makenowjust/heredoc",
+      "github.com/netflix/go-expect",
+      "github.com/atotto/clipboard",
+      "github.com/briandowns/spinner",
+      "github.com/cenkalti/backoff/v4",
+      "github.com/cenkalti/backoff/v5"
+    ]
+  },
+  "frameworks": [],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/acceptance.yml",
+          "blob_sha": "073ff516f20cbce6090efe0eed6f1cd31e51ff2b"
+        },
+        {
+          "path": ".github/workflows/agentics-maintenance.yml",
+          "blob_sha": "c124cf58bfd428850588e36ef4cb8587a74043b5"
+        },
+        {
+          "path": ".github/workflows/bump-go.yml",
+          "blob_sha": "30131d95fd6c69feb1359c3d5e5461d020ca6ba5"
+        }
+      ]
+    },
+    {
+      "kind": "monorepo_or_multi_package",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/codeql/tests/unsanitized-response-to-terminal/go.mod",
+          "blob_sha": "6ed3c2fec7c8d9a1e88b1fa8d590da2183ea9ab7"
+        },
+        {
+          "path": ".github/skills/cli-exercise/scripts/package.json",
+          "blob_sha": "cea7f30f7d30455ff4af91de72f2e5b300d0a8ea"
+        },
+        {
+          "path": ".github/skills/cli-exercise/tool/go.mod",
+          "blob_sha": "a410e8da560bee1bbf7294c5338ddf5351adfe67"
+        },
+        {
+          "path": "evals/package.json",
+          "blob_sha": "2c1234eef243831357484132b672d0a33ac2b9f9"
+        },
+        {
+          "path": "go.mod",
+          "blob_sha": "3b4dd13d1bbfb5479f1fcfac5740719f08d14e46"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/scripts/dependabot-triage.test.cjs",
+          "blob_sha": "bb32de8665a413efd512e8e264416efb8c8d77a3"
+        },
+        {
+          "path": ".github/scripts/issue-triage-ghmock.test.cjs",
+          "blob_sha": "df2a042ecb7db0ca29b8544fa4a25b4834e04abe"
+        },
+        {
+          "path": ".github/scripts/issue-triage-report.test.cjs",
+          "blob_sha": "a38e0d871eddcbb3c339b38b845cfda88c2289f9"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "Go main package",
+      "evidence": [
+        {
+          "path": "cmd/gen-docs/main.go",
+          "blob_sha": "d6a317f595f23d258dc54560808167ae7520ceb1"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GH_ACCEPTANCE_TESTING_APP_CLIENT_ID,GH_ACCEPTANCE_TESTING_APP_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/acceptance.yml",
+          "blob_sha": "073ff516f20cbce6090efe0eed6f1cd31e51ff2b"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/agentics-maintenance.yml",
+          "blob_sha": "c124cf58bfd428850588e36ef4cb8587a74043b5"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/bump-go.yml",
+          "blob_sha": "30131d95fd6c69feb1359c3d5e5461d020ca6ba5"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GH_AW_DEFAULT_OTLP_ENDPOINT,GH_AW_DEFAULT_OTLP_HEADERS,GITHUB_TOKEN,GH_AW_GITHUB_TOKEN,GH_AW_GITHUB_MCP_SERVER_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dependabot-triage.lock.yml",
+          "blob_sha": "8a92f175bea5b75948c89e979a666c38b1eef3d8"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GATEWATCHER_DEVELOPER_ID_CERT,GATEWATCHER_DEVELOPER_ID_PASSWORD,GATEWATCHER_APP_STORE_CONNECT_API_KEY_ID,GATEWATCHER_APP_STORE_CONNECT_API_ISSUER_ID,GATEWATCHER_APP_STORE_CONNECT_API_BASE64_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/deployment.yml",
+          "blob_sha": "6f3ef659be35724be9e34cd2589c68db08b4d8e2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GH_AW_DEFAULT_OTLP_ENDPOINT,GH_AW_DEFAULT_OTLP_HEADERS,GITHUB_TOKEN,GH_AW_GITHUB_TOKEN,GH_AW_GITHUB_MCP_SERVER_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/issue-triage.lock.yml",
+          "blob_sha": "e2825e2a312ef784dc0bd4297d477d847d894e6c"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/triage-pull-requests.yml",
+          "blob_sha": "ad8f8f12ef937c74eae2c497bdd9913e9daf36d2"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "b6a58a9572cbd7e4550f8205a9c4fd199cd442f2"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 0,
+    "detected": 4,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 27,
+    "bytes_read": 445263,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

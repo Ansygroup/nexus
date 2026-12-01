@@ -1,0 +1,462 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:26:35.048Z",
+  "project": {
+    "full_name": "Ansygroup/ai-blog",
+    "html_url": "https://github.com/Ansygroup/ai-blog",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "79cf71f6c9067bb8d0392a838f1cad3a5bdf75a9",
+    "tree_sha": "74a4b6bfffb1f7ac88b383301ae2c2f75fb0c210",
+    "repo_id": 1257265085,
+    "stars": 0,
+    "archived": false,
+    "pushed_at": "2026-11-30T19:07:55Z"
+  },
+  "tree": {
+    "files": 7548,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "JavaScript",
+      "bytes": 1603277
+    },
+    {
+      "name": "Python",
+      "bytes": 68796
+    },
+    {
+      "name": "TypeScript",
+      "bytes": 54447
+    },
+    {
+      "name": "Shell",
+      "bytes": 24526
+    }
+  ],
+  "dependencies": {
+    "count": 28,
+    "ecosystems": [
+      "npm"
+    ],
+    "sample": [
+      "@vercel/analytics",
+      "@vercel/speed-insights",
+      "dotenv",
+      "gray-matter",
+      "lucide-react",
+      "next",
+      "next-auth",
+      "react",
+      "react-dom",
+      "recharts",
+      "rehype-autolink-headings",
+      "rehype-sanitize"
+    ]
+  },
+  "frameworks": [
+    {
+      "name": "Next.js",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "7f7eb6dfc250b0e123ca97545c0bcd44af494db9",
+          "hint": "dependency: next"
+        }
+      ]
+    }
+  ],
+  "architecture": [
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/README.md",
+          "blob_sha": "a895ad33458b3e48f527217e6c88173aa8b0a076"
+        },
+        {
+          "path": ".github/workflows/agent-supervisor.yml",
+          "blob_sha": "d49c15f0dde7d7bff2e3e478a98853f9f00a9364"
+        },
+        {
+          "path": ".github/workflows/amazon-affiliate-agent.yml",
+          "blob_sha": "4c8ddc738593c151fa6ee8cdc404e87fa032ac3b"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "lib/__tests__/activity-log.test.js",
+          "blob_sha": "393a8a44324a7db08b97f6b49d048e4ecb0f1052"
+        },
+        {
+          "path": "lib/__tests__/bulk-edit-api.test.js",
+          "blob_sha": "6ffb26dd86c006f7aa735266a6bdaaf020ed7405"
+        },
+        {
+          "path": "lib/__tests__/categories-api.test.js",
+          "blob_sha": "b39eea09a21be86bd9869aa95e8a67dc7a0f659c"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "http_service",
+      "trust": "detected",
+      "note": "web framework dependency (a framework does not prove an exposed API)",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "7f7eb6dfc250b0e123ca97545c0bcd44af494db9",
+          "hint": "dependency: next"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "documents npm install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "b5b5e07a1abca7fc9855b889b1b328e5552b8b12"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "local"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,NEXT_PUBLIC_SUPABASE_URL,SUPABASE_SERVICE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/agent-supervisor.yml",
+          "blob_sha": "d49c15f0dde7d7bff2e3e478a98853f9f00a9364"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: AMAZON_ASSOCIATES_TAG,AMAZON_STORE_ID,GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/amazon-affiliate-agent.yml",
+          "blob_sha": "4c8ddc738593c151fa6ee8cdc404e87fa032ac3b"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: APIFY_API_KEY,AMAZON_ASSOCIATES_TAG,GROQ_API_KEY,GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/amazon-intelligence.yml",
+          "blob_sha": "a74e3b3e19dd53b5e0d09c7c5d066adbf131fada"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/analytics-agent.yml",
+          "blob_sha": "71f3c1ff09c599e003d2fd3759187e81a06211d2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NEXT_PUBLIC_SITE_URL,GITHUB_TOKEN,NEXT_PUBLIC_SITE_NAME,NEXT_PUBLIC_ADSENSE_CLIENT,NEXT_PUBLIC_GA_ID)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/audit-pipeline.yml",
+          "blob_sha": "c62c79653edb406c89eec5d2be3fbb26649c5faa"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/auto-pilot.yml",
+          "blob_sha": "450e4d1154cad17f551f24c252ecc69d8dfc9981"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NEXT_PUBLIC_SITE_URL,BING_WEBMASTER_API_KEY,INDEXNOW_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/bing-trust-agent.yml",
+          "blob_sha": "8361000f738c924c7bb3e250ad4b34285d520bd4"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/content-performance.yml",
+          "blob_sha": "2e9030fdab6f05a62dfc7b3fd7a3cd1e70b4c64d"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NEXT_PUBLIC_SITE_URL,NEXT_PUBLIC_SITE_NAME,NEXT_PUBLIC_ADSENSE_SLOT_TOP,NEXT_PUBLIC_ADSENSE_SLOT_MID,NEXT_PUBLIC_ADSENSE_SLOT_SIDE)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/deploy.yml",
+          "blob_sha": "5d745d143d8dd70f02fbc55a8878efd325a02a44"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/editor-agent.yml",
+          "blob_sha": "c52da05436a86f7e46be9c6e97467923fdc2f235"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GROQ_API_KEY,GEMINI_API_KEY,OPENROUTER_API_KEY,GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/faq-agent.yml",
+          "blob_sha": "2d591f3db8b0b535055d0ddca2a036a11791d729"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/geo-agent.yml",
+          "blob_sha": "113433f878390d7de71df2529d99e8bc2b5cdba8"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,NEXT_PUBLIC_SITE_URL,NEXT_PUBLIC_SITE_NAME)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/humanize-posts.yml",
+          "blob_sha": "bcaa5e48051ff66210f3ffc5b8921a0860f98b51"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,APIFY_API_KEY,NEXT_PUBLIC_SITE_URL)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/intelligence-loop.yml",
+          "blob_sha": "0b5c629df0bdd649b4828104490c642b4dc855e2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NEXT_PUBLIC_SITE_URL,GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/newsletter-agent.yml",
+          "blob_sha": "4385639cb322516850715c81d2f0c3b0d09f8fb3"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NEXT_PUBLIC_SITE_URL,PINTEREST_ACCESS_TOKEN,PINTEREST_BOARD_ID)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/pinterest-agent.yml",
+          "blob_sha": "cbe299a5f10e78bbb71673326c18c3599b5e68b2"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,NEXT_PUBLIC_SITE_URL,NEXT_PUBLIC_SITE_NAME)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/programmatic-seo-agent.yml",
+          "blob_sha": "004766fd3b2134fc7846eac9945d97a483a329cd"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,APIFY_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/queue-refill.yml",
+          "blob_sha": "828e5cb22a4725dcd6d4b39d85f359878f81546a"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/refresh-agent.yml",
+          "blob_sha": "185a8daeb1e19433aa09d3637a1d888beaa39f82"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,GITHUB_TOKEN,INDEXNOW_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/scheduled-content.yml",
+          "blob_sha": "9c6f46e2dd4302a21f1769a40be0d0e1f5fcf5b4"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/seo-audit.yml",
+          "blob_sha": "4e231ce9c212bd75056dd2ca80ddb8f9e6c9a6f9"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: NEXT_PUBLIC_SITE_URL,TWITTER_CONSUMER_KEY,TWITTER_CONSUMER_SECRET,TWITTER_ACCESS_TOKEN,TWITTER_ACCESS_TOKEN_SECRET)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/social-agent.yml",
+          "blob_sha": "f2ce3f4d8fdf3bb57542d364fad62a5886624802"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/thin-content-expander.yml",
+          "blob_sha": "f9fceb751949bce808e4986e13a2cfa1410f51c9"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GEMINI_API_KEY,GROQ_API_KEY,OPENROUTER_API_KEY,NEXT_PUBLIC_SUPABASE_URL,SUPABASE_SERVICE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/thin-content-expander.yml",
+          "blob_sha": "f9fceb751949bce808e4986e13a2cfa1410f51c9"
+        }
+      ]
+    },
+    {
+      "code": "license_unknown",
+      "severity": "review",
+      "message": "no recognised SPDX license; stays private",
+      "trust": "detected",
+      "evidence": []
+    }
+  ],
+  "license": {
+    "spdx_id": null,
+    "license_file": null,
+    "trust": "unknown",
+    "permissive_listable": false,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 1,
+    "detected": 4,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 30,
+    "bytes_read": 84563,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}

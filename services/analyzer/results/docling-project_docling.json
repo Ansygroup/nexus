@@ -1,0 +1,348 @@
+{
+  "report_version": "0.3-ref",
+  "generated_at": "2026-12-01T06:26:22.580Z",
+  "project": {
+    "full_name": "docling-project/docling",
+    "html_url": "https://github.com/docling-project/docling",
+    "default_branch": "main",
+    "pinned_ref": "main",
+    "commit_sha": "4335cd36b13d927a3d3bc71d6b08e351251e6ff4",
+    "tree_sha": "a554dd489e85ffe3507b1ad3f3e9bebe825b8aec",
+    "repo_id": 826168160,
+    "stars": 71249,
+    "archived": false,
+    "pushed_at": "2026-11-30T12:51:54Z"
+  },
+  "tree": {
+    "files": 2047,
+    "truncated": false
+  },
+  "languages": [
+    {
+      "name": "Python",
+      "bytes": 8909902
+    },
+    {
+      "name": "Jupyter",
+      "bytes": 2847071
+    },
+    {
+      "name": "Shell",
+      "bytes": 16949
+    }
+  ],
+  "dependencies": {
+    "count": 2,
+    "ecosystems": [
+      "pypi"
+    ],
+    "sample": [
+      "langcodes",
+      "grpcio"
+    ]
+  },
+  "frameworks": [],
+  "architecture": [
+    {
+      "kind": "containerized",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".actor/Dockerfile",
+          "blob_sha": "60f77e7209481f2050a738a88986318ed588429a"
+        },
+        {
+          "path": "Dockerfile",
+          "blob_sha": "f032678e3342c60b0f99e714b082faa4515f92b5"
+        }
+      ]
+    },
+    {
+      "kind": "github_actions_ci",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ai-issue-triage.yml",
+          "blob_sha": "c88b5ac8f86970ddd1335d15a032de1e4b25ae84"
+        },
+        {
+          "path": ".github/workflows/ai-pr-triage.yml",
+          "blob_sha": "b3ec4e1eb7ffbf72ea1c7a67fdb5768733118c44"
+        },
+        {
+          "path": ".github/workflows/cd-docs.yml",
+          "blob_sha": "8b7e1ee6146bee31d321a122801b8417a5d2cfcf"
+        }
+      ]
+    },
+    {
+      "kind": "has_tests",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "tests/data/ocr/groundtruth/easyocr/full_page/ocr_test.easyocr.full_page.json",
+          "blob_sha": "78c7ff64bf76a5be59236884b7449730be6097f7"
+        },
+        {
+          "path": "tests/data/ocr/groundtruth/easyocr/full_page/ocr_test.easyocr.full_page.md",
+          "blob_sha": "428965464a686451636d49467eb92b6141f04b90"
+        },
+        {
+          "path": "tests/data/ocr/groundtruth/easyocr/full_page/ocr_test.easyocr.full_page.pages.meta.json",
+          "blob_sha": "3984db566774f06f155d5f1d373cb421cea4e094"
+        }
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "kind": "cli",
+      "trust": "detected",
+      "note": "Python console script",
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "blob_sha": "2e27e1af218c5673b31f72b3efa1cf24acb488cb",
+          "hint": "scripts entry"
+        }
+      ]
+    }
+  ],
+  "readme_claims": [
+    {
+      "claim": "mentions MCP",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "9eb5780e933f3ff23319b542d00e0fe46f8b7a45"
+        }
+      ]
+    },
+    {
+      "claim": "documents pip install",
+      "trust": "claimed",
+      "evidence": [
+        {
+          "path": "README.md",
+          "blob_sha": "9eb5780e933f3ff23319b542d00e0fe46f8b7a45"
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "kinds_hint": [
+      "container"
+    ],
+    "gpu_likely": false,
+    "gpu_deps": [],
+    "trust": "detected",
+    "note": "heuristic from dependencies and Dockerfile presence; cost is not estimated until an execution profile is chosen"
+  },
+  "security": [
+    {
+      "code": "no_non_root_user",
+      "severity": "low",
+      "message": "Dockerfile never switches to a non-root user",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "Dockerfile",
+          "blob_sha": "f032678e3342c60b0f99e714b082faa4515f92b5"
+        }
+      ]
+    },
+    {
+      "code": "runs_as_root",
+      "severity": "low",
+      "message": "Dockerfile sets USER root",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".actor/Dockerfile",
+          "blob_sha": "60f77e7209481f2050a738a88986318ed588429a"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN,BOB_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ai-issue-triage.yml",
+          "blob_sha": "c88b5ac8f86970ddd1335d15a032de1e4b25ae84"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ai-pr-triage.yml",
+          "blob_sha": "b3ec4e1eb7ffbf72ea1c7a67fdb5768733118c44"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN,BOB_API_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ai-pr-triage.yml",
+          "blob_sha": "b3ec4e1eb7ffbf72ea1c7a67fdb5768733118c44"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: CI_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/cd.yml",
+          "blob_sha": "f8c174cc98e9a6436aa0412699843fb5a5be90ed"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: CODECOV_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/checks.yml",
+          "blob_sha": "e9ef0663ce6a63b7c28778245aad49a8066b7c25"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: CODECOV_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ci-main.yml",
+          "blob_sha": "b012d780047471616b4162152a897b4cce31bf01"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: CODECOV_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "blob_sha": "b53716982912a64346ecefb161320333756e7a39"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dco-advisor.yml",
+          "blob_sha": "e8194bc4f833bcc9ecf1d967479980c6dfe073af"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/dco-advisor.yml",
+          "blob_sha": "e8194bc4f833bcc9ecf1d967479980c6dfe073af"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: RELEASES_DISCORD_WEBHOOK)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/discord-release.yml",
+          "blob_sha": "33b4b869d49ef071b69f00d845293767c6fd9d05"
+        }
+      ]
+    },
+    {
+      "code": "pull_request_target_workflow",
+      "severity": "review",
+      "message": "workflow uses pull_request_target",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/pr-fast-checks.yml",
+          "blob_sha": "9e844ba9fe04ceedefb385601f6ee54b1d853528"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: GITHUB_TOKEN,PR_REMINDER_SLACK_WEBHOOK)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/pr-reminders.yml",
+          "blob_sha": "0ad71d31d3bfdedfbc7106bf26d75090acd7affa"
+        }
+      ]
+    },
+    {
+      "code": "workflow_uses_secrets",
+      "severity": "info",
+      "message": "workflow references repository secrets (names only recorded: CI_PRIVATE_KEY)",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": ".github/workflows/update-deps.yml",
+          "blob_sha": "4f6d81c7f6513d311db5bbcd492413becd3a4de7"
+        }
+      ]
+    }
+  ],
+  "license": {
+    "spdx_id": "MIT",
+    "license_file": {
+      "path": "LICENSE",
+      "blob_sha": "6684a401bf0f700fd37104ab7c8da340036f7166"
+    },
+    "trust": "detected",
+    "permissive_listable": true,
+    "copyleft": false
+  },
+  "trust_summary": {
+    "claimed": 2,
+    "detected": 4,
+    "tested": 0,
+    "executed": 0,
+    "note": "tested/executed stay 0: this engine never runs project code"
+  },
+  "safety": {
+    "code_executed": false,
+    "files_read": 30,
+    "bytes_read": 164324,
+    "api_calls": 3,
+    "stored_code_bytes": 0
+  }
+}
