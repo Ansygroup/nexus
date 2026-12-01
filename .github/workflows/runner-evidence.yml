@@ -98,7 +98,7 @@ jobs:
           NEXUS_RUNNER_PRIV_JWK_FILE: /tmp/runner_priv.json
           NEXUS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
           NEXUS_RESULT_FILE: /tmp/third-party-result.json
-          NEXUS_MANIFEST: capabilities/ripgrep-search/nexus.manifest.json
+          NEXUS_MANIFEST: ${{ github.workspace }}/capabilities/ripgrep-search/nexus.manifest.json
         working-directory: services/core
         run: |
           export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
