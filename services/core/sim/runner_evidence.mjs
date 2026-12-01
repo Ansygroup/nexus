@@ -76,6 +76,28 @@ async function main() {
   const rows = Array.isArray(audit.json) ? audit.json : [];
   check('P2-11', 'the reset is an audited event (capability.level_set targeting this capability)', audit.status === 200 && rows.some((r) => r.action === 'capability.level_set' && r.target === cap.id), `status=${audit.status} rows=${rows.length}`);
 
+  // P2-5: the source move files a pending human re-pin approval; the registry never re-pins itself, and even
+  // an approved decision widens nothing by itself (a fresh manifest + signed evidence run must come first).
+  const projId = p.json.project.id;
+  const repin = await nx.rootCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
+  check('P2-12', 'the source move files a pending re-pin approval (old pin -> live HEAD)', repin.status === 202 && repin.json?.status === 'pending' && repin.json?.old_sha === SHA && repin.json?.new_head_sha === headSha, j(repin));
+  const repinId = repin.json?.approval_id;
+
+  const repin2 = await nx.rootCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
+  check('P2-13', 'a repeated source check returns the same pending approval (no stacking)', repin2.status === 200 && repin2.json?.already_pending === true && repin2.json?.approval_id === repinId, j(repin2));
+
+  const stillPinned = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('P2-14', 'with the request pending the project stays pinned and the capability stays detected/unrunnable', stillPinned.json?.commit_sha === SHA && stillPinned.json?.evidence_level === 'detected' && stillPinned.json?.runnable === false, j(stillPinned));
+
+  const denied = await nx.rootCall('POST', `/v1/approvals/${repinId}/decision`, { decision: 'denied', notes: 'sim: stay on the approved pin', reviewer: 'owner-sim' });
+  const afterDeny = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('P2-15', 'a denied re-pin leaves everything unchanged (denied, still pinned, still detected)', denied.status === 200 && denied.json?.status === 'denied' && afterDeny.json?.commit_sha === SHA && afterDeny.json?.evidence_level === 'detected' && afterDeny.json?.runnable === false, `${j(denied)} | ${j(afterDeny)}`);
+
+  const repin3 = await nx.rootCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
+  const approved = await nx.rootCall('POST', `/v1/approvals/${repin3.json?.approval_id}/decision`, { decision: 'approved', notes: 'sim: decision recorded', reviewer: 'owner-sim' });
+  const afterApprove = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
+  check('P2-16', 'even an APPROVED re-pin widens nothing by itself: executed=false, still pinned, still detected/unrunnable', repin3.status === 202 && approved.status === 200 && approved.json?.status === 'approved' && approved.json?.executed === false && afterApprove.json?.commit_sha === SHA && afterApprove.json?.evidence_level === 'detected' && afterApprove.json?.runnable === false, `${j(approved)} | ${j(afterApprove)}`);
+
   const n = results.filter((x) => !x.ok).length;
   console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
   process.exit(n ? 1 : 0);

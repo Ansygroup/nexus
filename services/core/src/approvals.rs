@@ -17,6 +17,9 @@ use uuid::Uuid;
 
 /// The one action kind the queue can execute today: approving an isolated runtime adapter (ADR-020).
 pub const ADAPTER_KIND: &str = "runtime.isolated_adapter_approve";
+/// A source check files this when upstream HEAD moved away from a project's pinned SHA. Approving one records
+/// the owner's decision ONLY: climbing back needs a manifest and fresh signed evidence at the new SHA.
+pub const REPIN_KIND: &str = "registry.source_repinn";
 
 /// File a pending approval. Own transaction; the caller answers 202 with the returned id.
 pub async fn request_approval(st: &AppState, org: Option<Uuid>, kind: &str, payload: Value, by_type: &str, by: &str) -> ApiResult<Uuid> {
@@ -99,6 +102,13 @@ pub async fn decide_approval(st: S, Path(id): Path<Uuid>, uri: Uri, h: HeaderMap
                         .bind(&adapter).bind(format!("approval:{id}")).execute(&mut *tx).await?;
                     db::audit(&mut tx, None, "system", "approval", "runtime.isolated_adapter_approve", &adapter, json!({"approval_id": id})).await?;
                     executed = true;
+                }
+                REPIN_KIND => {
+                    // The approval records the owner's decision; it deliberately re-pins nothing. Re-registration
+                    // at the new SHA plus a fresh signed runner-evidence run are still required before any climb.
+                    let payload = r.get::<Value, _>("action_payload");
+                    db::audit(&mut tx, org, "system", "approval", "registry.source_repinn", payload["project_id"].as_str().unwrap_or(""), json!({"approval_id": id, "old_sha": payload["old_sha"], "new_head_sha": payload["new_head_sha"], "note": "approved; re-registration at the new pin plus fresh signed evidence are still required"})).await?;
+                    executed = false;
                 }
                 _ => return Err(ApiError::bad("UNKNOWN_ACTION_KIND", format!("no executor for action_kind {kind}"))),
             }
