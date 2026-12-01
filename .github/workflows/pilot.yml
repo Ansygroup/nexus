@@ -1,0 +1,57 @@
+name: pilot
+
+on:
+  workflow_dispatch:
+    inputs:
+      n:
+        description: 'number of full task lifecycles'
+        default: '500'
+      concurrency:
+        description: 'in-flight lifecycles'
+        default: '20'
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    env:
+      # Sandbox credits only. Real payments stay hard-locked OFF.
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      PSQL: psql
+      PGPASSWORD: nexus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build core
+        run: cargo build --locked
+      - name: start core (rate limits lifted; T-RL-1 in CI covers limiting)
+        run: |
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_RL_WRITES=100000 ./target/debug/nexus-core &> /tmp/nexus-pilot.log &
+          for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && exit 0; sleep 0.2; done
+          echo "server did not start"; exit 1
+      - name: run the pilot
+        run: PILOT_N=${{ inputs.n }} PILOT_CONCURRENCY=${{ inputs.concurrency }} node sim/pilot_500.mjs
