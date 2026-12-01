@@ -1,6 +1,6 @@
 """NEXUS sandbox runner (ADR-021). Builds a locked-down `docker run` command.
 Default is dry-run. Real execution is gated (see _check_gates)."""
-import os, sys, json, subprocess, uuid, pathlib
+import os, re, sys, json, subprocess, uuid, pathlib
 
 HERE = pathlib.Path(__file__).resolve().parent
 LIMITS = {"cpus": (0.5, 1.0), "memory_mb": (128, 512), "timeout_s": (10, 60)}
@@ -61,12 +61,26 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
     return cmd, name, t
 
 
-def _check_gates():
+def _approved_shas():
+    appr = HERE / "OWNER_APPROVED"
+    if not appr.exists():
+        return None
+    out = set()
+    for line in appr.read_text().splitlines():
+        tok = line.split("#", 1)[0].strip().lower()
+        if re.fullmatch(r"[0-9a-f]{40}", tok): out.add(tok)
+    return out
+
+
+def _check_gates(commit_sha=None):
     if os.environ.get("NEXUS_SANDBOX_ENABLE") != "1":
         raise PolicyError("real runs disabled: NEXUS_SANDBOX_ENABLE != 1")
     appr = HERE / "OWNER_APPROVED"
-    if not appr.exists() or not appr.read_text().strip():
-        raise PolicyError("real runs disabled: sandbox/OWNER_APPROVED missing")
+    shas = _approved_shas()
+    if not shas:
+        raise PolicyError("real runs disabled: sandbox/OWNER_APPROVED missing or lists no 40-hex commit sha")
+    if not isinstance(commit_sha, str) or commit_sha.lower() not in shas:
+        raise PolicyError("real runs disabled: this commit sha is not listed in sandbox/OWNER_APPROVED (approval is per exact commit)")
     logs = sorted((HERE / "tests" / "logs").glob("negative_test_*.log")) if (HERE / "tests" / "logs").exists() else []
     if not logs or "ALL NEGATIVE TESTS PASSED" not in logs[-1].read_text():
         raise PolicyError("real runs disabled: no passing negative-test log")
@@ -101,11 +115,11 @@ def _run_capped(cmd, timeout):
     return out
 
 
-def run(image, code_dir, argv, dry_run=True, **kw):
+def run(image, code_dir, argv, dry_run=True, commit_sha=None, **kw):
     cmd, name, t = build_command(image, code_dir, argv, **kw)
     if dry_run:
         return {"dry_run": True, "command": cmd}
-    _check_gates()
+    _check_gates(commit_sha)
     out = _run_capped(cmd, t + 5)
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     return out
@@ -115,9 +129,9 @@ if __name__ == "__main__":
     import argparse
     a = argparse.ArgumentParser()
     a.add_argument("image"); a.add_argument("code_dir"); a.add_argument("argv", nargs="+")
-    a.add_argument("--execute", action="store_true", help="real run (still gated)")
+    a.add_argument("--execute", action="store_true", help="real run (still gated)"); a.add_argument("--commit-sha", help="exact commit of the code in code_dir; must be listed in sandbox/OWNER_APPROVED")
     ns = a.parse_args()
     try:
-        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute), indent=2))
+        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha), indent=2))
     except PolicyError as e:
         print(f"REFUSED: {e}", file=sys.stderr); sys.exit(2)

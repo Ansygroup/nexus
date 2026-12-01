@@ -54,5 +54,21 @@ refuses("not allowlisted", image="evil@sha256:" + "b" * 64)
 try:
     runner.run(IMG, d, ["true"], dry_run=False); check("real run gated", False)
 except runner.PolicyError: check("real run gated", True)
+# approval is bound to an exact commit sha (not a bare file-exists flag)
+import tempfile, pathlib
+S1, S2 = "a" * 40, "b" * 40
+fake = pathlib.Path(tempfile.mkdtemp()); (fake / "tests" / "logs").mkdir(parents=True)
+(fake / "tests" / "logs" / "negative_test_x.log").write_text("ALL NEGATIVE TESTS PASSED"); (fake / "runner.py").write_text("x")
+os.utime(fake / "tests" / "logs" / "negative_test_x.log", (4e9, 4e9))
+_h, _e = runner.HERE, os.environ.get("NEXUS_SANDBOX_ENABLE"); runner.HERE = fake; os.environ["NEXUS_SANDBOX_ENABLE"] = "1"
+def gate(sha):
+    try: runner._check_gates(sha); return True
+    except runner.PolicyError: return False
+(fake / "OWNER_APPROVED").write_text("approved\n"); check("free-text OWNER_APPROVED (no sha) approves nothing", not gate(S1))
+(fake / "OWNER_APPROVED").write_text(f"{S1} # owner approved 2026-12-01\n"); check("listed sha passes the approval gate", gate(S1))
+check("a different sha is refused", not gate(S2)); check("no sha is refused", not gate(None)); check("short sha refused", not gate(S1[:7]))
+runner.HERE = _h
+if _e is None: os.environ.pop("NEXUS_SANDBOX_ENABLE", None)
+else: os.environ["NEXUS_SANDBOX_ENABLE"] = _e
 print("ALL POLICY TESTS PASSED" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)
