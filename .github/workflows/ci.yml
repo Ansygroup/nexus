@@ -167,6 +167,21 @@ jobs:
       - name: SDK offline vector tests (shared Ed25519 vector with the Rust core)
         run: node --test sdk/js/test/vectors.test.mjs
 
+  docker-deploy:
+    # Real deployment test: build both images and boot the full compose stack, then probe it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: boot the compose stack and verify
+        run: |
+          export NEXUS_ROOT_TOKEN="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          docker compose up -d --build --wait
+          echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health
+          echo; echo "== dashboard page"; curl -sf http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
+          echo "== dashboard proxied task list"; curl -sf http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
+          docker compose down -v
+
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
     # No secrets, read-only token. Nothing from a third party runs here.
