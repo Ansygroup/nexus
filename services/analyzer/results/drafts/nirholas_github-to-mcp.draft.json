@@ -1,6 +1,6 @@
 {
   "manifest": {
-    "manifest_version": "1",
+    "manifest_version": "1.1",
     "project": "github-to-mcp",
     "commit_sha": "e0bbf6142cc021cfe8dc0c35d1eedd4f5b9f5a35",
     "license": "UNKNOWN",
@@ -38,6 +38,10 @@
           "argv": [
             "github-to-mcp"
           ]
+        },
+        "io": {
+          "input_mode": "http",
+          "output_mode": "http"
         }
       },
       {
@@ -73,6 +77,10 @@
           "argv": [
             "github-to-mcp"
           ]
+        },
+        "io": {
+          "input_mode": "stdin_json",
+          "output_mode": "stdout_json"
         }
       },
       {
@@ -108,6 +116,10 @@
           "argv": [
             "github-to-mcp"
           ]
+        },
+        "io": {
+          "input_mode": "http",
+          "output_mode": "http"
         }
       }
     ]
@@ -134,8 +146,11 @@
       "output_path": null
     },
     "notes": [
+      "http.call: io http/http (certain from entrypoint kind http_service)",
       "http.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "mcp.call: io stdin_json/stdout_json (certain from entrypoint kind mcp_server_or_client)",
       "mcp.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "api.call: io http/http (certain from entrypoint kind openapi_api)",
       "api.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
       "license unknown: manifest uses UNKNOWN and the project stays private"
     ]

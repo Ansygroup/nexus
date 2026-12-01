@@ -86,6 +86,10 @@
             "toolmaker"
           ]
         },
+        "io": {
+          "input_mode": "http",
+          "output_mode": "http"
+        },
         "setup": {
           "steps": [
             {
@@ -134,7 +138,9 @@
       "output_path": null
     },
     "notes": [
+      "cli.run: io omitted (input argv certain, output format unknown)",
       "cli.run: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "http.call: io http/http (certain from entrypoint kind http_service)",
       "http.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
       "license unknown: manifest uses UNKNOWN and the project stays private"
     ]
