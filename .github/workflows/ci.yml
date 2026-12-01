@@ -74,6 +74,7 @@ jobs:
           start 1 || exit 1
           echo "== E2E (M1+M2)"; node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== SDK live lifecycle (real server, executed entirely via sdk/js)"; node ../../sdk/js/test/live_e2e.mjs 2>&1 | tee /tmp/sdk_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== dashboard smoke (real server)"; node ../dashboard/smoke_test.mjs 2>&1 | tee /tmp/dashboard.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
