@@ -1,11 +1,11 @@
 {
   "report_version": "0.3-ref",
-  "generated_at": "2026-12-01T07:48:27.442Z",
+  "generated_at": "2026-12-01T13:21:07.733Z",
   "project": {
     "full_name": "harsha-iiiv/openapi-mcp-generator",
     "html_url": "https://github.com/harsha-iiiv/openapi-mcp-generator",
     "default_branch": "main",
-    "pinned_ref": "main",
+    "pinned_ref": "835374e1dea8d984d1cae697c287f72dbca45fd7",
     "commit_sha": "835374e1dea8d984d1cae697c287f72dbca45fd7",
     "tree_sha": "b577fccdba590f5d8c3284bd27dfef3e39a231dd",
     "repo_id": 945363614,
@@ -132,6 +132,18 @@
           "blob_sha": "958ae0bba17293719c7ad80581eeb6950225819a"
         }
       ]
+    },
+    {
+      "kind": "mcp_sdk_dependency_only",
+      "trust": "detected",
+      "evidence": [
+        {
+          "path": "package.json",
+          "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796",
+          "hint": "dependency: @modelcontextprotocol/sdk"
+        }
+      ],
+      "note": "depends on an MCP SDK but shows no server config, mcp bin entry or server source: likely a generator/client, NOT a callable MCP server"
     }
   ],
   "capabilities": [
@@ -144,18 +156,6 @@
           "path": "package.json",
           "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796",
           "hint": "bin field"
-        }
-      ]
-    },
-    {
-      "kind": "mcp_server_or_client",
-      "trust": "detected",
-      "note": "depends on an MCP SDK",
-      "evidence": [
-        {
-          "path": "package.json",
-          "blob_sha": "a1730586ee2413189ef7c5441ac8478007628796",
-          "hint": "dependency: @modelcontextprotocol/sdk"
         }
       ]
     }
@@ -240,8 +240,8 @@
     "stored_code_bytes": 0
   },
   "wrapper_suggestion": {
-    "kind": "mcp_passthrough",
-    "reason": "already MCP-based",
+    "kind": "cli_harness",
+    "reason": "CLI entry point detected",
     "trust": "detected",
     "max_listable_trust": "detected",
     "note": "a wrapper is not callable by others until tested"

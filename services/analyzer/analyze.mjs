@@ -119,7 +119,21 @@ export async function analyze(fullName, ref) {
   if (/^\[\[bin\]\]/m.test(texts['Cargo.toml'] || '') || tree.some((t) => t.path === 'src/main.rs')) cap('cli', 'detected', [ev(byPath.has('src/main.rs') ? 'src/main.rs' : 'Cargo.toml')], 'Rust binary target');
   if (tree.some((t) => /^cmd\/[^/]+\/main\.go$/.test(t.path) || t.path === 'main.go')) cap('cli', 'detected', [ev(tree.find((t) => /^cmd\/[^/]+\/main\.go$/.test(t.path) || t.path === 'main.go').path)], 'Go main package');
   if (frameworks.some((f) => ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'].includes(f.name))) cap('http_service', 'detected', frameworks.filter((f) => ['FastAPI', 'Flask', 'Django', 'Express', 'Next.js', 'Axum', 'Actix'].includes(f.name)).flatMap((f) => f.evidence), 'web framework dependency (a framework does not prove an exposed API)');
-  if (frameworks.some((f) => f.name === 'MCP SDK')) cap('mcp_server_or_client', 'detected', frameworks.find((f) => f.name === 'MCP SDK').evidence, 'depends on an MCP SDK');
+  // MCP: a bare SDK dependency does not prove the repo IS an MCP server (generators depend on it to EMIT servers).
+  // mcp_server_or_client needs stronger evidence: an mcp.json/server.json config, an mcp-named bin entry, or a server
+  // source file that is not an example, test, build output or generator template. Dependency-only is recorded as an
+  // architecture note instead of a callable capability.
+  const mcpFw = frameworks.find((f) => f.name === 'MCP SDK');
+  if (mcpFw) {
+    const mcpCfg = tree.filter((t) => /(^|\/)(mcp\.json|server\.json)$/i.test(t.path) && !/(^|\/)(examples?|tests?|__tests__|node_modules)\//i.test(t.path));
+    // an mcp-named bin distinct from the package name (a self-named bin is just the package CLI, already a cli capability)
+    const mcpBin = pkg?.bin && Object.entries(typeof pkg.bin === 'string' ? { [pkg.name || 'bin']: pkg.bin } : pkg.bin).filter(([k]) => /(^|[-_])mcp([-_]|$)/i.test(k) && k !== pkg.name);
+    const mcpSrc = tree.filter((t) => /(^|\/)(server|mcp_server|mcp-server|serve)[^/]*\.(py|ts|js|mjs|rs|go)$/i.test(t.path) && !/(^|\/)(examples?|samples?|tests?|__tests__|dist|build|node_modules|templates?|generator|fixtures?)\//i.test(t.path));
+    if (mcpCfg.length) cap('mcp_server_or_client', 'detected', mcpCfg.slice(0, 2).map((t) => ev(t.path, 'mcp config')), 'MCP config file present');
+    else if (mcpBin && mcpBin.length) cap('mcp_server_or_client', 'detected', [ev('package.json', 'mcp bin entry')], 'mcp-named bin entry: ' + mcpBin.map(([k]) => k).join(','));
+    else if (mcpSrc.length) cap('mcp_server_or_client', 'detected', mcpSrc.slice(0, 2).map((t) => ev(t.path, 'server source')), 'MCP server source file present');
+    else arch.push({ kind: 'mcp_sdk_dependency_only', trust: 'detected', evidence: mcpFw.evidence, note: 'depends on an MCP SDK but shows no server config, mcp bin entry or server source: likely a generator/client, NOT a callable MCP server' });
+  }
   if (!caps.some((c) => c.kind === 'cli' || c.kind === 'http_service') && (texts['package.json'] || texts['pyproject.toml'] || texts['Cargo.toml'] || texts['go.mod'])) cap('library', 'detected', manifests.slice(0, 1).map((t) => ev(t.path)), 'package manifest without a detected CLI or service entry');
 
   // v0.3b: agent-shaped signals beyond framework dependencies (static, text only)

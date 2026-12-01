@@ -6,8 +6,8 @@
     "license": "UNKNOWN",
     "capabilities": [
       {
-        "key": "mcp.call",
-        "description": "Calls a tool of the MCP server (draft, auto-detected, unverified)",
+        "key": "cli.run",
+        "description": "Runs the command line tool (draft, auto-detected, unverified)",
         "input_schema": {
           "type": "object"
         },
@@ -49,8 +49,8 @@
       "report_version": "0.3-ref"
     },
     "wrapper_suggestion": {
-      "kind": "mcp_passthrough",
-      "reason": "already MCP-based",
+      "kind": "cli_harness",
+      "reason": "CLI entry point detected",
       "trust": "detected",
       "max_listable_trust": "detected",
       "note": "a wrapper is not callable by others until tested"
@@ -64,7 +64,7 @@
       "output_path": null
     },
     "notes": [
-      "mcp.call: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
+      "cli.run: entrypoint argv is a placeholder (project binary name guessed from repo name); schemas are generic until extracted",
       "license unknown: manifest uses UNKNOWN and the project stays private"
     ]
   },
