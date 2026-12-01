@@ -820,8 +820,8 @@ async function main() {
     const bAfter = await bal(oB.token, oB.avail);
     const feeAfter = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
     const clientAfter = await bal(oH.token, oH.avail);
-    check('M4-LOAD-5', `money invariants after the load: client spent exactly ${K}*5cr, worker +${K}*2.85cr, fees +${K}*0.15cr`,
-      clientAfter === 200 * C1 - K * budget && bAfter - bBefore === K * (price - fee) && feeAfter - feeBefore === K * fee,
+    check('M4-LOAD-5', `money invariants after the load: client spent exactly ${K}*3cr (budget 5cr, price 3cr, remainder released), worker +${K}*2.85cr, fees +${K}*0.15cr`,
+      clientAfter === 200 * C1 - K * price && bAfter - bBefore === K * (price - fee) && feeAfter - feeBefore === K * fee,
       `client=${clientAfter} workerDelta=${bAfter - bBefore} feeDelta=${feeAfter - feeBefore}`);
   }
 
