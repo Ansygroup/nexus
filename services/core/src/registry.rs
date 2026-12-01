@@ -290,6 +290,15 @@ pub async fn publish_capability(State(st): S, Path(id): Path<Uuid>, m: Method, u
     })
 }
 
+/// GET /v1/agents/{id}/capabilities — list an agent's published capabilities.
+/// Open read like get_agent: capabilities are already discovery-public through /v1/discovery/search.
+pub async fn list_capabilities(State(st): S, Path(id): Path<Uuid>) -> ApiResult<Response> {
+    let exists = sqlx::query("SELECT 1 FROM agents WHERE id=$1").bind(id).fetch_optional(&st.pool).await?;
+    if exists.is_none() { return Err(ApiError::not_found()); }
+    let rows = sqlx::query("SELECT id, capability_key, description, tags, input_schema, output_schema, verifier_kind, content_hash FROM agent_capabilities WHERE agent_id=$1 ORDER BY capability_key LIMIT 200").bind(id).fetch_all(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!(rows.iter().map(|r| json!({"id": r.get::<Uuid,_>("id"), "key": r.get::<String,_>("capability_key"), "description": r.get::<String,_>("description"), "tags": r.get::<Vec<String>,_>("tags"), "input_schema": r.get::<Value,_>("input_schema"), "output_schema": r.get::<Value,_>("output_schema"), "verifier_kind": r.get::<String,_>("verifier_kind"), "content_hash": r.get::<String,_>("content_hash")})).collect::<Vec<_>>())))
+}
+
 pub async fn create_offer(State(st): S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
     st.rate(ctx.agent_id, "write")?;
