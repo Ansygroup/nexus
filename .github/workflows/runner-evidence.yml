@@ -20,10 +20,13 @@ on:
     - cron: '23 4 * * 1'
 permissions:
   contents: read
+  # ADR-022: the booted core dispatches capability-dispatch.yml with this job's per-run GITHUB_TOKEN
+  # (auto-issued, expires with the run) and polls the run/log over the authenticated API.
+  actions: write
 jobs:
   evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:16
@@ -109,6 +112,7 @@ jobs:
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
+            NEXUS_ACTIONS_DISPATCH=1 NEXUS_ENABLE_RUNTIME_PROFILES=gha-standard \
             ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
       - name: import the signed evidence and verify the trust climb

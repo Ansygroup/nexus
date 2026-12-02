@@ -42,7 +42,7 @@ async function main() {
   if (!cap) throw new Error('no capability');
 
   const before = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
-  check('P2-4', `before evidence: level is ${before.json?.evidence_level} and NOT runnable (assertion never runs)`, before.status === 200 && ['claimed', 'detected'].includes(before.json?.evidence_level) && before.json?.runnable === false && before.json?.commit_sha === SHA, j(before));
+  check('P2-4', `before evidence: level is ${before.json?.evidence_level}, NOT runnable, NOT dispatchable (assertion never runs)`, before.status === 200 && ['claimed', 'detected'].includes(before.json?.evidence_level) && before.json?.runnable === false && before.json?.dispatchable === false && before.json?.commit_sha === SHA, j(before));
 
   const resFile = fs.readFileSync(process.env.NEXUS_RESULT_FILE);
   const resJson = JSON.parse(resFile.toString());
@@ -53,7 +53,30 @@ async function main() {
 
   const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-6', 'capability is now executed and runnable, evidence pinned to the SHA and this run URL', after.status === 200 && after.json?.evidence_level === 'executed' && after.json?.runnable === true, j(after));
-  check('P2-6b', 'honesty: runnable (evidence-backed) is NOT dispatchable in this build - imported evidence is not live dispatch', after.json?.dispatchable === false && typeof after.json?.dispatch_note === 'string', j(after));
+  check('P2-6b', 'ADR-022: executed evidence + the enabled dispatch adapter makes the capability dispatchable in this build', after.json?.dispatchable === true, j(after));
+
+  // ADR-022: invoke the capability for real. The core dispatches capability-dispatch.yml with the job's
+  // per-run GITHUB_TOKEN, finds the run by its unique run name, and polls it; the execution finishes with
+  // the result the core read from the run log itself. First uncached run builds ripgrep (~8-12 min).
+  const idem = nx.idem();
+  const invokeBody = { input: { pattern: resJson.pattern }, timeout_seconds: 1200, max_cost_micro: 24000 };
+  const inv = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, invokeBody, idem);
+  check('P2-17', 'ADR-022: invoke dispatches a real Actions run (201, adapter github_actions, numeric provider run id)',
+    inv.status === 201 && inv.json?.runtime === 'github_actions' && /^\d+$/.test(inv.json?.provider_execution_id ?? '') && ['queued', 'running'].includes(inv.json?.status), j(inv));
+  if (inv.status !== 201) throw new Error('dispatch invoke failed');
+  let done = null;
+  for (let i = 0; i < 100 && !done; i++) {
+    await new Promise((r) => setTimeout(r, 15000));
+    const g = await nx.orgCall(org.token, 'GET', `/v1/executions/${inv.json.execution_id}`);
+    if (['succeeded', 'failed', 'cancelled'].includes(g.json?.status)) done = g;
+  }
+  check('P2-17b', 'the dispatched run finished with the real result the core read from the run log (pinned sha, matches, run url = provider id)',
+    done?.status === 200 && done.json?.status === 'succeeded' && done.json?.result?.commit_sha === SHA && done.json?.result?.pattern === resJson.pattern
+    && done.json?.result?.match_count >= 1 && String(done.json?.result?.version ?? '').startsWith('ripgrep 14.1.1')
+    && (done.json?.result?.sandbox?.run_url ?? '').endsWith(`/actions/runs/${done.json?.provider_execution_id}`), j(done ?? { status: 'poll timeout' }));
+  const retry = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, invokeBody, idem);
+  check('P2-17c', 'the idempotent retry dispatches nothing new (same execution, same provider run id)',
+    retry.status === 201 && retry.json?.execution_id === inv.json?.execution_id && retry.json?.provider_execution_id === inv.json?.provider_execution_id, j(retry));
 
   const tampered = { ...envelope, signature: sign({ ...envelope, artifact_sha256: 'b'.repeat(64) }) };
   const r1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);
@@ -71,7 +94,7 @@ async function main() {
 
   const reset = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'detected' });
   const afterReset = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
-  check('P2-10', 'on the move the trust resets to detected and the capability is NOT runnable any more', reset.status === 200 && afterReset.status === 200 && afterReset.json?.evidence_level === 'detected' && afterReset.json?.runnable === false, `${j(reset)} | ${j(afterReset)}`);
+  check('P2-10', 'on the move the trust resets to detected and the capability is NOT runnable or dispatchable any more', reset.status === 200 && afterReset.status === 200 && afterReset.json?.evidence_level === 'detected' && afterReset.json?.runnable === false && afterReset.json?.dispatchable === false, `${j(reset)} | ${j(afterReset)}`);
 
   const audit = await nx.rootCall('GET', '/v1/audit');
   const rows = Array.isArray(audit.json) ? audit.json : [];
@@ -98,6 +121,10 @@ async function main() {
   const approved = await nx.rootCall('POST', `/v1/approvals/${repin3.json?.approval_id}/decision`, { decision: 'approved', notes: 'sim: decision recorded', reviewer: 'owner-sim' });
   const afterApprove = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-16', 'even an APPROVED re-pin widens nothing by itself: executed=false, still pinned, still detected/unrunnable', repin3.status === 202 && approved.status === 200 && approved.json?.status === 'approved' && approved.json?.executed === false && afterApprove.json?.commit_sha === SHA && afterApprove.json?.evidence_level === 'detected' && afterApprove.json?.runnable === false, `${j(approved)} | ${j(afterApprove)}`);
+
+  // ADR-022 guard: with trust reset to `detected`, dispatch is refused before anything is submitted.
+  const nope = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 1200, max_cost_micro: 24000 });
+  check('P2-18', 'after the source move (trust detected), dispatch is refused and nothing runs (409 EVIDENCE_REQUIRED)', nope.status === 409 && nope.json?.code === 'EVIDENCE_REQUIRED', j(nope));
 
   const n = results.filter((x) => !x.ok).length;
   console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);

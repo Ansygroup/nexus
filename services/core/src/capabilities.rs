@@ -206,12 +206,14 @@ const CAP_SELECT: &str = "SELECT c.*, v.commit_sha, p.name AS project_name, p.tr
 fn cap_json(r: &sqlx::postgres::PgRow, reg: &crate::runtime::Registry) -> Value {
     let level = r.get::<String,_>("evidence_level");
     let rr = r.get::<Value,_>("runtime_requirements");
-    // Honest dispatch state: imported `executed` evidence proves the capability ran on an isolated runtime;
-    // it does NOT mean this build can dispatch new invocations (github_actions is a refusing stub until a real
-    // dispatch adapter lands). `runnable` stays the evidence-backed marker (ADR-020); `dispatchable` is the
-    // can-this-build-invoke-it fact.
-    let dispatchable = rr["kinds"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>())
+    // Honest dispatch state: imported `executed` evidence proves the capability ran on an isolated
+    // runtime; dispatch is possible only when that evidence exists AND an enabled adapter in this build
+    // can accept the job (ADR-022: github_actions is real only when booted with NEXUS_ACTIONS_DISPATCH=1,
+    // otherwise a refusing stub). `runnable` stays the evidence-backed marker (ADR-020); `dispatchable`
+    // is the can-this-build-invoke-it-now fact.
+    let adapter_ready = rr["kinds"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>())
         .unwrap_or_default().iter().any(|k| reg.get(k).map(|a| a.enabled()).unwrap_or(false));
+    let dispatchable = level == "executed" && adapter_ready;
     let dispatch_note = if level == "executed" && !dispatchable {
         Some("executed evidence was imported from an external isolated run; no enabled adapter in this build can dispatch new invocations")
     } else { None };
@@ -263,7 +265,7 @@ async fn profiles(st: &AppState) -> ApiResult<Vec<Profile>> {
 fn exec_json(r: &sqlx::postgres::PgRow) -> Value {
     json!({
         "execution_id": r.get::<Uuid,_>("id"), "capability_id": r.get::<Uuid,_>("capability_id"), "status": r.get::<String,_>("status"),
-        "runtime": r.get::<Option<String>,_>("adapter"), "input": r.get::<Value,_>("input"), "timeout_seconds": r.get::<i32,_>("timeout_seconds"),
+        "runtime": r.get::<Option<String>,_>("adapter"), "provider_execution_id": r.get::<Option<String>,_>("provider_execution_id"), "input": r.get::<Value,_>("input"), "timeout_seconds": r.get::<i32,_>("timeout_seconds"),
         "result": r.get::<Option<Value>,_>("result"), "error": r.get::<Option<Value>,_>("error"), "usage": r.get::<Option<Value>,_>("usage"),
         "estimated_cost_micro": r.get::<i64,_>("estimated_cost_micro"), "routing": r.get::<Value,_>("routing"),
         "created_at": r.get::<chrono::DateTime<chrono::Utc>,_>("created_at"), "updated_at": r.get::<chrono::DateTime<chrono::Utc>,_>("updated_at"),
@@ -332,6 +334,11 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
         return Err(e);
     }
     let chosen = decision.chosen.clone().unwrap();
+    // ADR-022: dispatching to GitHub Actions runs third-party code, so it requires `executed` evidence at
+    // the current pin (imported trusted-runner evidence). Routing alone never widens trust.
+    if chosen.profile.adapter == "github_actions" && cap.get::<String, _>("evidence_level") != "executed" {
+        return Err(ApiError::conflict("EVIDENCE_REQUIRED", "dispatch on GitHub Actions requires `executed` evidence at the current pin; import trusted-runner evidence first"));
+    }
     let eid = Uuid::new_v4();
     sqlx::query("INSERT INTO executions(id, org_id, capability_id, runtime_profile_id, adapter, idempotency_key, request_hash, input, timeout_seconds, status, estimated_cost_micro, routing) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)")
         .bind(eid).bind(org).bind(cap_id).bind(chosen.profile.id).bind(&chosen.profile.adapter).bind(&key).bind(crate::canon::sha256_hex(&body))

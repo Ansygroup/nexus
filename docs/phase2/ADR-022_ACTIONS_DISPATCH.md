@@ -1,6 +1,6 @@
 # ADR-022 Real dispatch adapter: invoke capabilities on GitHub Actions
 
-- **Status:** Proposed. DRAFT for owner decision. Nothing here is implemented or approved; `dispatchable=false` (P2-6) stays the honest state until this ADR is accepted AND implemented with its gates.
+- **Status:** Implemented (2026-12-02, branch `nexus/adr-022-dispatch-impl`). Accepted by the owner via the main agent (2026-12-02, "Proceed with ADR-022 (build the Actions dispatch adapter) under the same gates as ADR-021. Real payments stay locked, no spending, no secrets in logs").
 - **Date:** 2026-12-02
 - **Author:** NEXUS development agent (autonomous Phase-2 work, relayed through the main agent)
 
@@ -39,6 +39,24 @@ Implement a `GithubActionsRuntime` adapter in the core:
   gated and owner-locked; this ADR does not touch it.
 - **Poll-only without callback**: simpler, but couples task latency to the poll loop and burns API quota.
 - **Keep import-only**: leaves "task in, result out" unproven; rejected.
+
+## Implementation notes (v0, as built)
+- Adapter: `services/core/src/runtime_actions.rs` (`GithubActionsRuntime`), compiled with `--features live-github`;
+  boot wiring in `main.rs` (`NEXUS_ACTIONS_DISPATCH=1` + `NEXUS_GITHUB_TOKEN`, optional `NEXUS_ACTIONS_REPO` /
+  `NEXUS_ACTIONS_WORKFLOW` / `NEXUS_ACTIONS_REF`; without the feature the core refuses to start when the env is set).
+  `NEXUS_ENABLE_RUNTIME_PROFILES=gha-standard` flips the seeded profile for that boot only.
+- The ripgrep pin lives in `.github/workflows/capability-dispatch.yml` and the in-repo manifest (both change only
+  through git); it is NOT a dispatch input. Dispatch inputs: `execution_id`, `capability_key`, `pattern`.
+- **Callback was dropped in v0** (weakening, recorded honestly): a workflow-originated callback cannot be trusted
+  because dispatch inputs are visible on a public repo, and a per-run signer key would have to be minted by the
+  untrusted side. Instead the core finds the run it created by its unique run name (`capdisp <execution_id>`),
+  polls it, and reads the result JSON from the job LOG (marker lines `NEXUS-RESULT-BEGIN/END`) over the
+  authenticated API. What is stored is what the core fetched itself.
+- Evidence gate in `create_execution`: adapter `github_actions` + capability not `executed` -> 409 EVIDENCE_REQUIRED
+  before anything is submitted (P2-18). Idempotent retries reuse the stored response: exactly one dispatch (P2-17c).
+- v0 limits: the run wall-clock cap is the workflow's `timeout-minutes` (25); the core records `timeout_seconds`
+  but does not kill over-running jobs; output is not re-validated against `output_schema` on fetch (the workflow
+  emits the schema's shape deterministically from the sandbox result).
 
 ## Consequences
 - `dispatchable` becomes true for github_actions capabilities in builds with the adapter enabled
