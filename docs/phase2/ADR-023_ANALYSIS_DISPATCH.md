@@ -1,0 +1,52 @@
+# ADR-023 Analysis dispatch: manifests produced by the static analyzer on ephemeral runners
+
+- **Status:** Proposed. DRAFT for owner decision via the main agent. Nothing here is implemented.
+- **Date:** 2026-12-02
+- **Author:** NEXUS development agent (autonomous Phase-2 work, relayed through the main agent)
+
+## Context
+Today `POST /v1/projects/{id}/analyze` accepts only a caller-supplied manifest or a local fixture;
+its own analysis record says `not_done: ["no repository fetch", "no dependency scan", "no code execution"]`.
+The audit (`docs/audit/REPOSITORY_AUDIT.md`) names the open seam: the Node static analyzer
+(`services/analyzer`) is not connected to the Rust analysis route, and the route never sees source.
+The owner's standing rule: GitHub is the nucleus; the registry stores references and pinned SHAs only;
+a project's code is never run on add or analysis. Fetching source into the core process would break
+that rule, so the core-side-fetch option is rejected outright.
+
+## Decision (proposed)
+Produce manifests where fetching is already allowed and ephemeral: on GitHub-hosted runners, through
+the ADR-022 dispatch machinery the core already trusts.
+
+1. New NEXUS-owned workflow `analysis-dispatch.yml` (workflow_dispatch; inputs: `execution_id`,
+   `repo_owner`, `repo_name`, `pinned_sha`). It checks out the target repo AT THE PIN on an ephemeral
+   runner, verifies `git rev-parse HEAD == pinned_sha`, and runs the STATIC analyzer
+   (`services/analyzer`) against the checkout. The analyzer reads files only; it never installs,
+   builds, or runs the target's code. The draft manifest JSON is printed between the ADR-022
+   marker lines.
+2. The core gains an analysis-dispatch path: register project -> dispatch -> poll -> read the draft
+   manifest from the job log (same trust model as ADR-022: the core trusts only what it fetched from
+   its own dispatch) -> feed it through the EXISTING `analyze_project` validation
+   (`validate_manifest`, `trust_issues`, license policy) as if it had been supplied inline. Versions
+   stay immutable; a capability still starts at `detected` and climbs only via signed runner evidence.
+3. No new trust is granted: the produced manifest is a draft input to existing validation, not a
+   decision. The analyzer's output can be wrong and the trust ladder does not move.
+
+## Gates (all enforced in code)
+1. The core NEVER fetches source. Fetch happens only on ephemeral runners in the owner's repo.
+2. Static analysis only: no install, no build, no execution of the target's code anywhere in the
+   analysis path (negative test first, mirroring the sandbox posture).
+3. Pin re-verified in the workflow (`rev-parse == pinned_sha`); a moved pin fails the run.
+4. Third-party execution approval is unchanged: analyzing a new project produces a manifest and
+   nothing else; RUNNING anything still needs the per-project owner approval (today: ripgrep only).
+5. Real payments stay OFF regardless.
+
+## Alternatives considered
+- **Core-side fetch + analysis**: rejected; violates "references and pinned SHAs only" and pulls
+  untrusted content into the core process.
+- **Keep caller-supplied manifests only**: works today (ripgrep's manifest is NEXUS-owned), but the
+  audit's seam stays open and every new project needs hand-written manifests.
+
+## Consequences
+- "Project in, callable draft capabilities out" without human manifest writing, with the trust
+  ladder untouched: detected stays unrunnable until signed executed evidence exists.
+- Analysis runs cost public-repo Actions minutes only.
