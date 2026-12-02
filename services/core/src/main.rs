@@ -121,6 +121,7 @@ async fn main() {
         },
         // Trusted-runner public keys (JSON array of Ed25519 JWKs) for the evidence import endpoint; unset = refuse all imports.
         evidence_import_keys: std::env::var("NEXUS_EVIDENCE_IMPORT_KEYS").ok().and_then(|s| serde_json::from_str::<Vec<serde_json::Value>>(&s).ok()).map(|ks| ks.iter().filter_map(canon::jwk_to_trusted).collect()).unwrap_or_default(),
+        analysis_inflight: tokio::sync::Mutex::new(HashMap::new()),
     });
     settlement::spawn_worker(st.clone(), env("NEXUS_SETTLE_INTERVAL_MS", "500").parse().unwrap());
     use a2a;

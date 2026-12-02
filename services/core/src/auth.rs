@@ -32,6 +32,11 @@ pub struct AppState {
     /// (ADR-020 import path). Multiple keys = rotation window: old and new both verify until the old is removed.
     /// Empty = the import endpoint refuses everything.
     pub evidence_import_keys: Vec<crate::canon::TrustedKey>,
+    /// ADR-028: in-flight analysis dispatches, project_id -> (pinned_sha, provider_execution_id). A
+    /// concurrent analyze-dispatch for the same project at the same pin attaches to the running
+    /// analysis instead of dispatching a second one. Entries are removed when the run goes terminal;
+    /// in-memory only (a restart simply allows one fresh dispatch).
+    pub analysis_inflight: tokio::sync::Mutex<HashMap<Uuid, (String, String)>>,
 }
 
 pub const NEXUS_ORG: Uuid = Uuid::from_u128(0x0000_0000_0000_0000_0000_0000_0000_00f1);
