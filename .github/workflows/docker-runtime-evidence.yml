@@ -57,12 +57,13 @@ jobs:
           echo "$IMG" >> sandbox/images.allowlist
           python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
           grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
-      - name: render the fixture manifest (this run's commit + the resolved digest)
+      - name: render the manifest (fixtures + the real blog_analyze capability; this run's commit + the resolved digest)
         run: |
           set -euo pipefail
-          sed -e "s|@SHA@|$GITHUB_SHA|g" -e "s|@IMAGE@|$IMG|g" \
-            capabilities/container-word-count/nexus.manifest.template.json > /tmp/nexus-manifest.json
-          jq empty /tmp/nexus-manifest.json
+          for f in capabilities/container-word-count/nexus.manifest.template.json capabilities/blog-analyze/nexus.manifest.template.json; do
+            sed -e "s|@SHA@|$GITHUB_SHA|g" -e "s|@IMAGE@|$IMG|g" "$f"
+          done | jq -s '.[0] * {capabilities: (.[0].capabilities + .[1].capabilities)}' > /tmp/nexus-manifest.json
+          jq -r '.capabilities[].key' /tmp/nexus-manifest.json
       - name: direct sandboxed fixture run (the executed evidence, real container)
         run: |
           set -euo pipefail

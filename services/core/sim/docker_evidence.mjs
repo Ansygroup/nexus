@@ -41,8 +41,9 @@ async function main() {
   const bad = an.json?.capabilities?.find((c) => c.key === 'text.container_bad_output');
   const noimg = an.json?.capabilities?.find((c) => c.key === 'text.container_no_image');
   const slp = an.json?.capabilities?.find((c) => c.key === 'text.container_sleep');
-  check('P2-25', 'analysis yields the four fixture capabilities (wc, bad_output, no_image, sleep)', an.status === 201 && !!wc && !!bad && !!noimg && !!slp, j(an));
-  if (!wc || !bad || !noimg || !slp) throw new Error('missing capability');
+  const blog = an.json?.capabilities?.find((c) => c.key === 'text.blog_analyze');
+  check('P2-25', 'analysis yields the five capabilities (wc, bad_output, no_image, sleep + the real blog_analyze)', an.status === 201 && !!wc && !!bad && !!noimg && !!slp && !!blog, j(an));
+  if (!wc || !bad || !noimg || !slp || !blog) throw new Error('missing capability');
 
   const before = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${wc.id}`);
   check('P2-26', 'before evidence: claimed/detected, NOT runnable, NOT dispatchable even with the adapter enabled', before.status === 200 && ['claimed', 'detected'].includes(before.json?.evidence_level) && before.json?.dispatchable === false, j(before));
@@ -52,7 +53,7 @@ async function main() {
   const mk = (capability_id) => ({ artifact_sha256: art, capability_id, details: { image: process.env.NEXUS_IMAGE, runtime: 'container', isolation: 'adr-021 sandbox' }, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL });
   const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc.id}/evidence/import`, { ...mk(wc.id), signature: sign(mk(wc.id)) });
   check('P2-27', 'signed executed-evidence from the direct sandboxed run is accepted (201, executed)', imp.status === 201 && imp.json?.level === 'executed', j(imp));
-  for (const c of [bad, noimg, slp]) {
+  for (const c of [bad, noimg, slp, blog]) {
     const e = mk(c.id);
     await nx.rootCall('POST', `/v1/sandbox/capabilities/${c.id}/evidence/import`, { ...e, signature: sign(e) });
   }
@@ -97,6 +98,14 @@ async function main() {
   const doneSleep = await untilDone(invSleep.json.execution_id, 5);
   check('P2-31b', 'the cancelled execution stays cancelled and a second cancel conflicts EXECUTION_FINISHED',
     doneSleep?.json?.status === 'cancelled' && (await nx.orgCall(org.token, 'POST', `/v1/executions/${invSleep.json.execution_id}/cancel`, {})).status === 409, j(doneSleep));
+
+  // ADR-027: the first real owner capability — Arabic blog-draft analysis, computed for real in the container.
+  const sample = 'مرحبا بالعالم هذه تجربة لمدونة أنسي الجديدة مرحبا بالعالم';
+  const invBlog = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${blog.id}/executions`, { input: { text: sample }, timeout_seconds: 30, max_cost_micro: 24000 });
+  const doneBlog = invBlog.status === 201 ? await untilDone(invBlog.json.execution_id) : null;
+  const r = doneBlog?.json?.result ?? {};
+  check('P2-32', 'the real blog_analyze capability returns a real Arabic analysis (words 9, unique 7, 3s read, top مرحبا x2)',
+    doneBlog?.json?.status === 'succeeded' && r.words === 9 && r.unique_words === 7 && r.reading_time_sec === 3 && r.top?.[0]?.w === 'مرحبا' && r.top?.[0]?.n === 2, j(doneBlog ?? { status: 'no execution' }));
 
   const failed = results.filter((r) => !r.ok);
   console.log(`RESULT ${results.length - failed.length}/${results.length} passed, ${failed.length} failed`);
