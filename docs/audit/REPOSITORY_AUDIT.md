@@ -32,7 +32,7 @@ The main missing seams are concrete:
 1. The Node analyzer is not called by the Rust project-analysis route.
 2. The Rust route consumes an inline manifest or a local fixture. It does not fetch and analyze source.
 3. Wrapper output is a suggestion, not a runnable generated adapter.
-4. The capability runtime enables built-in mock handlers. The container, local, GPU and GitHub Actions adapters are refusing stubs.
+4. The capability runtime enables built-in mock handlers. The container, local and GPU adapters are refusing stubs; the GitHub Actions adapter is a real dispatch adapter (ADR-022) but only when booted with NEXUS_ACTIONS_DISPATCH=1 + a token, otherwise it is a refusing stub too.
 5. The standalone Docker command builder is not connected to the core execution route. Its gates are not sufficient authorization or isolation for untrusted production workloads.
 
 These are implementation gaps, not failures of the useful existing work. Preserve the backend, manifest validator, fixtures, CI suites, policy builder and analyzer evidence model while connecting the missing seams.
