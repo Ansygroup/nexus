@@ -1,0 +1,89 @@
+name: scout
+# ADR-030: scheduled GitHub discovery feeding the link-to-agent path. Daily at 06:23 EET (04:23 UTC)
+# it searches one rotating topic, keeps only commercially safe licenses (GPL/AGPL/SSPL/unknown are
+# excluded), registers the top candidates (metadata + pinned SHA only) and runs the static analyzer.
+# ANALYSIS ONLY: nothing is installed, built or run; execution needs owner approval per project.
+run-name: scout ${{ inputs.topic || '(daily rotation)' }}
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: Search topic (empty = daily rotation)
+        required: false
+      limit:
+        description: Candidates to analyze (1-5)
+        required: false
+        default: '3'
+permissions:
+  contents: read
+  actions: write # the scout core dispatches analysis-dispatch.yml with the built-in token
+concurrency:
+  group: scout
+jobs:
+  scout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    env:
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      # Sandbox credits only. Real payments stay hard-locked OFF.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: "pick today's topic (owner domains: SEO, site audit, push, content, video)"
+        id: topic
+        run: |
+          set -euo pipefail
+          t="${{ inputs.topic }}"
+          if [ -z "$t" ]; then
+            topics=("seo analysis tool" "website performance audit" "web push notifications service" "content generator markdown" "video processing ffmpeg cli" "keyword research tool" "sitemap generator")
+            t="${topics[$(( $(date +%j) % ${#topics[@]} ))]}"
+          fi
+          echo "topic=$t" >> "$GITHUB_OUTPUT"
+          echo "limit=${{ inputs.limit || '3' }}" >> "$GITHUB_OUTPUT"
+      - name: build the core (live-github for public-repo metadata reads)
+        run: cargo build --locked --features live-github
+      - name: start the sandbox core (live metadata + analysis dispatch; throwaway root token)
+        env:
+          NEXUS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_GITHUB_MODE=live NEXUS_ACTIONS_DISPATCH=1 \
+          NEXUS_ACTIONS_REPO=Ansygroup/nexus NEXUS_ACTIONS_WORKFLOW=analysis-dispatch.yml NEXUS_ACTIONS_REF=main \
+            ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 &
+          for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && exit 0; sleep 0.2; done
+          echo "server did not start"; tail -30 /tmp/nexus-core.log; exit 1
+      - name: scout (search -> license filter -> register -> analyze -> cards)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node sim/scout.mjs "${{ steps.topic.outputs.topic }}" "${{ steps.topic.outputs.limit }}" 2>&1 | tee /tmp/scout.log
+      - name: core log tail (diagnostics only)
+        if: always()
+        run: tail -20 /tmp/nexus-core.log || true
