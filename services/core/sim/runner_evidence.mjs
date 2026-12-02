@@ -99,11 +99,17 @@ async function main() {
   // ADR-023: analysis by dispatch. The core never fetches source; the static analyzer (GitHub API
   // reads only, no install/build/run) produces a DRAFT manifest on an ephemeral runner; the core
   // reads it from the run log of its own dispatch and stores nothing.
-  const ad = await nx.orgCall(org.token, 'POST', `/v1/projects/${p.json.project.id}/analyze-dispatch`, {});
+  // ADR-028: two concurrent dispatches for the same project+pin attach to ONE analysis run.
+  const adP = nx.orgCall(org.token, 'POST', `/v1/projects/${p.json.project.id}/analyze-dispatch`, {});
+  await new Promise((r) => setTimeout(r, 5000)); // let the first request submit before the second arrives
+  const ad2P = nx.orgCall(org.token, 'POST', `/v1/projects/${p.json.project.id}/analyze-dispatch`, {});
+  const [ad, ad2] = await Promise.all([adP, ad2P]);
   check('P2-22', 'analysis dispatch returns a DRAFT manifest from the static analyzer (pinned sha, capabilities, run url = provider id)',
     ad.status === 200 && ['1', '1.1'].includes(ad.json?.draft_manifest?.manifest_version) && ad.json?.draft_manifest?.commit_sha === SHA
     && Array.isArray(ad.json?.draft_manifest?.capabilities) && ad.json.draft_manifest.capabilities.length >= 1
     && (ad.json?.run_url ?? '').endsWith(`/actions/runs/${ad.json?.provider_execution_id}`), j(ad));
+  check('P2-22c', 'a concurrent analysis dispatch attaches to the in-flight run (same provider id, no second run dispatched)',
+    ad2.status === 200 && ad2.json?.provider_execution_id === ad.json?.provider_execution_id, `first=${j(ad)} | second=${j(ad2)}`);
   // The draft is data for the EXISTING validation path: a fresh project analysed with it passes the
   // same gates, and nothing becomes runnable on its strength (trust ladder unchanged). A fixture
   // project carries the check: one GitHub repo registers once per org (unique index).

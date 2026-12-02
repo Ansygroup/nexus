@@ -394,22 +394,56 @@ pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, 
     let sha: String = p.get("commit_sha");
     let adapter = st.runtimes.get("github_actions").filter(|a| a.enabled())
         .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE", "analysis dispatch needs the ADR-022 adapter (NEXUS_ACTIONS_DISPATCH=1); supply a manifest inline instead"))?;
-    let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
-        input: json!({"repo_owner": owner, "repo_name": name, "pinned_sha": sha}), output_schema: json!({}), timeout_seconds: 300 };
-    adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
-    st.runtimes.count_submit();
-    let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    // ADR-028: one in-flight analysis per project+pin. A concurrent request attaches to the running
+    // provider job instead of dispatching a second run (the submit is inside the lock so two racers
+    // cannot both dispatch). A stale entry (the adapter forgot the job) is dropped and resubmitted.
+    let mut pid = {
+        let mut inflight = st.analysis_inflight.lock().await;
+        match inflight.get(&id) {
+            Some((s, p)) if *s == sha => p.clone(),
+            _ => {
+                let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
+                    input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300 };
+                adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+                st.runtimes.count_submit();
+                let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+                inflight.insert(id, (sha.clone(), receipt.provider_execution_id.clone()));
+                receipt.provider_execution_id
+            }
+        }
+    };
     // Bounded synchronous wait; the analysis run is short (API reads only, no build).
-    let mut res = adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message()))?;
+    let mut res = match adapter.status(&pid).await {
+        Ok(r) => r,
+        Err(runtime::RuntimeError::NotFound) => {
+            // Stale in-flight entry: the adapter no longer knows this job. Drop it and dispatch fresh.
+            st.analysis_inflight.lock().await.remove(&id);
+            let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
+                input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300 };
+            adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+            st.runtimes.count_submit();
+            let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+            pid = receipt.provider_execution_id.clone();
+            st.analysis_inflight.lock().await.insert(id, (sha.clone(), pid.clone()));
+            adapter.status(&pid).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message()))?
+        }
+        Err(e) => return Err(ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message())),
+    };
     for _ in 0..27 {
         if res.status.terminal() { break; }
         tokio::time::sleep(std::time::Duration::from_secs(10)).await;
-        res = adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message()))?;
+        res = adapter.status(&pid).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message()))?;
+    }
+    if res.status.terminal() {
+        let mut inflight = st.analysis_inflight.lock().await;
+        if matches!(inflight.get(&id), Some((s, p)) if *s == sha && *p == pid) {
+            inflight.remove(&id);
+        }
     }
     let run_url = res.usage["run_url"].as_str().unwrap_or_default().to_string();
     match res.status {
         RunStatus::Succeeded => Ok(reply(StatusCode::OK, json!({
-            "project_id": id, "provider_execution_id": receipt.provider_execution_id, "run_url": run_url,
+            "project_id": id, "provider_execution_id": pid, "run_url": run_url,
             "draft_manifest": res.output.unwrap_or(Value::Null),
             "note": "DRAFT from the static analyzer (no install/build/run of the target). Nothing was stored and no trust moved: submit it as `manifest` to POST /v1/projects/{id}/analyze for the existing validation.",
         }))),
