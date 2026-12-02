@@ -53,6 +53,7 @@ async function main() {
 
   const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-6', 'capability is now executed and runnable, evidence pinned to the SHA and this run URL', after.status === 200 && after.json?.evidence_level === 'executed' && after.json?.runnable === true, j(after));
+  check('P2-6b', 'honesty: runnable (evidence-backed) is NOT dispatchable in this build - imported evidence is not live dispatch', after.json?.dispatchable === false && typeof after.json?.dispatch_note === 'string', j(after));
 
   const tampered = { ...envelope, signature: sign({ ...envelope, artifact_sha256: 'b'.repeat(64) }) };
   const r1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);

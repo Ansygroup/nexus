@@ -65,6 +65,10 @@ impl From<sqlx::Error> for ApiError {
             ApiError::forbidden("APPEND_ONLY", msg)
         } else if msg.contains("duplicate key") {
             ApiError::conflict("DUPLICATE", "already exists")
+        } else if matches!(&e, sqlx::Error::Database(d) if matches!(d.code().as_deref(), Some("40001") | Some("40P01") | Some("55P03"))) {
+            // Serialization failure (40001), deadlock (40P01) or lock timeout (55P03) under a racing writer is
+            // a conflict by nature, never an internal error: the loser of the race hears 409, not 500.
+            ApiError::conflict("CONCURRENT_UPDATE", "a racing write won; retry the request")
         } else {
             // Never echo request bodies or key material; the DB message is enough for local debugging.
             eprintln!("db error: {}", msg);
