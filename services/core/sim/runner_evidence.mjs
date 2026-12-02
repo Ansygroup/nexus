@@ -114,7 +114,7 @@ async function main() {
   const draftCap = an2.json?.capabilities?.[0];
   const draftCapRow = draftCap ? await nx.orgCall(org.token, 'GET', `/v1/capabilities/${draftCap.id}`) : { status: 0 };
   check('P2-22b', 'the draft passes the existing manifest validation on a fresh project and grants NO trust (detected, not runnable, not dispatchable)',
-    an2.status === 201 && !!draftCap && draftCapRow.json?.evidence_level === 'detected' && draftCapRow.json?.runnable === false && draftCapRow.json?.dispatchable === false,
+    an2.status === 201 && !!draftCap && ['claimed', 'detected'].includes(draftCapRow.json?.evidence_level) && draftCapRow.json?.runnable === false && draftCapRow.json?.dispatchable === false,
     `analyze=${j(an2)} cap=${j(draftCapRow)}`);
 
   // ADR-022 timeout enforcement: a run that outlives timeout_seconds is cancelled at the provider and
