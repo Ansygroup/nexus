@@ -31,7 +31,7 @@ impl DockerRuntime {
         }
         let runner = std::env::var("NEXUS_SANDBOX_RUNNER")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sandbox/runner.py"));
+            .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sandbox/runner.py")); // services/core -> repo root -> sandbox/
         let runner = runner
             .canonicalize()
             .map_err(|e| format!("sandbox runner not found at {}: {}", runner.display(), e))?;
