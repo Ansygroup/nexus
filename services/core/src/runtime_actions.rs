@@ -49,14 +49,16 @@ fn strip_ts(line: &str) -> &str {
 }
 
 /// The result JSON the workflow prints between the marker lines (multi-line pretty JSON is joined).
+/// Markers must be the whole line: Actions echoes the emitter script into the log, and that source
+/// text CONTAINS the marker strings without being a marker line (found the hard way, P2-17b run 46785540962).
 fn extract_result(log: &str) -> Option<String> {
     let mut inside = false;
     let mut buf = String::new();
     for raw in log.lines() {
-        let line = strip_ts(raw);
-        if line.contains(RESULT_END) { return if inside { Some(buf) } else { None }; }
-        if inside { buf.push_str(line.trim()); }
-        if line.contains(RESULT_BEGIN) { inside = true; }
+        let line = strip_ts(raw).trim();
+        if line == RESULT_END { return if inside { Some(buf) } else { None }; }
+        if inside { buf.push_str(line); }
+        if line == RESULT_BEGIN { inside = true; }
     }
     None
 }
@@ -238,5 +240,8 @@ mod tests {
         assert_eq!(extract_result(log).as_deref(), Some("{\"ok\":true}"));
         assert!(extract_result("no markers here").is_none());
         assert!(extract_result("NEXUS-RESULT-BEGIN\n{}\n").is_none()); // never closed
+        // The emitter script echoed into the log contains the marker strings inside code lines: not markers.
+        let echo = "2026-12-02T00:00:01.0000000Z console.log(\"NEXUS-RESULT-BEGIN\");\n2026-12-02T00:00:02.0000000Z console.log(\"NEXUS-RESULT-END\");\n2026-12-02T00:00:03.0000000Z NEXUS-RESULT-BEGIN\n2026-12-02T00:00:04.0000000Z {\"ok\":true}\n2026-12-02T00:00:05.0000000Z NEXUS-RESULT-END\n";
+        assert_eq!(extract_result(echo).as_deref(), Some("{\"ok\":true}"));
     }
 }
