@@ -1,0 +1,28 @@
+{
+ "manifest_version": "1",
+ "project": "nexus-container-fixtures",
+ "commit_sha": "@SHA@",
+ "license": "MIT",
+ "capabilities": [
+  {
+   "key": "text.blog_analyze",
+   "description": "Analyzes an Arabic or English blog draft (owner's blog network): word count, characters, unique words, reading time at 180 wpm, and the top 5 content tokens (length>=3, common Arabic/English stopwords excluded). NEXUS-owned inline python; the container path's first real owner capability (ADR-027).",
+   "input_schema": { "type": "object", "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 50000 } } },
+   "output_schema": {
+    "type": "object",
+    "required": ["words", "chars", "unique_words", "reading_time_sec", "top"],
+    "properties": {
+     "words": { "type": "integer", "minimum": 0 },
+     "chars": { "type": "integer", "minimum": 0 },
+     "unique_words": { "type": "integer", "minimum": 0 },
+     "reading_time_sec": { "type": "integer", "minimum": 0 },
+     "top": { "type": "array", "items": { "type": "object", "required": ["w", "n"], "properties": { "w": { "type": "string" }, "n": { "type": "integer", "minimum": 1 } } } }
+    }
+   },
+   "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 100000, "idempotent": true },
+   "entrypoint": { "kind": "command", "argv": ["python3", "-c", "import json,collections;d=json.load(open('/work/input.json'));t=d.get('text','');ws=t.split();toks=[w.strip('.,!?:;()\"').lower() for w in ws];toks=[w for w in toks if len(w)>=3];stop=set('the and for with this that من على إلى في عن أن هذه هذا التي الذي كان هي هو'.split());freq=collections.Counter(w for w in toks if w not in stop);print(json.dumps({'words':len(ws),'chars':len(t),'unique_words':len(set(toks)),'reading_time_sec':int(len(ws)/180*60),'top':[{'w':w,'n':n} for w,n in freq.most_common(5)]}))"], "image": "@IMAGE@" }
+  }
+ ]
+}
