@@ -21,6 +21,7 @@ mod registry;
 mod runtime;
 #[cfg(feature = "live-github")]
 mod runtime_actions; // ADR-022: real GitHub Actions dispatch adapter
+mod runtime_docker; // ADR-025: local Docker container runtime behind the ADR-021 sandbox policy
 mod settlement;
 mod tasks;
 mod webhook;
@@ -89,6 +90,15 @@ async fn main() {
         }
         #[cfg(not(feature = "live-github"))]
         { eprintln!("refusing to start: NEXUS_ACTIONS_DISPATCH=1 needs --features live-github"); std::process::exit(4); }
+    }
+    // ADR-025: the real local Docker container adapter replaces the container stub, only when explicitly
+    // enabled AND the ADR-021 sandbox gates are satisfied. Any miss refuses to start (explicit beats
+    // silently falling back to the refusing stub).
+    if env("NEXUS_DOCKER_DISPATCH", "0") == "1" {
+        match runtime_docker::DockerRuntime::from_env() {
+            Ok(a) => { eprintln!("docker container runtime enabled (runner {})", a.runner_display()); runtimes.insert(Box::new(a)); }
+            Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
+        }
     }
     let nexus_key = SigningKey::generate(&mut rand::rngs::OsRng);
     let nexus_kid = format!("nexus-{}", &canon::sha256_hex(nexus_key.verifying_key().as_bytes())[..12]);

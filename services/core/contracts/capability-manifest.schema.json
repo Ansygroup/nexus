@@ -250,7 +250,7 @@
         "kind",
         "argv"
        ],
-       "description": "recorded only; never executed in round 1",
+       "description": "command argv; executed only by an enabled isolated runtime (ADR-025 gates for the container adapter)",
        "properties": {
         "kind": {
          "const": "command"
@@ -261,6 +261,12 @@
          "items": {
           "type": "string"
          }
+        },
+        "image": {
+         "type": "string",
+         "maxLength": 265,
+         "pattern": "^[^\\s@]+@sha256:[0-9a-f]{64}$",
+         "description": "ADR-025: digest-pinned OCI image the command runs in (container runtime); the pinned image is the executed code"
         }
        }
       }

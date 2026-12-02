@@ -35,6 +35,17 @@ pub fn valid_sha(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// Digest-pinned OCI image reference (ADR-025): `name@sha256:` + 64 lowercase hex. The pinned image is
+/// the executed code, so the digest must be exact - tags, short digests and uppercase are refused.
+pub fn valid_image(s: &str) -> bool {
+    let Some((name, digest)) = s.split_once("@sha256:") else { return false; };
+    !name.is_empty()
+        && name.len() <= 200
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-' | ':'))
+        && digest.len() == 64
+        && digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn valid_key(k: &str) -> bool {
     let parts: Vec<&str> = k.split('.').collect();
     parts.len() >= 2
@@ -248,9 +259,15 @@ pub fn validate_manifest(m: &Value, expected_sha: &str) -> Vec<Issue> {
             }
             Some("command") => {
                 // Recorded for later isolated runtimes; never executed in round 1.
-                only_keys(e, &epn, &["kind", "argv"], &mut out);
+                only_keys(e, &epn, &["kind", "argv", "image"], &mut out);
                 if !e["argv"].as_array().map(|a| !a.is_empty() && a.iter().all(|x| x.is_string())).unwrap_or(false) {
                     out.push(Issue::new(format!("{}/argv", epn), "bad_entrypoint", "argv must be a non-empty list of strings"));
+                }
+                // ADR-025: optional digest-pinned image for the container runtime
+                if let Some(img) = e.get("image") {
+                    if !img.as_str().map(valid_image).unwrap_or(false) {
+                        out.push(Issue::new(format!("{}/image", epn), "bad_entrypoint", "image must be `name@sha256:` + 64 lowercase hex characters"));
+                    }
                 }
             }
             _ => out.push(Issue::new(&epn, "bad_entrypoint", "entrypoint.kind must be mock|command")),
@@ -436,7 +453,7 @@ mod tests {
             assert_eq!(valid, c["valid"].as_bool().unwrap(), "case {}: {:?}", c["name"], issues.iter().map(|i| i.code).collect::<Vec<_>>());
             n += 1;
         }
-        assert_eq!(n, 38);
+        assert_eq!(n, 40);
     }
 
 }

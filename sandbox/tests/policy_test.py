@@ -67,6 +67,19 @@ def gate(sha):
 (fake / "OWNER_APPROVED").write_text("approved\n"); check("free-text OWNER_APPROVED (no sha) approves nothing", not gate(S1))
 (fake / "OWNER_APPROVED").write_text(f"{S1} # owner approved 2026-12-01\n"); check("listed sha passes the approval gate", gate(S1))
 check("a different sha is refused", not gate(S2)); check("no sha is refused", not gate(None)); check("short sha refused", not gate(S1[:7]))
+# ADR-025 image-approval mode: the allowlisted digest is the approval surface, OWNER_APPROVED is not consulted
+(fake / "OWNER_APPROVED").unlink()
+def gate_image(mode="image"):
+    try: runner._check_gates(None, mode); return True
+    except runner.PolicyError: return False
+check("image mode passes with a fresh negative log and no OWNER_APPROVED", gate_image())
+check("unknown approval mode refused", not gate_image("yolo"))
+_l = fake / "tests" / "logs" / "negative_test_x.log"; _txt = _l.read_text(); _l.unlink()
+check("image mode refuses without a negative-test log", not gate_image())
+_l.write_text(_txt); os.utime(_l, (4e9, 4e9))
+os.environ.pop("NEXUS_SANDBOX_ENABLE")
+check("image mode refuses without NEXUS_SANDBOX_ENABLE=1", not gate_image())
+os.environ["NEXUS_SANDBOX_ENABLE"] = "1"
 runner.HERE = _h
 if _e is None: os.environ.pop("NEXUS_SANDBOX_ENABLE", None)
 else: os.environ["NEXUS_SANDBOX_ENABLE"] = _e
