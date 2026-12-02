@@ -11,7 +11,7 @@
    "output_schema": { "type": "object", "required": ["words", "chars"], "properties": { "words": { "type": "integer", "minimum": 0 }, "chars": { "type": "integer", "minimum": 0 } } },
    "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
    "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
-   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 100000, "idempotent": true },
    "entrypoint": { "kind": "command", "argv": ["python3", "-c", "import json;d=json.load(open('/work/input.json'));t=d.get('text','');print(json.dumps({'words':len(t.split()),'chars':len(t)}))"], "image": "@IMAGE@" }
   },
   {
@@ -21,7 +21,7 @@
    "output_schema": { "type": "object", "required": ["words"], "properties": { "words": { "type": "integer", "minimum": 0 } } },
    "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
    "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
-   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 100000, "idempotent": true },
    "entrypoint": { "kind": "command", "argv": ["python3", "-c", "import json;print(json.dumps({'words':'two'}))"], "image": "@IMAGE@" }
   },
   {
@@ -31,7 +31,7 @@
    "output_schema": { "type": "object", "properties": {} },
    "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
    "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
-   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 100000, "idempotent": true },
    "entrypoint": { "kind": "command", "argv": ["python3", "-c", "print('{}')"] }
   }
  ]
