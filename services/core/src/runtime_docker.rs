@@ -155,12 +155,13 @@ impl RuntimeAdapter for DockerRuntime {
         let out = tokio::task::spawn_blocking(move || {
             std::process::Command::new("python3")
                 .arg(&runner)
-                .arg(&image)
-                .arg(&dir)
-                .args(&argv)
                 .arg("--execute")
                 .arg("--require-approval").arg("image")
                 .arg("--timeout-s").arg(&timeout_s)
+                .arg(&image)
+                .arg(&dir)
+                .arg("--") // argparse: everything after is the entrypoint argv, even dash-leading args like `-c`
+                .args(&argv)
                 .output()
         })
         .await
