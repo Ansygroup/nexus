@@ -382,6 +382,16 @@ async fn refresh(st: &AppState, r: sqlx::postgres::PgRow) -> ApiResult<sqlx::pos
     let (Some(a), Some(pid)) = (r.get::<Option<String>, _>("adapter"), r.get::<Option<String>, _>("provider_execution_id")) else { return Ok(r) };
     let Some(ad) = st.runtimes.get(&a) else { return Ok(r) };
     let id: Uuid = r.get("id");
+    // ADR-022: wall-clock timeout enforcement. A provider job that outlives timeout_seconds is asked to
+    // cancel at the provider and failed here, never left running silently. Best-effort cancel: the
+    // failure stands even when the provider cannot be reached.
+    let created: chrono::DateTime<chrono::Utc> = r.get("created_at");
+    let limit: i64 = r.get::<i32, _>("timeout_seconds") as i64;
+    if (chrono::Utc::now() - created).num_seconds() > limit {
+        let _ = ad.cancel(&pid).await;
+        return Ok(sqlx::query("UPDATE executions SET status='failed', error=$2 WHERE id=$1 RETURNING *")
+            .bind(id).bind(json!({"code": "RUN_TIMEOUT", "message": format!("execution exceeded its timeout of {}s; the provider job was asked to cancel", limit)})).fetch_one(&st.pool).await?);
+    }
     match ad.status(&pid).await {
         Ok(res) if res.status.as_str() != status => {
             let schema: Option<Value> = sqlx::query("SELECT output_schema FROM capabilities WHERE id=$1").bind(r.get::<Uuid, _>("capability_id")).fetch_optional(&st.pool).await?.map(|row| row.get(0));

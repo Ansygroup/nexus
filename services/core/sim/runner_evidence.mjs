@@ -78,6 +78,17 @@ async function main() {
   check('P2-17c', 'the idempotent retry dispatches nothing new (same execution, same provider run id)',
     retry.status === 201 && retry.json?.execution_id === inv.json?.execution_id && retry.json?.provider_execution_id === inv.json?.provider_execution_id, j(retry));
 
+  // ADR-022 timeout enforcement: a run that outlives timeout_seconds is cancelled at the provider and
+  // failed RUN_TIMEOUT. Dispatches one extra short-lived run (cached build, cancelled after ~5s).
+  const tinv = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 5, max_cost_micro: 24000 });
+  let tdone = null;
+  for (let i = 0; i < 30 && !tdone; i++) {
+    await new Promise((r) => setTimeout(r, 10000));
+    const g = await nx.orgCall(org.token, 'GET', `/v1/executions/${tinv.json?.execution_id}`);
+    if (['succeeded', 'failed', 'cancelled'].includes(g.json?.status)) tdone = g;
+  }
+  check('P2-19', 'a dispatched run that outlives timeout_seconds fails RUN_TIMEOUT (provider asked to cancel)', tdone?.status === 200 && tdone.json?.status === 'failed' && tdone.json?.error?.code === 'RUN_TIMEOUT', j(tdone ?? { status: 'poll timeout' }));
+
   const tampered = { ...envelope, signature: sign({ ...envelope, artifact_sha256: 'b'.repeat(64) }) };
   const r1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);
   check('P2-7', 'a signature over different bytes is refused (401 EVIDENCE_UNTRUSTED)', r1.status === 401 && r1.json?.code === 'EVIDENCE_UNTRUSTED', j(r1));

@@ -54,8 +54,8 @@ Implement a `GithubActionsRuntime` adapter in the core:
   authenticated API. What is stored is what the core fetched itself.
 - Evidence gate in `create_execution`: adapter `github_actions` + capability not `executed` -> 409 EVIDENCE_REQUIRED
   before anything is submitted (P2-18). Idempotent retries reuse the stored response: exactly one dispatch (P2-17c).
-- v0 limits: the run wall-clock cap is the workflow's `timeout-minutes` (25); the core records `timeout_seconds`
-  but does not kill over-running jobs. A succeeded result is stored only when it matches the capability's
+- Wall-clock timeouts are enforced: a run that outlives `timeout_seconds` is cancelled at the provider and
+  failed RUN_TIMEOUT (P2-19); the workflow's own `timeout-minutes` (25) is the outer backstop. A succeeded result is stored only when it matches the capability's
   `output_schema` (`schema_checked` in capabilities.rs, applied on create and on refresh; a mismatch fails the
   execution with OUTPUT_SCHEMA_MISMATCH).
 
