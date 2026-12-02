@@ -29,8 +29,10 @@ Extract the operation surface statically and reuse the same sanitizer at the dra
    gateway's own `sanitizeSchema`, so drafts live inside the exact subset the core enforces, with
    dropped keywords named on the description (`[schema weakened: dropped ...]`). Parameter naming
    follows the gateway OpenAPI adapter convention (`in:name` properties, `body` for the JSON body).
-3. Output schemas stay generic (`{ "type": "object" }`): responses are not analysed in v0, and an
-   output schema we did not derive would be a mock contract. GET operations are marked idempotent.
+3. Output schemas (v0.5.1): when the operation declares a 2xx JSON response schema, it becomes the
+   output schema after the same sanitization; without a declared schema the output stays honestly
+   generic (`{ "type": "object" }`) - a response contract we did not derive would be a mock. GET
+   operations are marked idempotent.
 4. No extraction, no change: a project without a parseable JSON spec keeps the single generic
    `api.call` draft (the YAML note is carried into the sidecar). Trust ladder, validation, and the
    dispatch gates are unchanged: every capability still starts at `claimed`, and the analysis
@@ -49,13 +51,15 @@ Extract the operation surface statically and reuse the same sanitizer at the dra
   excluded as a docs path) falls back to the generic `api.call` draft with a note.
 - `$ref` resolution is not attempted; a schema that is only a `$ref` sanitizes to `{type:object}`
   (the `dropped` record shows it happened).
-- Output schemas are generic; response surface extraction is future work.
+- Output schemas exist only where the spec declares a 2xx JSON response schema; everything else
+  stays generic. Error responses (4xx/5xx) are not modelled.
 - Operations are capped (2 files / 50 ops / 20 params); anything beyond the cap is absent, not
   approximated.
 
 ## Verification
 - `services/analyzer/tests/openapi_schemas_test.mjs` (offline fixtures): extraction from a JSON
   spec (params, body, evidence, YAML skip), per-operation draft capabilities with real sanitized
-  schemas, key-pattern compliance, subset-only keywords, idempotency, generic fallback. 20/20.
+  schemas, declared-2xx output schemas (sanitized, generic when undeclared), key-pattern
+  compliance, subset-only keywords, idempotency, generic fallback. 23/23.
 - Existing analyzer suites unchanged: analyze_test 18/18, manifest_io_test 10/10,
   manifest parity 43/43, validate_drafts 13 valid / 0 invalid.

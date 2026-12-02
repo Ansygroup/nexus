@@ -55,10 +55,15 @@ export function draftManifest(r) {
           if (prm.required) required.push(pk);
         }
         if (op.body_schema) properties.body = sanitizeSchema(op.body_schema, dropped).out;
+        const outDropped = [];
+        // v0.5.1: the declared 2xx response schema becomes the output schema (sanitized); without one the
+        // output schema stays honestly generic - a response contract we did not derive would be a mock.
+        const outputSchema = op.response_schema ? sanitizeSchema(op.response_schema, outDropped).out : { type: 'object' };
+        const allDropped = [...new Set([...dropped, ...outDropped])];
         caps.push({
-          key, description: `${op.method} ${op.path} (draft, auto-detected from OpenAPI, unverified)${dropped.length ? ` [schema weakened: dropped ${[...new Set(dropped)].join(',')}]` : ''}`.slice(0, 500),
+          key, description: `${op.method} ${op.path} (draft, auto-detected from OpenAPI, unverified)${allDropped.length ? ` [schema weakened: dropped ${allDropped.join(',')}]` : ''}`.slice(0, 500),
           input_schema: { type: 'object', additionalProperties: false, properties, required },
-          output_schema: { type: 'object' },
+          output_schema: outputSchema,
           runtime: { kinds: ['container'], gpu: !!r.runtime?.gpu_likely, vram_mb: r.runtime?.gpu_likely ? 8192 : 0, memory_mb: 512, region: 'any' },
           permissions: { network: 'none', secrets: [], filesystem: 'scratch' },
           execution_policy: { max_timeout_seconds: 60, max_cost_micro: 0, idempotent: op.method === 'GET' },
@@ -66,7 +71,8 @@ export function draftManifest(r) {
           io: { input_mode: 'http', output_mode: 'http' },
         });
       }
-      sidecar.notes.push(`${oaOps.length} OpenAPI operation(s) became api.<operation> capabilities with real input schemas (sanitized into the enforced subset); output schemas stay generic (responses not analysed in v0); entrypoint argv is a placeholder`);
+      const withOut = oaOps.filter((op) => op.response_schema).length;
+      sidecar.notes.push(`${oaOps.length} OpenAPI operation(s) became api.<operation> capabilities with real input schemas (sanitized into the enforced subset); ${withOut} also carry the declared 2xx response schema as the output schema, the rest stay generic; entrypoint argv is a placeholder`);
       continue;
     }
     if (c.kind === 'openapi_api' && r.openapi_operations?.notes?.length) for (const note of r.openapi_operations.notes) sidecar.notes.push(`openapi: ${note}`);
