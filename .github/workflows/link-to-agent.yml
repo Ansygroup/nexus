@@ -1,0 +1,82 @@
+name: link-to-agent
+# ADR-029 demo: the owner pastes a GitHub link; NEXUS registers it (metadata + pinned SHA only),
+# runs the static analyzer on an ephemeral runner, and prints a draft agent card. ANALYSIS ONLY:
+# the target is never cloned by the core, installed, built or run. Execution stays locked behind
+# owner approval and isolated-run evidence, unchanged.
+run-name: link ${{ inputs.github_url }}
+on:
+  workflow_dispatch:
+    inputs:
+      github_url:
+        description: GitHub link (https://github.com/owner/repo or owner/repo)
+        required: true
+permissions:
+  contents: read
+  actions: write # the demo core dispatches analysis-dispatch.yml with the built-in token
+concurrency:
+  group: link-to-agent
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    env:
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      # Sandbox credits only. Real payments stay hard-locked OFF.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: parse and validate the GitHub link
+        id: url
+        run: |
+          set -euo pipefail
+          u="${{ inputs.github_url }}"
+          u="${u%/}"; u="${u%.git}"
+          u="${u#https://}"; u="${u#http://}"
+          u="${u#github.com/}"; u="${u#www.github.com/}"
+          owner="${u%%/*}"; rest="${u#*/}"; repo="${rest%%/*}"
+          echo "$owner" | grep -Eq '^[A-Za-z0-9-]{1,39}$'
+          echo "$repo" | grep -Eq '^[A-Za-z0-9._-]{1,100}$'
+          { echo "owner=$owner"; echo "repo=$repo"; } >> "$GITHUB_OUTPUT"
+      - name: build the core (live-github for public-repo metadata reads)
+        run: cargo build --locked --features live-github
+      - name: start the sandbox core (live metadata + analysis dispatch; throwaway root token)
+        env:
+          NEXUS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_GITHUB_MODE=live NEXUS_ACTIONS_DISPATCH=1 \
+          NEXUS_ACTIONS_REPO=Ansygroup/nexus NEXUS_ACTIONS_WORKFLOW=analysis-dispatch.yml NEXUS_ACTIONS_REF=main \
+            ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 &
+          for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && exit 0; sleep 0.2; done
+          echo "server did not start"; tail -30 /tmp/nexus-core.log; exit 1
+      - name: link -> draft agent card (analysis only)
+        run: node sim/link_to_agent.mjs "${{ steps.url.outputs.owner }}" "${{ steps.url.outputs.repo }}" 2>&1 | tee /tmp/link-to-agent.log
+      - name: core log tail (diagnostics only)
+        if: always()
+        run: tail -20 /tmp/nexus-core.log || true
