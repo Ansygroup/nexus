@@ -1,0 +1,99 @@
+name: founderos-demo
+# Runs Bennettxai/FounderOS (MIT) ONE time in demo mode on an ephemeral GitHub-hosted runner,
+# under the owner's isolated-run approval relayed by Main at 2026-12-02 09:41 EET.
+# Scope of that approval: pinned sha only, no real keys, no real money, no outreach, no owner data.
+# Isolation: fresh VM; network is CUT while third-party code runs (loopback only via iptables);
+# LLM_PROVIDER=stub (no model calls); demo company data only; the VM is destroyed at job end.
+run-name: founderos-demo ${{ inputs.execution_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      execution_id:
+        description: manual label
+        default: manual
+permissions:
+  contents: read
+concurrency:
+  group: founderos-demo
+  cancel-in-progress: false
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SHA: e26392ca2558eca8287b09a48bd04060b4003fb5
+      LLM_PROVIDER: stub
+      NEXT_TELEMETRY_DISABLED: "1"
+      CI: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: approval gate (exact commit in sandbox/OWNER_APPROVED)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - uses: actions/checkout@v4
+        with:
+          repository: Bennettxai/FounderOS
+          ref: e26392ca2558eca8287b09a48bd04060b4003fb5
+          path: founderos
+          persist-credentials: false
+      - name: verify pinned commit
+        run: |
+          cd founderos && [ "$(git rev-parse HEAD)" = "$SHA" ] && echo "PIN_OK $SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: founderos/package-lock.json
+      - name: install (npm ci, network allowed here only)
+        working-directory: founderos
+        run: npm ci --no-audit --no-fund 2>&1 | tail -5
+      - name: CUT NETWORK (loopback only) while third-party code runs
+        run: |
+          sudo iptables -A OUTPUT -o lo -j ACCEPT
+          sudo iptables -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          sudo iptables -A OUTPUT -j DROP
+          curl -s --max-time 5 https://api.github.com > /dev/null && { echo "network still open"; exit 1; } || echo "NETWORK_CUT_OK"
+      - name: boot demo server (no keys, stub model, demo company)
+        working-directory: founderos
+        run: |
+          nohup npm run dev > /tmp/founderos-server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf -o /dev/null --max-time 5 http://127.0.0.1:4100/; then echo "SERVER_UP after ~$((i*10))s"; exit 0; fi
+            sleep 10
+          done
+          echo "SERVER_FAILED"; tail -60 /tmp/founderos-server.log; exit 1
+      - name: "light service check: GET /api/blueprint (deterministic, no LLM)"
+        run: |
+          curl -sf --max-time 30 http://127.0.0.1:4100/api/blueprint -o /tmp/blueprint.json
+          BYTES=$(wc -c < /tmp/blueprint.json)
+          [ "$BYTES" -le 1048576 ] || { echo "response too large: $BYTES"; exit 1; }
+          node -e "const d=require('/tmp/blueprint.json'); if(!d.ok||!d.graph){console.error('bad blueprint');process.exit(1)} const n=(d.graph.nodes||[]).length,e=(d.graph.edges||[]).length; console.log('BLUEPRINT_OK nodes='+n+' edges='+e+' bytes=$BYTES')"
+      - name: screenshots (headless chrome, loopback only)
+        run: |
+          mkdir -p /tmp/shots
+          for p in "" agents blueprint finances; do
+            name=${p:-home}
+            timeout 60 google-chrome --headless=new --disable-gpu --no-sandbox --window-size=1440,900 \
+              --hide-scrollbars --virtual-time-budget=20000 \
+              --screenshot=/tmp/shots/$name.png "http://127.0.0.1:4100/$p" 2>/dev/null || echo "SHOT_FAILED $p"
+          done
+          ls -la /tmp/shots
+      - name: stop server and RESTORE NETWORK (third-party code no longer running)
+        if: always()
+        run: |
+          pkill -f "scripts/serve.mjs" || true
+          pkill -f "next" || true
+          sleep 2
+          sudo iptables -F OUTPUT
+          echo "NETWORK_RESTORED_FOR_UPLOAD_ONLY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: founderos-demo
+          path: |
+            /tmp/shots/
+            /tmp/blueprint.json
+          retention-days: 1
+      - name: server log tail (diagnostics only)
+        if: always()
+        run: tail -30 /tmp/founderos-server.log || true
