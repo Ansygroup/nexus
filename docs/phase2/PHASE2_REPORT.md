@@ -49,6 +49,7 @@ The full loop, all enforced in code and exercised live:
 | ADR-023 analysis by dispatch | PRs #79-#82, [run 46806329251](https://github.com/Ansygroup/nexus/actions/runs/46806329251) | 27/27 |
 | ADR-024 OpenAPI real schemas in drafts | PR #84, [run 46810452561](https://github.com/Ansygroup/nexus/actions/runs/46810452561) | 27/27 + contract 9/9; analyzer unit tests 20/20 |
 | ADR-025 Docker container runtime (real local runs) | PRs #88-#92, [run 46823034527](https://github.com/Ansygroup/nexus/actions/runs/46823034527) | 10/10 (P2-23..P2-30): trust climb to executed, real container result through the schema gate, OUTPUT_SCHEMA_MISMATCH + RUNTIME_REJECTED_JOB negatives |
+| ADR-026 async container submit + real cancel | PR #94, [run 46824668089](https://github.com/Ansygroup/nexus/actions/runs/46824668089) | 12/12 (P2-23..P2-31b): async submit, real mid-run cancel of a 60s container, second cancel 409 |
 
 ## Defects found and fixed on the way (real, not simulated)
 
