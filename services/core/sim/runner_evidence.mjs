@@ -18,7 +18,7 @@ const RUN_URL = process.env.NEXUS_RUN_URL;
 const privJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK);
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
-const j = (r) => JSON.stringify(r.json ?? r.text).slice(0, 300);
+const j = (r) => (JSON.stringify(r?.json ?? r?.text ?? r ?? null) ?? 'null').slice(0, 300);
 // Canonical JSON matching the Rust canon::canonical (sorted keys, compact) - same wire form as sim/evidence_import.mjs.
 const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
 const sign = (msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
@@ -105,14 +105,17 @@ async function main() {
     && Array.isArray(ad.json?.draft_manifest?.capabilities) && ad.json.draft_manifest.capabilities.length >= 1
     && (ad.json?.run_url ?? '').endsWith(`/actions/runs/${ad.json?.provider_execution_id}`), j(ad));
   // The draft is data for the EXISTING validation path: a fresh project analysed with it passes the
-  // same gates, and nothing becomes runnable on its strength (trust ladder unchanged).
-  const p2reg = await nx.orgCall(org.token, 'POST', '/v1/projects/github', { provider: 'github', visibility: 'private', owner: 'BurntSushi', repository: 'ripgrep', branch: SHA, name: `ripgrep-adr023-${Date.now()}` });
-  const an2 = await nx.orgCall(org.token, 'POST', `/v1/projects/${p2reg.json?.project?.id}/analyze`, { manifest: ad.json?.draft_manifest });
+  // same gates, and nothing becomes runnable on its strength (trust ladder unchanged). A fixture
+  // project carries the check: one GitHub repo registers once per org (unique index).
+  const p2reg = await nx.orgCall(org.token, 'POST', '/v1/projects', { name: `adr023-${Date.now()}`, source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: SHA } });
+  if (p2reg.status !== 201) throw new Error(`fixture project: ${p2reg.status} ${j(p2reg)}`);
+  const p2id = p2reg.json?.project_id ?? p2reg.json?.id ?? p2reg.json?.project?.id;
+  const an2 = await nx.orgCall(org.token, 'POST', `/v1/projects/${p2id}/analyze`, { manifest: ad.json?.draft_manifest });
   const draftCap = an2.json?.capabilities?.[0];
   const draftCapRow = draftCap ? await nx.orgCall(org.token, 'GET', `/v1/capabilities/${draftCap.id}`) : { status: 0 };
   check('P2-22b', 'the draft passes the existing manifest validation on a fresh project and grants NO trust (detected, not runnable, not dispatchable)',
-    p2reg.status === 201 && an2.status === 201 && !!draftCap && draftCapRow.json?.evidence_level === 'detected' && draftCapRow.json?.runnable === false && draftCapRow.json?.dispatchable === false,
-    `reg=${p2reg.status} analyze=${j(an2)} cap=${j(draftCapRow)}`);
+    an2.status === 201 && !!draftCap && draftCapRow.json?.evidence_level === 'detected' && draftCapRow.json?.runnable === false && draftCapRow.json?.dispatchable === false,
+    `analyze=${j(an2)} cap=${j(draftCapRow)}`);
 
   // ADR-022 timeout enforcement: a run that outlives timeout_seconds is cancelled at the provider and
   // failed RUN_TIMEOUT. Dispatches one extra short-lived run (cached build, cancelled after ~5s).
