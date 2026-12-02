@@ -186,6 +186,7 @@ async fn main() {
         .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))
         .route("/v1/capabilities", get(c::list_capabilities))
         .route("/v1/capabilities/{capability_id}", get(c::get_capability))
+        .route("/v1/projects/{id}/analyze-dispatch", post(c::analyze_dispatch))
         .route("/v1/capabilities/{capability_id}/executions", post(c::create_execution))
         .route("/v1/executions/{execution_id}", get(c::get_execution))
         .route("/v1/executions/{execution_id}/cancel", post(c::cancel_execution))

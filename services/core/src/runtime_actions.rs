@@ -170,10 +170,23 @@ impl RuntimeAdapter for GithubActionsRuntime {
     fn name(&self) -> &'static str { "github_actions" }
     fn enabled(&self) -> bool { true }
 
-    /// Only the pinned ripgrep sandbox recipe is dispatchable in v0: a command entrypoint that runs
-    /// `sandbox/run_third_party.py`, a bounded fixed-string pattern, and a sane timeout. The pin itself
-    /// lives in the workflow file (it changes only through git), never in dispatch inputs.
+    /// Only two dispatch shapes exist. ADR-022: the pinned ripgrep sandbox recipe (command
+    /// entrypoint running `sandbox/run_third_party.py`, bounded fixed-string pattern). ADR-023:
+    /// `analysis.dispatch` (static analyzer; a valid owner/repo and a 40-hex pin). The pin for the
+    /// sandbox recipe lives in the workflow file, never in dispatch inputs.
     async fn validate(&self, job: &JobSpec) -> RtResult<()> {
+        if job.capability_key == "analysis.dispatch" {
+            let owner = job.input["repo_owner"].as_str().unwrap_or_default();
+            let name = job.input["repo_name"].as_str().unwrap_or_default();
+            let sha = job.input["pinned_sha"].as_str().unwrap_or_default();
+            if !crate::github::valid_owner(owner) || !crate::github::valid_repo(name) {
+                return Err(invalid("analysis dispatch needs a valid repo_owner/repo_name"));
+            }
+            if sha.len() != 40 || !sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+                return Err(invalid("analysis dispatch needs a 40-hex lowercase pinned_sha"));
+            }
+            return Ok(());
+        }
         let argv: Vec<&str> = job.entrypoint["argv"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect()).unwrap_or_default();
         if job.entrypoint["kind"].as_str() != Some("command") || !argv.iter().any(|a| a.ends_with("sandbox/run_third_party.py")) {
             return Err(invalid("this adapter dispatches only the pinned third-party sandbox recipe (entrypoint sandbox/run_third_party.py)"));
@@ -190,18 +203,28 @@ impl RuntimeAdapter for GithubActionsRuntime {
 
     async fn submit(&self, job: JobSpec) -> RtResult<SubmitReceipt> {
         let eid = job.execution_id.to_string();
-        let inputs = json!({
-            "execution_id": eid,
-            "capability_key": job.capability_key,
-            "pattern": job.input["pattern"].as_str().unwrap_or_default(),
-        });
-        let (code, text) = self.http("POST", format!("/repos/{}/actions/workflows/{}/dispatches", self.repo, self.workflow), Some(json!({"ref": self.git_ref, "inputs": inputs}))).await?;
+        // The inputs must exactly match the target workflow's declared inputs.
+        let (workflow, inputs) = if job.capability_key == "analysis.dispatch" {
+            ("analysis-dispatch.yml".to_string(), json!({
+                "execution_id": eid,
+                "repo_owner": job.input["repo_owner"].as_str().unwrap_or_default(),
+                "repo_name": job.input["repo_name"].as_str().unwrap_or_default(),
+                "pinned_sha": job.input["pinned_sha"].as_str().unwrap_or_default(),
+            }))
+        } else {
+            (self.workflow.clone(), json!({
+                "execution_id": eid,
+                "capability_key": job.capability_key,
+                "pattern": job.input["pattern"].as_str().unwrap_or_default(),
+            }))
+        };
+        let (code, text) = self.http("POST", format!("/repos/{}/actions/workflows/{}/dispatches", self.repo, workflow), Some(json!({"ref": self.git_ref, "inputs": inputs}))).await?;
         if code != 204 {
             return Err(invalid(format!("workflow dispatch refused: github answered {} ({})", code, snippet(&text))));
         }
         // The dispatch response carries no run id; the run is found by its unique run name.
         let want = format!("capdisp {}", eid);
-        let list_path = format!("/repos/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=30", self.repo, self.workflow);
+        let list_path = format!("/repos/{}/actions/workflows/{}/runs?event=workflow_dispatch&per_page=30", self.repo, workflow);
         for _ in 0..12 {
             tokio::time::sleep(std::time::Duration::from_secs(5)).await;
             if let Ok(v) = self.get_json(list_path.clone()).await {

@@ -96,6 +96,24 @@ async function main() {
     && done2.json?.result?.match_count === 3 && done2.json?.result?.files_with_matches === 2 && done2.json?.result?.pattern === resJson.pattern,
     `invoke=${j(inv2)} | ${j(done2 ?? { status: 'poll timeout' })}`);
 
+  // ADR-023: analysis by dispatch. The core never fetches source; the static analyzer (GitHub API
+  // reads only, no install/build/run) produces a DRAFT manifest on an ephemeral runner; the core
+  // reads it from the run log of its own dispatch and stores nothing.
+  const ad = await nx.orgCall(org.token, 'POST', `/v1/projects/${p.json.project.id}/analyze-dispatch`, {});
+  check('P2-22', 'analysis dispatch returns a DRAFT manifest from the static analyzer (pinned sha, capabilities, run url = provider id)',
+    ad.status === 200 && ['1', '1.1'].includes(ad.json?.draft_manifest?.manifest_version) && ad.json?.draft_manifest?.commit_sha === SHA
+    && Array.isArray(ad.json?.draft_manifest?.capabilities) && ad.json.draft_manifest.capabilities.length >= 1
+    && (ad.json?.run_url ?? '').endsWith(`/actions/runs/${ad.json?.provider_execution_id}`), j(ad));
+  // The draft is data for the EXISTING validation path: a fresh project analysed with it passes the
+  // same gates, and nothing becomes runnable on its strength (trust ladder unchanged).
+  const p2reg = await nx.orgCall(org.token, 'POST', '/v1/projects/github', { provider: 'github', visibility: 'private', owner: 'BurntSushi', repository: 'ripgrep', branch: SHA, name: `ripgrep-adr023-${Date.now()}` });
+  const an2 = await nx.orgCall(org.token, 'POST', `/v1/projects/${p2reg.json?.project?.id}/analyze`, { manifest: ad.json?.draft_manifest });
+  const draftCap = an2.json?.capabilities?.[0];
+  const draftCapRow = draftCap ? await nx.orgCall(org.token, 'GET', `/v1/capabilities/${draftCap.id}`) : { status: 0 };
+  check('P2-22b', 'the draft passes the existing manifest validation on a fresh project and grants NO trust (detected, not runnable, not dispatchable)',
+    p2reg.status === 201 && an2.status === 201 && !!draftCap && draftCapRow.json?.evidence_level === 'detected' && draftCapRow.json?.runnable === false && draftCapRow.json?.dispatchable === false,
+    `reg=${p2reg.status} analyze=${j(an2)} cap=${j(draftCapRow)}`);
+
   // ADR-022 timeout enforcement: a run that outlives timeout_seconds is cancelled at the provider and
   // failed RUN_TIMEOUT. Dispatches one extra short-lived run (cached build, cancelled after ~5s).
   const tinv = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 5, max_cost_micro: 24000 });
