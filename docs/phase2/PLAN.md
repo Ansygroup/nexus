@@ -40,7 +40,18 @@ owner-approved project.
 - Any third-party project other than ripgrep 14.1.1 (pinned SHA): needs fresh approval first.
 - Real payments, KYC/AML vendors, public deployment: owner decisions, not started.
 
-## Done when
-ripgrep's capability shows `tested` (P2-2) backed by signed runner evidence, a source-move resets it
-(P2-3), and a generated wrapper passes its contract tests in the runner (P2-4) — all green in CI
-with run links reported per merge.
+## Status (closed 2026-12-02)
+All items done, each verified in its own CI run with the pass lines checked in the log:
+- P2-1 honest docs close: merged (#56).
+- P2-2 runner evidence + import-driven climb to `executed`: green, run 46763755376 (11/11).
+- P2-3 source-move reset + weekly cron (Mon 04:23 UTC): green, same run.
+- P2-4 auto-wrapper v0.5 + generated contract tests: green (contract 9/9 in every later run).
+- P2-5 re-pin approval flow (a source move files a human approval; even an approved re-pin widens
+  nothing): green, run 46775656139 (16/16).
+- P2-6 honest dispatchability (`runnable` vs `dispatchable`): green, run 46780841649 (17/17).
+- ADR-022 real dispatch adapter (PRs #69-#74): the core dispatches `capability-dispatch.yml`,
+  finds the run by its unique name, reads the result from the job log itself, stores it only when
+  it matches the capability's output schema, enforces `timeout_seconds` (provider cancel +
+  RUN_TIMEOUT), and refuses dispatch without `executed` evidence (409 EVIDENCE_REQUIRED). Green,
+  run 46792488658 (22/22 + contract 9/9). The v0 callback idea was dropped: dispatch inputs are
+  visible on a public repo, so the core trusts only what it fetched itself.
