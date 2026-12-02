@@ -1,0 +1,113 @@
+name: capability-dispatch
+# ADR-022: invoked by the NEXUS core (services/core/src/runtime_actions.rs) through workflow_dispatch.
+# It re-verifies the pin, rebuilds ripgrep at the pinned SHA, runs it in the NEXUS sandbox, and prints
+# the capability result JSON between NEXUS-RESULT-BEGIN / NEXUS-RESULT-END marker lines in the job log.
+# The core never trusts a callback from this run (dispatch inputs are visible on a public repo): it
+# finds this run by its unique run name and reads the log itself over the authenticated API.
+# The ripgrep pin lives HERE and in the in-repo manifest; it changes only through git, never through
+# dispatch inputs. sandbox/OWNER_APPROVED stays a checked log, never an authority.
+run-name: capdisp ${{ inputs.execution_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      execution_id:
+        description: NEXUS execution id (uuid) - correlation only, echoed in the run name
+        required: true
+      capability_key:
+        description: capability key being invoked (audit echo only; only text.search exists in v0)
+        required: true
+      pattern:
+        description: fixed string (not a regex) to search for in the sandbox corpus
+        required: true
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SHA: 4649aa9700619f94cf9c66876e9549d83420e16c
+    steps:
+      - name: input hygiene (uuid-shaped execution id, known capability key, bounded pattern)
+        env:
+          EXECUTION_ID: ${{ inputs.execution_id }}
+          CAPABILITY_KEY: ${{ inputs.capability_key }}
+          PATTERN: ${{ inputs.pattern }}
+        run: |
+          set -euo pipefail
+          echo "$EXECUTION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          [ "$CAPABILITY_KEY" = "text.search" ]
+          [ "${#PATTERN}" -ge 1 ] && [ "${#PATTERN}" -le 100 ]
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: pin gates (in-repo manifest == SHA; approval log is a log, not an authority)
+        run: |
+          set -euo pipefail
+          grep -q "\"commit_sha\": \"$SHA\"" capabilities/ripgrep-search/nexus.manifest.json
+          grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - name: sandbox negative test first
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)" >> "$GITHUB_ENV"
+          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v4
+        with:
+          repository: BurntSushi/ripgrep
+          ref: 4649aa9700619f94cf9c66876e9549d83420e16c
+          path: third-party-src
+          persist-credentials: false
+      # After the checkout (checkout cleans its path, so a cache restored before it would be wiped).
+      - name: cache the pinned ripgrep build (keyed by the pin; a moved source misses the cache)
+        uses: actions/cache@v4
+        with:
+          path: third-party-src/target
+          key: rg-build-${{ env.SHA }}
+      - name: "verify pinned commit, build ripgrep (network to crates.io only)"
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/third-party-src"
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          cargo build --release --locked 2>&1 | tail -3
+      - name: run ripgrep in the NEXUS sandbox
+        env:
+          PATTERN: ${{ inputs.pattern }}   # passed via env, never interpolated into a shell command
+        run: |
+          set -euo pipefail
+          python3 sandbox/run_third_party.py "$SHA" "$IMG" third-party-src/target/release/rg sandbox/corpus /tmp/third-party-result.json "$PATTERN"
+      - name: emit the capability result between marker lines (the core reads THIS log, never a callback)
+        env:
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const r = JSON.parse(fs.readFileSync("/tmp/third-party-result.json", "utf8"));
+            const rg = r.runs[1];
+            let count = 0;
+            const matches = [];
+            for (const line of rg.stdout.split("\n")) {
+              if (!line.startsWith("{")) continue;
+              let m; try { m = JSON.parse(line); } catch { continue; }
+              if (m.type !== "match") continue;
+              count++;
+              if (matches.length < 50) matches.push({ path: m.data.path.text, line_number: m.data.line_number, text: m.data.lines.text.replace(/\n$/, "") });
+            }
+            const out = { commit_sha: r.commit_sha, version: r.runs[0].stdout.split("\n")[0].trim(), pattern: r.pattern,
+              match_count: count, matches,
+              sandbox: { image: r.image, exits: r.runs.map((x) => x.exit), run_url: process.env.RUN_URL } };
+            console.log("NEXUS-RESULT-BEGIN");
+            console.log(JSON.stringify(out));
+            console.log("NEXUS-RESULT-END");
+          '
+      - name: keep the raw sandbox result as a run artifact (debugging only; the core trusts only the log it read)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: third-party-result-${{ inputs.execution_id }}
+          path: /tmp/third-party-result.json
+          retention-days: 7

@@ -19,6 +19,8 @@ mod manifest;
 mod payments;
 mod registry;
 mod runtime;
+#[cfg(feature = "live-github")]
+mod runtime_actions; // ADR-022: real GitHub Actions dispatch adapter
 mod settlement;
 mod tasks;
 mod webhook;
@@ -67,6 +69,27 @@ async fn main() {
             println!("migration applied: {}", name);
         }
     }
+    // Opt-in profile enable (ADR-022): NEXUS_ENABLE_RUNTIME_PROFILES=gha-standard,... flips seeded
+    // runtime_profiles rows to enabled for this boot only (env-scoped, not a schema change).
+    if let Ok(list) = std::env::var("NEXUS_ENABLE_RUNTIME_PROFILES") {
+        for name in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            sqlx::query("UPDATE runtime_profiles SET enabled=true WHERE name=$1").bind(name).execute(&pool).await.unwrap_or_else(|e| panic!("enable runtime profile {} failed: {}", name, e));
+            eprintln!("runtime profile enabled via env: {}", name);
+        }
+    }
+    // ADR-022: the real GitHub Actions dispatch adapter replaces the github_actions stub, only when
+    // explicitly enabled with a token. Without the live-github feature this refuses to start (explicit
+    // beats silently falling back to the refusing stub).
+    let mut runtimes = runtime::Registry::new(env("NEXUS_DISABLE_MOCK_RUNTIME", "0") == "1");
+    if env("NEXUS_ACTIONS_DISPATCH", "0") == "1" {
+        #[cfg(feature = "live-github")]
+        match runtime_actions::GithubActionsRuntime::from_env() {
+            Ok(a) => { eprintln!("github_actions dispatch adapter enabled (repo {})", a.repo()); runtimes.insert(Box::new(a)); }
+            Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
+        }
+        #[cfg(not(feature = "live-github"))]
+        { eprintln!("refusing to start: NEXUS_ACTIONS_DISPATCH=1 needs --features live-github"); std::process::exit(4); }
+    }
     let nexus_key = SigningKey::generate(&mut rand::rngs::OsRng);
     let nexus_kid = format!("nexus-{}", &canon::sha256_hex(nexus_key.verifying_key().as_bytes())[..12]);
     let st = Arc::new(auth::AppState {
@@ -79,7 +102,7 @@ async fn main() {
         rl_writes_per_min: env("NEXUS_RL_WRITES", "60").parse().unwrap(),
         rl_discovery_per_min: env("NEXUS_RL_DISCOVERY", "30").parse().unwrap(),
         rl: Mutex::new(HashMap::new()),
-        runtimes: runtime::Registry::new(env("NEXUS_DISABLE_MOCK_RUNTIME", "0") == "1"),
+        runtimes,
         fixture_dir: env("NEXUS_FIXTURE_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/capability")),
         webhook_secret: std::env::var("NEXUS_GITHUB_WEBHOOK_SECRET").ok().filter(|s| s.len() >= 16),
         github: match github::from_env(&env("NEXUS_GITHUB_MODE", "fake"), &env("NEXUS_GITHUB_FIXTURES", concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/github"))) {

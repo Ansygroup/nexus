@@ -172,6 +172,8 @@ impl Registry {
         Registry { adapters, submits: std::sync::atomic::AtomicU64::new(0) }
     }
     pub fn get(&self, kind: &str) -> Option<&dyn RuntimeAdapter> { self.adapters.get(kind).map(|b| b.as_ref()) }
+    /// Replace the adapter for a kind (ADR-022: the real GitHub Actions dispatch adapter replaces the stub).
+    pub fn insert(&mut self, adapter: Box<dyn RuntimeAdapter>) { self.adapters.insert(adapter.name(), adapter); }
     /// Every call site that submits to an adapter calls this first, so tests can prove a path submitted nothing.
     pub fn count_submit(&self) { self.submits.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
     pub fn submits(&self) -> u64 { self.submits.load(std::sync::atomic::Ordering::SeqCst) }
