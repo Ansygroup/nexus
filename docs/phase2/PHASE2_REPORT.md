@@ -7,8 +7,8 @@ codes. Real payments stayed locked (G-LEGAL), no spending, no secrets in logs, n
 
 ## Final state
 
-25/25 live checks + 9/9 generated contract tests, green in
-[run 46798138712](https://github.com/Ansygroup/nexus/actions/runs/46798138712), re-proven weekly
+27/27 live checks + 9/9 generated contract tests, green in
+[run 46806329251](https://github.com/Ansygroup/nexus/actions/runs/46806329251), re-proven weekly
 (cron Mon 04:23 UTC, in `.github/workflows/runner-evidence.yml`).
 
 The full loop, all enforced in code and exercised live:
@@ -46,6 +46,7 @@ The full loop, all enforced in code and exercised live:
 | ADR-022 timeout enforcement | PR #74, [run 46792488658](https://github.com/Ansygroup/nexus/actions/runs/46792488658) | 22/22 |
 | ADR-022 cancel E2E | PR #76, [run 46795419866](https://github.com/Ansygroup/nexus/actions/runs/46795419866) | 23/23 |
 | ADR-022 second capability | PR #77, [run 46798138712](https://github.com/Ansygroup/nexus/actions/runs/46798138712) | 25/25 |
+| ADR-023 analysis by dispatch | PRs #79-#82, [run 46806329251](https://github.com/Ansygroup/nexus/actions/runs/46806329251) | 27/27 |
 
 ## Defects found and fixed on the way (real, not simulated)
 
@@ -67,3 +68,5 @@ The full loop, all enforced in code and exercised live:
 - Container/GPU/local runtime adapters are still refusing stubs.
 - Sigstore attestation verification is still future work; trust today is the core reading its own
   dispatch's log over the authenticated API.
+- ADR-023's analyze-dispatch waits synchronously (~270s bound) and a retry dispatches another run
+  (no idempotency); analysis produces a DRAFT manifest only - validation, trust and execution are unchanged.
