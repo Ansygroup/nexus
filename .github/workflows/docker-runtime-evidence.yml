@@ -70,7 +70,7 @@ jobs:
           printf '%s' '{"text":"hello nexus container"}' > sandbox/staging/evidence-direct/input.json
           mapfile -t ARGV < <(jq -r '.capabilities[] | select(.key=="text.container_wc") | .entrypoint.argv[]' /tmp/nexus-manifest.json)
           python3 sandbox/runner.py --execute --require-approval image --timeout-s 60 \
-            "$IMG" sandbox/staging/evidence-direct "${ARGV[@]}" | tee /tmp/container-result.json
+            "$IMG" sandbox/staging/evidence-direct -- "${ARGV[@]}" | tee /tmp/container-result.json
           jq -e '.exit == 0 and (.stdout | fromjson | .words == 3 and .chars == 21)' /tmp/container-result.json
       - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
         run: |
