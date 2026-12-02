@@ -880,6 +880,7 @@ async function main() {
     }
     // exactly one winner per task: money moved and dispute refused, XOR dispute opened and no money moved. Both together = a real defect.
     const bad = outcomes.filter((o) => o.err || o.rv !== 201 || !((o.settled === 1 && o.dsp !== 201) || (o.settled === 0 && o.dsp === 201 && o.finalState === 'DISPUTED')));
+    if (bad.length || !outcomes.every((o) => !o.err && o.dsp < 500)) console.log('CHAOS3 full outcomes (unsliced):', JSON.stringify(outcomes));
     check('M4-CHAOS-3', 'settle vs dispute race on 6 VERIFIED tasks: per task exactly ONE winner (settle XOR dispute), never both, no 5xx',
       bad.length === 0 && outcomes.every((o) => !o.err && o.dsp < 500), JSON.stringify(outcomes));
   }
