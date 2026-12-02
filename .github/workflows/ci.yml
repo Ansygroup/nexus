@@ -49,6 +49,8 @@ jobs:
         run: cargo test --locked 2>&1 | tee /tmp/cargo-test.log
       - name: build
         run: cargo build --locked
+      - name: live-github feature compiles and its unit tests pass (ADR-022 adapter lives behind it)
+        run: cargo test --locked --features live-github runtime_actions 2>&1 | tee /tmp/cargo-test-live.log | tail -8
       - name: tool check (python3, curl)
         run: python3 --version && curl --version | head -1
       - name: run suites

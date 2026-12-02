@@ -18,7 +18,7 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
-use crate::runtime::{JobSpec, RunStatus, RtResult, RuntimeAdapter, RuntimeError, RuntimeResult};
+use crate::runtime::{JobSpec, RunStatus, RtResult, RuntimeAdapter, RuntimeError, RuntimeResult, SubmitReceipt};
 
 const RESULT_BEGIN: &str = "NEXUS-RESULT-BEGIN";
 const RESULT_END: &str = "NEXUS-RESULT-END";
