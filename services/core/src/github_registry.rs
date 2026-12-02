@@ -272,19 +272,24 @@ pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: By
         return Err(ApiError::conflict("SHA_MISMATCH", format!("evidence pinned to {} but the capability is registered at {}; refused", sha, csha)));
     }
     // The DB trigger still guards `executed`: it needs a succeeded execution of this capability on an APPROVED
-    // isolated adapter. Importing one therefore requires github_actions to be approved first (approve_isolated_adapter),
-    // and records the external run as a real executions row (adapter github_actions, marked imported in `routing`).
+    // isolated adapter. The adapter that produced the evidence is named in details.runtime (ADR-025: the local
+    // container runtime can be the proving adapter); it defaults to github_actions for the ADR-022 runner path.
+    // The import records the external run as a real executions row on that adapter, marked imported in `routing`.
     let kind = if level == "executed" { "isolated_execution" } else { "test_run" };
     let mut tx = st.pool.begin().await?;
     let mut exec_id: Option<Uuid> = None;
     if level == "executed" {
-        let approved = sqlx::query("SELECT 1 FROM isolated_adapters WHERE adapter='github_actions'").fetch_optional(&mut *tx).await?.is_some();
+        let ev_adapter = details.get("runtime").and_then(|v| v.as_str()).unwrap_or("github_actions").to_string();
+        if !ev_adapter.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') || ev_adapter.len() > 32 || ev_adapter.is_empty() {
+            return Err(ApiError::bad("BAD_FIELD", "details.runtime must be a lowercase adapter identifier"));
+        }
+        let approved = sqlx::query("SELECT 1 FROM isolated_adapters WHERE adapter=$1").bind(&ev_adapter).fetch_optional(&mut *tx).await?.is_some();
         if !approved {
-            return Err(ApiError::conflict("ADAPTER_NOT_APPROVED", "github_actions is not an approved isolated runtime; approve it via /v1/sandbox/runtime/isolated-adapters first"));
+            return Err(ApiError::conflict("ADAPTER_NOT_APPROVED", format!("{} is not an approved isolated runtime; approve it via /v1/sandbox/runtime/isolated-adapters first", ev_adapter)));
         }
         let req_hash = crate::canon::sha256_hex(&msg);
-        let er = sqlx::query("INSERT INTO executions(org_id, capability_id, adapter, provider_execution_id, idempotency_key, request_hash, input, timeout_seconds, status, result, estimated_cost_micro, routing) VALUES ($1,$2,'github_actions',$3,$4,$5,$6,60,'succeeded',$7,0,$8) RETURNING id")
-            .bind(id_org_helper(&org)).bind(id).bind(run_url.rsplit('/').next().unwrap_or("")).bind(format!("import:{}", &req_hash[..32])).bind(&req_hash).bind(&details).bind(json!({"run_url": run_url})).bind(json!({"imported": true, "run_url": run_url, "pinned_commit_sha": sha}))
+        let er = sqlx::query("INSERT INTO executions(org_id, capability_id, adapter, provider_execution_id, idempotency_key, request_hash, input, timeout_seconds, status, result, estimated_cost_micro, routing) VALUES ($1,$2,$9,$3,$4,$5,$6,60,'succeeded',$7,0,$8) RETURNING id")
+            .bind(id_org_helper(&org)).bind(id).bind(run_url.rsplit('/').next().unwrap_or("")).bind(format!("import:{}", &req_hash[..32])).bind(&req_hash).bind(&details).bind(json!({"run_url": run_url})).bind(json!({"imported": true, "run_url": run_url, "pinned_commit_sha": sha})).bind(&ev_adapter)
             .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
         exec_id = Some(er.get("id"));
     }
