@@ -203,16 +203,28 @@ pub async fn analyze_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h
 const CAP_SELECT: &str = "SELECT c.*, v.commit_sha, p.name AS project_name, p.trust_level, p.id AS project_id FROM capabilities c \
     JOIN project_versions v ON v.id=c.project_version_id JOIN projects p ON p.id=v.project_id";
 
-fn cap_json(r: &sqlx::postgres::PgRow) -> Value {
+fn cap_json(r: &sqlx::postgres::PgRow, reg: &crate::runtime::Registry) -> Value {
+    let level = r.get::<String,_>("evidence_level");
+    let rr = r.get::<Value,_>("runtime_requirements");
+    // Honest dispatch state: imported `executed` evidence proves the capability ran on an isolated runtime;
+    // it does NOT mean this build can dispatch new invocations (github_actions is a refusing stub until a real
+    // dispatch adapter lands). `runnable` stays the evidence-backed marker (ADR-020); `dispatchable` is the
+    // can-this-build-invoke-it fact.
+    let dispatchable = rr["kinds"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>())
+        .unwrap_or_default().iter().any(|k| reg.get(k).map(|a| a.enabled()).unwrap_or(false));
+    let dispatch_note = if level == "executed" && !dispatchable {
+        Some("executed evidence was imported from an external isolated run; no enabled adapter in this build can dispatch new invocations")
+    } else { None };
     json!({
         "id": r.get::<Uuid,_>("id"), "key": r.get::<String,_>("key"), "description": r.get::<String,_>("description"),
         "project": {"id": r.get::<Uuid,_>("project_id"), "name": r.get::<String,_>("project_name"), "trust_level": r.get::<String,_>("trust_level")},
         "project_version_id": r.get::<Uuid,_>("project_version_id"), "commit_sha": r.get::<String,_>("commit_sha"),
         "input_schema": r.get::<Value,_>("input_schema"), "output_schema": r.get::<Value,_>("output_schema"),
-        "runtime_requirements": r.get::<Value,_>("runtime_requirements"), "permissions": r.get::<Value,_>("permissions"),
+        "runtime_requirements": rr, "permissions": r.get::<Value,_>("permissions"),
         "execution_policy": r.get::<Value,_>("execution_policy"), "visibility": r.get::<String,_>("visibility"), "status": r.get::<String,_>("status"),
         // ADR-020: only `executed` (ran in an isolated runtime, with stored evidence) is shown as runnable.
-        "evidence_level": r.get::<String,_>("evidence_level"), "runnable": r.get::<String,_>("evidence_level") == "executed",
+        "evidence_level": level, "runnable": level == "executed",
+        "dispatchable": dispatchable, "dispatch_note": dispatch_note,
     })
 }
 
@@ -222,7 +234,7 @@ pub async fn list_capabilities(st: S, Query(q): Query<HashMap<String, String>>, 
     let key = q.get("key").cloned();
     let rows = sqlx::query(&format!("{} WHERE c.status='active' AND (c.org_id=$1 OR c.visibility='public') AND ($2::text IS NULL OR c.key=$2) ORDER BY c.key, c.created_at", CAP_SELECT))
         .bind(org).bind(key).fetch_all(&st.pool).await?;
-    Ok(reply(StatusCode::OK, json!({"items": rows.iter().map(cap_json).collect::<Vec<_>>()})))
+    Ok(reply(StatusCode::OK, json!({"items": rows.iter().map(|r| cap_json(r, &st.runtimes)).collect::<Vec<_>>()})))
 }
 
 async fn visible_cap(st: &AppState, id: Uuid, org: Uuid) -> ApiResult<sqlx::postgres::PgRow> {
@@ -234,7 +246,7 @@ pub async fn get_capability(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h:
     let st = st.0;
     let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
     let r = visible_cap(&st, id, org).await?;
-    Ok(reply(StatusCode::OK, cap_json(&r)))
+    Ok(reply(StatusCode::OK, cap_json(&r, &st.runtimes)))
 }
 
 // ---------------------------------------------------------------- executions
