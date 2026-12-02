@@ -20,9 +20,12 @@ Extract the operation surface statically and reuse the same sanitizer at the dra
    **JSON** spec, each path operation is extracted into `openapi_operations` (bounded: 2 spec
    files, 50 operations, 20 parameters per operation): op id, HTTP method, path, parameters
    (in:name, required, raw schema, description) and the JSON request-body schema, each with
-   path + blob-sha evidence. **YAML specs are not parsed in v0** (no YAML parser is vendored);
-   they are named in `openapi_operations.notes` and their schemas stay generic. Static text
-   parsing only; nothing is installed, built or run.
+   path + blob-sha evidence. YAML specs (v0.5.2) parse through `yaml_subset.mjs`, a bounded
+   dependency-free subset parser (block mappings/sequences, plain and quoted scalars, comments,
+   quoted keys); a construct outside the subset - anchors, tags, flow collections, block scalars,
+   tabs, multi-document - fails honestly into `openapi_operations.notes` with generic schemas.
+   Spec files beyond the 2-file cap are named in the notes. Static text parsing only; nothing is
+   installed, built or run.
 2. `services/analyzer/manifest.mjs`: an `openapi_api` capability with extracted operations becomes
    one draft capability per operation (`api.<operation>`, keys matching the manifest schema
    pattern, deduped). Input schemas are the extracted parameter/body schemas passed through the
@@ -47,8 +50,9 @@ Extract the operation surface statically and reuse the same sanitizer at the dra
   notes/descriptions instead of silently producing a generic or stronger schema.
 
 ## Honest v0 limits
-- JSON specs only; YAML (including this repo's own `docs/phase0/03_openapi.yaml`, which is also
-  excluded as a docs path) falls back to the generic `api.call` draft with a note.
+- YAML support is a subset (v0.5.2): anchors, tags, flow collections and block scalars fall back
+  to the generic draft with a note; this repo's own `docs/phase0/03_openapi.yaml` is excluded as
+  a docs path regardless.
 - `$ref` resolution is not attempted; a schema that is only a `$ref` sanitizes to `{type:object}`
   (the `dropped` record shows it happened).
 - Output schemas exist only where the spec declares a 2xx JSON response schema; everything else
@@ -60,6 +64,7 @@ Extract the operation surface statically and reuse the same sanitizer at the dra
 - `services/analyzer/tests/openapi_schemas_test.mjs` (offline fixtures): extraction from a JSON
   spec (params, body, evidence, YAML skip), per-operation draft capabilities with real sanitized
   schemas, declared-2xx output schemas (sanitized, generic when undeclared), key-pattern
-  compliance, subset-only keywords, idempotency, generic fallback. 23/23.
+  compliance, subset-only keywords, idempotency, YAML-subset extraction and honest fallback,
+  generic fallback. 28/28.
 - Existing analyzer suites unchanged: analyze_test 18/18, manifest_io_test 10/10,
   manifest parity 43/43, validate_drafts 13 valid / 0 invalid.

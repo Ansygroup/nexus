@@ -7,6 +7,7 @@
 // Usage: node analyze.mjs owner/repo [ref] > report.json      (GITHUB_MODE=fixture + FIXTURE_DIR for offline tests)
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { parseYamlSubset } from './yaml_subset.mjs';
 
 const API = 'https://api.github.com';
 const RAW = 'https://raw.githubusercontent.com';
@@ -208,17 +209,25 @@ export async function analyze(fullName, ref) {
   if (cardFiles.length) cap('a2a_agent_card', 'detected', cardFiles.slice(0, 2).map((t) => ev(t.path)), 'agent card file present');
   const oaFiles = tree.filter((t) => /openapi|swagger/i.test(t.path) && /\.(ya?ml|json)$/.test(t.path) && !/(^|\/)(tests?|__tests__|fixtures?|examples?|samples?|testdata|node_modules|vendor|docs?)\//i.test(t.path));
   if (oaFiles.length) cap('openapi_api', 'detected', oaFiles.slice(0, 2).map((t) => ev(t.path)), 'OpenAPI/Swagger document present: operations can become tools');
-  // v0.5 (ADR-024): extract operations from JSON OpenAPI specs so drafts can carry REAL input schemas
-  // instead of generic {type:object}. JSON specs only in v0: no YAML parser is vendored, so YAML specs are
-  // noted and skipped honestly. Bounded: 2 spec files, 50 operations, 20 parameters per operation.
+  // v0.5 (ADR-024): extract operations from OpenAPI specs so drafts can carry REAL input schemas
+  // instead of generic {type:object}. JSON parses natively; YAML goes through the bounded subset parser
+  // (yaml_subset.mjs, v0.5.2) - a construct outside the subset is noted and falls back honestly.
+  // Bounded: 2 spec files, 50 operations, 20 parameters per operation.
   // Schemas are extracted as raw data here and sanitized into the enforced subset at the draft boundary
   // (manifest.mjs, same sanitizeSchema the gateway adapters use). Static text parsing only; nothing runs.
   const openapiOps = []; const oaNotes = [];
   for (const t of oaFiles.slice(0, 2)) {
     const x = texts[t.path];
     if (x == null) { oaNotes.push(`${t.path}: not read (beyond the read budget)`); continue; }
-    if (!/\.json$/i.test(t.path)) { oaNotes.push(`${t.path}: YAML spec not parsed in v0 (JSON specs only); schemas stay generic`); continue; }
-    let spec; try { spec = JSON.parse(x); } catch { oaNotes.push(`${t.path}: not valid JSON; schemas stay generic`); continue; }
+    // v0.5.2: YAML specs parse through the bounded dependency-free subset parser; a construct outside the
+    // subset fails honestly (note + generic draft), never a guess.
+    let spec;
+    if (/\.json$/i.test(t.path)) { try { spec = JSON.parse(x); } catch { oaNotes.push(`${t.path}: not valid JSON; schemas stay generic`); continue; } }
+    else {
+      const y = parseYamlSubset(x);
+      if (!y.ok) { oaNotes.push(`${t.path}: YAML outside the supported subset (${y.reason}); schemas stay generic`); continue; }
+      spec = y.value;
+    }
     if (!spec || typeof spec !== 'object' || !spec.paths || typeof spec.paths !== 'object') { oaNotes.push(`${t.path}: no paths object (not an OpenAPI 3.x spec); schemas stay generic`); continue; }
     for (const [p, item] of Object.entries(spec.paths)) {
       if (!item || typeof item !== 'object') continue;
@@ -238,7 +247,8 @@ export async function analyze(fullName, ref) {
       }
     }
   }
-  const openapi_operations = { count: openapiOps.length, operations: openapiOps, trust: 'detected', notes: oaNotes, note: 'operation surface extracted statically from the spec text; input and declared 2xx response schemas are raw here and sanitized at the draft boundary' };
+  if (oaFiles.length > 2) oaNotes.push(`${oaFiles.length - 2} further spec file(s) beyond the 2-file cap not parsed: ${oaFiles.slice(2, 5).map((t) => t.path).join(', ')}`);
+  const openapi_operations = { count: openapiOps.length, operations: openapiOps, trust: 'detected', notes: oaNotes, note: 'operation surface extracted statically from the spec text (JSON, or YAML within the supported subset); input and declared 2xx response schemas are raw here and sanitized at the draft boundary' };
   const harness = tree.filter((t) => /(^|\/)HARNESS\.md$/.test(t.path));
   if (harness.length) cap('cli_harness_method', 'detected', harness.slice(0, 1).map((t) => ev(t.path)), 'harness-generation method document (CLI-Anything style)');
   if (!tree.some((t) => /\.(py|js|mjs|ts|go|rs|java|rb|sh)$/.test(t.path)) ) cap('docs_or_data_only', 'detected', [], 'no source files in tree');
