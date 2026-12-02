@@ -453,7 +453,7 @@ mod tests {
             assert_eq!(valid, c["valid"].as_bool().unwrap(), "case {}: {:?}", c["name"], issues.iter().map(|i| i.code).collect::<Vec<_>>());
             n += 1;
         }
-        assert_eq!(n, 38);
+        assert_eq!(n, 40);
     }
 
 }
