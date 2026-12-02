@@ -60,7 +60,7 @@ repo('o/lib', '1'.repeat(40), '2'.repeat(40), ['package.json'], {
 });
 r = await analyze('o/lib');
 t('lib: library capability, zero entry points, zero routes, empty lockfiles', r.capabilities.some((c) => c.kind === 'library') && r.entry_points.length === 0 && r.http_routes.count === 0 && r.lockfiles.length === 0);
-t('lib: report_version bumped to 0.4-ref', r.report_version === '0.4-ref');
+t('lib: report_version is 0.5-ref', r.report_version === '0.5-ref');
 
 // o/mono: manifests nested in a monorepo layout must still yield entry points
 repo('o/mono', '3'.repeat(40), '4'.repeat(40), ['services/core/Cargo.toml', 'services/core/src/main.rs'], {

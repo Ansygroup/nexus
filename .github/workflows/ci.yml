@@ -147,6 +147,7 @@ jobs:
           echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
           echo "== analyzer io detection tests"; node services/analyzer/tests/manifest_io_test.mjs || FAILS=$((FAILS+1))
           echo "== analyzer engine tests (fixtures, offline)"; node services/analyzer/tests/analyze_test.mjs || FAILS=$((FAILS+1))
+          echo "== ADR-024 OpenAPI schema draft tests (fixtures, offline)"; node services/analyzer/tests/openapi_schemas_test.mjs || FAILS=$((FAILS+1))
           echo "== deps.audit entry tests (fixtures, offline)"; node services/analyzer/tests/deps_entry_test.mjs || FAILS=$((FAILS+1))
           echo "== api.surface entry tests (fixtures, offline)"; node services/analyzer/tests/surface_entry_test.mjs || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
