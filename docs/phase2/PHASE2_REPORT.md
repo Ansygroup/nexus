@@ -92,3 +92,4 @@ The full loop, all enforced in code and exercised live:
   to the generic draft with a note, `$ref`-only schemas sanitize to `{type:object}` (the drop is
   recorded), and output schemas are real only where the spec declares a 2xx JSON response schema
   (v0.5.1); everything else stays generic.
+| ADR-028 analysis-dispatch idempotency | merged #98 (ab9362f) | live proof run [46828686093](https://github.com/Ansygroup/nexus/actions/runs/46828686093): **28/28**, P2-22c PASS (concurrent dispatch attaches to the in-flight run, no second run) |
