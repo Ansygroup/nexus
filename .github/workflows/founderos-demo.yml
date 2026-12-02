@@ -11,6 +11,9 @@ on:
       execution_id:
         description: manual label
         default: manual
+      seed:
+        description: demo (fictional company) or public (owner's PUBLIC project info only)
+        default: demo
 permissions:
   contents: read
 concurrency:
@@ -24,7 +27,9 @@ jobs:
       SHA: e26392ca2558eca8287b09a48bd04060b4003fb5
       LLM_PROVIDER: stub
       NEXT_TELEMETRY_DISABLED: "1"
+      BRAIN_PROVIDER: stub
       CI: "1"
+      GLADOS_DEFAULT_MODE: ${{ inputs.seed == 'public' && 'real' || 'demo' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,10 +74,13 @@ jobs:
           BYTES=$(wc -c < /tmp/blueprint.json)
           [ "$BYTES" -le 1048576 ] || { echo "response too large: $BYTES"; exit 1; }
           node -e "const d=require('/tmp/blueprint.json'); if(!d.ok||!d.graph){console.error('bad blueprint');process.exit(1)} const n=(d.graph.nodes||[]).length,e=(d.graph.edges||[]).length; console.log('BLUEPRINT_OK nodes='+n+' edges='+e+' bytes=$BYTES')"
+      - name: seed PUBLIC project info only (names, public URLs, goals) when seed=public
+        if: inputs.seed == 'public'
+        run: node "$GITHUB_WORKSPACE/sim/founderos_seed.mjs"
       - name: screenshots (headless chrome, loopback only)
         run: |
           mkdir -p /tmp/shots
-          for p in "" agents blueprint finances; do
+          for p in "" agents blueprint finances brain tasks; do
             name=${p:-home}
             timeout 60 google-chrome --headless=new --disable-gpu --no-sandbox --window-size=1440,900 \
               --hide-scrollbars --virtual-time-budget=20000 \
