@@ -48,6 +48,7 @@ The full loop, all enforced in code and exercised live:
 | ADR-022 second capability | PR #77, [run 46798138712](https://github.com/Ansygroup/nexus/actions/runs/46798138712) | 25/25 |
 | ADR-023 analysis by dispatch | PRs #79-#82, [run 46806329251](https://github.com/Ansygroup/nexus/actions/runs/46806329251) | 27/27 |
 | ADR-024 OpenAPI real schemas in drafts | PR #84, [run 46810452561](https://github.com/Ansygroup/nexus/actions/runs/46810452561) | 27/27 + contract 9/9; analyzer unit tests 20/20 |
+| ADR-025 Docker container runtime (real local runs) | PRs #88-#92, [run 46823034527](https://github.com/Ansygroup/nexus/actions/runs/46823034527) | 10/10 (P2-23..P2-30): trust climb to executed, real container result through the schema gate, OUTPUT_SCHEMA_MISMATCH + RUNTIME_REJECTED_JOB negatives |
 
 ## Defects found and fixed on the way (real, not simulated)
 
@@ -60,13 +61,24 @@ The full loop, all enforced in code and exercised live:
 - A succeeded result was stored without checking the output schema; the schema gate now fails such
   executions with OUTPUT_SCHEMA_MISMATCH (#73).
 - `timeout_seconds` was recorded but not enforced; over-running jobs are now cancelled and failed (#74).
+- argparse read dash-leading entrypoint argv (`python3 -c ...`) as runner.py flags, in the workflow
+  AND in the runtime_docker.rs dispatch path; a `--` separator now divides them (#90, run 46819186073).
+- The container adapter's default sandbox-runner path was one level off (services/sandbox), so the
+  boot gate refused to start (#91, run 46819964211).
+- Executed-evidence import hard-coded github_actions as the proving adapter; details.runtime now names
+  it (default unchanged for the ADR-022 path), and the fixture budget cap of 0 refused every invoke as
+  BUDGET_EXCEEDED (#92, run 46820988293).
 
 ## Honest limits that remain
 
 - Dispatch runs on GitHub-hosted runners only, for the approved pinned ripgrep project. Any other
   third-party project needs a fresh explicit owner decision via the main agent.
-- The local Docker runner (ADR-021) stays locked; in-file approval claims are not authority.
-- Container/GPU/local runtime adapters are still refusing stubs.
+- The local Docker runner (ADR-021) stays locked by default; the container adapter boots only behind
+  its gates (NEXUS_DOCKER_DISPATCH=1 + NEXUS_SANDBOX_ENABLE=1 + fresh negative-test log) and runs only
+  digest-pinned images on the allowlist. In-file approval claims are not authority.
+- GPU/local runtime adapters are still refusing stubs. The container adapter is v0: synchronous submit
+  (no real cancel), the execution contract is /work/input.json in and stdout JSON out, a 60s ceiling,
+  and containers share the host kernel (residual isolation risk documented in ADR-025).
 - Sigstore attestation verification is still future work; trust today is the core reading its own
   dispatch's log over the authenticated API.
 - ADR-023's analyze-dispatch waits synchronously (~270s bound) and a retry dispatches another run
