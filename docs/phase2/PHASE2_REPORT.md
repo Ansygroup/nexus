@@ -71,6 +71,8 @@ The full loop, all enforced in code and exercised live:
   dispatch's log over the authenticated API.
 - ADR-023's analyze-dispatch waits synchronously (~270s bound) and a retry dispatches another run
   (no idempotency); analysis produces a DRAFT manifest only - validation, trust and execution are unchanged.
-- ADR-024 parses JSON OpenAPI specs only; YAML specs fall back to the generic `api.call` draft with a
-  note, `$ref`-only schemas sanitize to `{type:object}` (the drop is recorded), and output schemas are
-  real only where the spec declares a 2xx JSON response schema (v0.5.1); everything else stays generic.
+- ADR-024 parses JSON specs natively and YAML through a bounded subset parser (v0.5.2); constructs
+  outside the subset (anchors, tags, flow collections, block scalars, tabs, multi-document) fall back
+  to the generic draft with a note, `$ref`-only schemas sanitize to `{type:object}` (the drop is
+  recorded), and output schemas are real only where the spec declares a 2xx JSON response schema
+  (v0.5.1); everything else stays generic.
