@@ -48,6 +48,10 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
     if not isinstance(argv, (list, tuple)) or not argv or not all(isinstance(a, str) for a in argv):
         raise PolicyError("argv must be a non-empty list of strings")
     cpus = _clamp("cpus", cpus); mem = int(_clamp("memory_mb", memory_mb)); t = int(_clamp("timeout_s", timeout_s))
+    # ADR-026: a caller may pin the container name (the core cancels a real run by it, docker rm -f);
+    # restrict it to a safe charset so it can never become another docker flag.
+    if name is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
+        raise PolicyError("container name must be 1-63 chars of [a-z0-9-], not starting with a dash")
     name = name or f"nexus-sbx-{uuid.uuid4().hex[:12]}"
     cmd = ["docker", "run", "--rm", "--name", name,
            "--network", "none",
@@ -137,8 +141,9 @@ if __name__ == "__main__":
     a.add_argument("--execute", action="store_true", help="real run (still gated)"); a.add_argument("--commit-sha", help="exact commit of the code in code_dir; must be listed in sandbox/OWNER_APPROVED")
     a.add_argument("--require-approval", choices=["commit", "image"], default="commit", help="approval surface: exact commit sha (third-party code) or the digest-pinned allowlisted image (ADR-025 container runtime)")
     a.add_argument("--timeout-s", type=int, default=None, help="wall clock seconds (policy clamps to <=60)")
+    a.add_argument("--name", default=None, help="pin the docker container name ([a-z0-9-]; ADR-026: the core cancels a run by this name)")
     ns = a.parse_args()
     try:
-        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s), indent=2))
+        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s, name=ns.name), indent=2))
     except PolicyError as e:
         print(f"REFUSED: {e}", file=sys.stderr); sys.exit(2)

@@ -40,8 +40,9 @@ async function main() {
   const wc = an.json?.capabilities?.find((c) => c.key === 'text.container_wc');
   const bad = an.json?.capabilities?.find((c) => c.key === 'text.container_bad_output');
   const noimg = an.json?.capabilities?.find((c) => c.key === 'text.container_no_image');
-  check('P2-25', 'analysis yields the three fixture capabilities (wc, bad_output, no_image)', an.status === 201 && !!wc && !!bad && !!noimg, j(an));
-  if (!wc || !bad || !noimg) throw new Error('missing capability');
+  const slp = an.json?.capabilities?.find((c) => c.key === 'text.container_sleep');
+  check('P2-25', 'analysis yields the four fixture capabilities (wc, bad_output, no_image, sleep)', an.status === 201 && !!wc && !!bad && !!noimg && !!slp, j(an));
+  if (!wc || !bad || !noimg || !slp) throw new Error('missing capability');
 
   const before = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${wc.id}`);
   check('P2-26', 'before evidence: claimed/detected, NOT runnable, NOT dispatchable even with the adapter enabled', before.status === 200 && ['claimed', 'detected'].includes(before.json?.evidence_level) && before.json?.dispatchable === false, j(before));
@@ -51,7 +52,7 @@ async function main() {
   const mk = (capability_id) => ({ artifact_sha256: art, capability_id, details: { image: process.env.NEXUS_IMAGE, runtime: 'container', isolation: 'adr-021 sandbox' }, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL });
   const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc.id}/evidence/import`, { ...mk(wc.id), signature: sign(mk(wc.id)) });
   check('P2-27', 'signed executed-evidence from the direct sandboxed run is accepted (201, executed)', imp.status === 201 && imp.json?.level === 'executed', j(imp));
-  for (const c of [bad, noimg]) {
+  for (const c of [bad, noimg, slp]) {
     const e = mk(c.id);
     await nx.rootCall('POST', `/v1/sandbox/capabilities/${c.id}/evidence/import`, { ...e, signature: sign(e) });
   }
@@ -59,20 +60,43 @@ async function main() {
   const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${wc.id}`);
   check('P2-27b', 'executed evidence + enabled container adapter => runnable AND dispatchable', after.status === 200 && after.json?.evidence_level === 'executed' && after.json?.runnable === true && after.json?.dispatchable === true, j(after));
 
+  // ADR-026: submit is async now; poll the execution until it is terminal (bounded).
+  const untilDone = async (id, tries = 45) => {
+    for (let i = 0; i < tries; i++) {
+      const g = await nx.orgCall(org.token, 'GET', `/v1/executions/${id}`);
+      if (['succeeded', 'failed', 'cancelled'].includes(g.json?.status)) return g;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return null;
+  };
+
   const inv = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${wc.id}/executions`, { input: { text: 'hello nexus container' }, timeout_seconds: 30, max_cost_micro: 24000 });
   check('P2-28', 'invoke runs on the container adapter (201, provider id docker-*)', inv.status === 201 && inv.json?.runtime === 'container' && String(inv.json?.provider_execution_id ?? '').startsWith('docker-'), j(inv));
-  const done = inv.status === 201 ? await nx.orgCall(org.token, 'GET', `/v1/executions/${inv.json.execution_id}`) : null;
+  const done = inv.status === 201 ? await untilDone(inv.json.execution_id) : null;
   check('P2-28b', 'the execution finished with the real container result (words 3, chars 21 for "hello nexus container")',
     done?.status === 200 && done.json?.status === 'succeeded' && done.json?.result?.words === 3 && done.json?.result?.chars === 21, j(done ?? { status: 'no execution' }));
 
   const invBad = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${bad.id}/executions`, { input: { text: 'hello nexus container' }, timeout_seconds: 30, max_cost_micro: 24000 });
-  const doneBad = invBad.status === 201 ? await nx.orgCall(org.token, 'GET', `/v1/executions/${invBad.json.execution_id}`) : null;
+  const doneBad = invBad.status === 201 ? await untilDone(invBad.json.execution_id) : null;
   check('P2-29', 'a container result violating the output schema fails OUTPUT_SCHEMA_MISMATCH (gate applies to real runs)',
     invBad.status === 201 && doneBad?.json?.status === 'failed' && doneBad.json?.error?.code === 'OUTPUT_SCHEMA_MISMATCH', `invoke=${j(invBad)} | ${j(doneBad)}`);
 
   const invNo = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${noimg.id}/executions`, { input: { text: 'hello nexus container' }, timeout_seconds: 30, max_cost_micro: 24000 });
   check('P2-30', 'a command entrypoint without a pinned image is refused RUNTIME_REJECTED_JOB (nothing runs)',
     invNo.status === 503 && invNo.json?.code === 'RUNTIME_REJECTED_JOB', j(invNo));
+
+  // ADR-026: a real cancel lands mid-run and kills the container (the sleep fixture would otherwise run 60s).
+  const invSleep = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${slp.id}/executions`, { input: {}, timeout_seconds: 60, max_cost_micro: 24000 });
+  if (invSleep.status !== 201) throw new Error('sleep invoke ' + j(invSleep));
+  await new Promise((r) => setTimeout(r, 3000));
+  const t0 = Date.now();
+  const cx = await nx.orgCall(org.token, 'POST', `/v1/executions/${invSleep.json.execution_id}/cancel`, {});
+  const cxSecs = (Date.now() - t0) / 1000;
+  check('P2-31', 'a running container execution is really cancelled, fast (the 60s container is killed)',
+    cx.status === 200 && cx.json?.status === 'cancelled' && cxSecs < 30, `cancel ${cx.status} after ${cxSecs}s | ${j(cx)}`);
+  const doneSleep = await untilDone(invSleep.json.execution_id, 5);
+  check('P2-31b', 'the cancelled execution stays cancelled and a second cancel conflicts EXECUTION_FINISHED',
+    doneSleep?.json?.status === 'cancelled' && (await nx.orgCall(org.token, 'POST', `/v1/executions/${invSleep.json.execution_id}/cancel`, {})).status === 409, j(doneSleep));
 
   const failed = results.filter((r) => !r.ok);
   console.log(`RESULT ${results.length - failed.length}/${results.length} passed, ${failed.length} failed`);
