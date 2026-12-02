@@ -55,8 +55,9 @@ Implement a `GithubActionsRuntime` adapter in the core:
 - Evidence gate in `create_execution`: adapter `github_actions` + capability not `executed` -> 409 EVIDENCE_REQUIRED
   before anything is submitted (P2-18). Idempotent retries reuse the stored response: exactly one dispatch (P2-17c).
 - v0 limits: the run wall-clock cap is the workflow's `timeout-minutes` (25); the core records `timeout_seconds`
-  but does not kill over-running jobs; output is not re-validated against `output_schema` on fetch (the workflow
-  emits the schema's shape deterministically from the sandbox result).
+  but does not kill over-running jobs. A succeeded result is stored only when it matches the capability's
+  `output_schema` (`schema_checked` in capabilities.rs, applied on create and on refresh; a mismatch fails the
+  execution with OUTPUT_SCHEMA_MISMATCH).
 
 ## Consequences
 - `dispatchable` becomes true for github_actions capabilities in builds with the adapter enabled
