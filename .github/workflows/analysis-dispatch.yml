@@ -1,0 +1,72 @@
+name: analysis-dispatch
+# ADR-023: dispatched by the NEXUS core to produce a DRAFT manifest with the static analyzer.
+# Static only: the analyzer reads the target through the GitHub API (it never clones, installs,
+# builds or runs the target). The core trusts only what it reads from THIS run's log itself
+# (ADR-022 trust model); the draft still passes the existing manifest validation when submitted
+# to /analyze, and no trust level moves on its strength.
+run-name: capdisp ${{ inputs.execution_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      execution_id:
+        description: NEXUS dispatch correlation id (uuid), echoed in the run name
+        required: true
+      repo_owner:
+        required: true
+      repo_name:
+        required: true
+      pinned_sha:
+        description: 40-hex commit to analyze
+        required: true
+permissions:
+  contents: read
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: input hygiene (uuid, owner/repo shapes, 40-hex pin)
+        env:
+          EXECUTION_ID: ${{ inputs.execution_id }}
+          REPO_OWNER: ${{ inputs.repo_owner }}
+          REPO_NAME: ${{ inputs.repo_name }}
+          PINNED_SHA: ${{ inputs.pinned_sha }}
+        run: |
+          set -euo pipefail
+          echo "$EXECUTION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          echo "$REPO_OWNER" | grep -Eq '^[A-Za-z0-9-]{1,39}$'
+          echo "$REPO_NAME" | grep -Eq '^[A-Za-z0-9._-]{1,100}$'
+          echo "$PINNED_SHA" | grep -Eq '^[0-9a-f]{40}$'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: static analysis only (GitHub API reads; the target is never installed, built or run)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ inputs.repo_owner }}
+          REPO_NAME: ${{ inputs.repo_name }}
+          PINNED_SHA: ${{ inputs.pinned_sha }}
+        run: |
+          set -euo pipefail
+          node services/analyzer/cli.mjs "$REPO_OWNER/$REPO_NAME" "$PINNED_SHA" --out /tmp/analysis | tee /tmp/analysis-summary.json
+          # Negative gates, mirroring the sandbox posture: no code executed, pin is exact.
+          jq -e '.code_executed == false' /tmp/analysis-summary.json > /dev/null
+          jq -e --arg sha "$PINNED_SHA" '.commit == $sha' /tmp/analysis-summary.json > /dev/null
+      - name: emit the draft manifest between marker lines (the core reads THIS log, never a callback)
+        env:
+          REPO_OWNER: ${{ inputs.repo_owner }}
+          REPO_NAME: ${{ inputs.repo_name }}
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("fs");
+            const base = `${process.env.REPO_OWNER}_${process.env.REPO_NAME}`;
+            const d = JSON.parse(fs.readFileSync(`/tmp/analysis/${base}.draft.json`, "utf8"));
+            if (!d.manifest) { console.error("analyzer produced no manifest:", d.reason || "unknown"); process.exit(1); }
+            console.log("NEXUS-RESULT-BEGIN");
+            console.log(JSON.stringify(d.manifest));
+            console.log("NEXUS-RESULT-END");
+          '

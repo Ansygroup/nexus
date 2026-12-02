@@ -1,6 +1,6 @@
 # ADR-023 Analysis dispatch: manifests produced by the static analyzer on ephemeral runners
 
-- **Status:** Proposed. DRAFT for owner decision via the main agent. Nothing here is implemented.
+- **Status:** Implemented (2026-12-02). Accepted by the owner via the main agent (2026-12-02: "ACCEPT ADR-023. Build the analysis-by-dispatch path with the same ADR-022 gates").
 - **Date:** 2026-12-02
 - **Author:** NEXUS development agent (autonomous Phase-2 work, relayed through the main agent)
 
@@ -23,11 +23,14 @@ the ADR-022 dispatch machinery the core already trusts.
    (`services/analyzer`) against the checkout. The analyzer reads files only; it never installs,
    builds, or runs the target's code. The draft manifest JSON is printed between the ADR-022
    marker lines.
-2. The core gains an analysis-dispatch path: register project -> dispatch -> poll -> read the draft
-   manifest from the job log (same trust model as ADR-022: the core trusts only what it fetched from
-   its own dispatch) -> feed it through the EXISTING `analyze_project` validation
-   (`validate_manifest`, `trust_issues`, license policy) as if it had been supplied inline. Versions
-   stay immutable; a capability still starts at `detected` and climbs only via signed runner evidence.
+2. The core gains an analysis-dispatch path (`POST /v1/projects/{id}/analyze-dispatch`): the repo and
+   pin come from the registered project row (never the request body) -> dispatch -> poll -> read the
+   draft from the job log (same trust model as ADR-022) -> return it to the caller, storing NOTHING.
+   The caller submits the draft to the EXISTING `/analyze` endpoint, which runs the unchanged
+   validation (`validate_manifest`, `trust_issues`, license policy). Versions stay immutable; a
+   capability still starts at `detected` and climbs only via signed runner evidence. As built, the
+   analyzer needs no checkout: it reads the target through the GitHub API (owner rule: references
+   and pinned SHAs only), and the workflow asserts `code_executed == false` and `commit == pin`.
 3. No new trust is granted: the produced manifest is a draft input to existing validation, not a
    decision. The analyzer's output can be wrong and the trust ladder does not move.
 

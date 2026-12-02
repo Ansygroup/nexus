@@ -376,6 +376,48 @@ fn schema_checked(schema: &Value, mut res: runtime::RuntimeResult) -> runtime::R
     res
 }
 
+/// ADR-023: produce a DRAFT manifest for a registered GitHub project by dispatching the static
+/// analyzer on an ephemeral runner. The core never fetches source; the repo and pin come from the
+/// registered project row (never from the request body), and the draft is what the core read from
+/// the run log of its own dispatch. NOTHING is stored and no trust moves: the draft must be
+/// submitted as `manifest` to /v1/projects/{id}/analyze to pass the existing validation.
+pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let p = sqlx::query("SELECT * FROM projects WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let owner: String = p.get::<Option<String>, _>("repo_owner").filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::unprocessable("NOT_A_GITHUB_PROJECT", "analysis dispatch needs a GitHub-registered project"))?;
+    let name: String = p.get::<Option<String>, _>("repo_name").filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::unprocessable("NOT_A_GITHUB_PROJECT", "analysis dispatch needs a GitHub-registered project"))?;
+    let sha: String = p.get("commit_sha");
+    let adapter = st.runtimes.get("github_actions").filter(|a| a.enabled())
+        .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE", "analysis dispatch needs the ADR-022 adapter (NEXUS_ACTIONS_DISPATCH=1); supply a manifest inline instead"))?;
+    let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
+        input: json!({"repo_owner": owner, "repo_name": name, "pinned_sha": sha}), output_schema: json!({}), timeout_seconds: 300 };
+    adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    st.runtimes.count_submit();
+    let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    // Bounded synchronous wait; the analysis run is short (API reads only, no build).
+    let mut res = adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message()))?;
+    for _ in 0..27 {
+        if res.status.terminal() { break; }
+        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        res = adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e.code(), e.message()))?;
+    }
+    let run_url = res.usage["run_url"].as_str().unwrap_or_default().to_string();
+    match res.status {
+        RunStatus::Succeeded => Ok(reply(StatusCode::OK, json!({
+            "project_id": id, "provider_execution_id": receipt.provider_execution_id, "run_url": run_url,
+            "draft_manifest": res.output.unwrap_or(Value::Null),
+            "note": "DRAFT from the static analyzer (no install/build/run of the target). Nothing was stored and no trust moved: submit it as `manifest` to POST /v1/projects/{id}/analyze for the existing validation.",
+        }))),
+        RunStatus::Failed => Err(ApiError::new(StatusCode::BAD_GATEWAY, "ANALYSIS_RUN_FAILED", format!("analysis run failed: {} ({})", res.error.unwrap_or(Value::Null), run_url))),
+        _ => Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "ANALYSIS_TIMEOUT", format!("analysis run did not finish within the wait window ({})", run_url))),
+    }
+}
+
 async fn refresh(st: &AppState, r: sqlx::postgres::PgRow) -> ApiResult<sqlx::postgres::PgRow> {
     let status: String = r.get("status");
     if matches!(status.as_str(), "succeeded" | "failed" | "cancelled") { return Ok(r); }
