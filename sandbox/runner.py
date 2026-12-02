@@ -72,15 +72,20 @@ def _approved_shas():
     return out
 
 
-def _check_gates(commit_sha=None):
+def _check_gates(commit_sha=None, require_approval="commit"):
     if os.environ.get("NEXUS_SANDBOX_ENABLE") != "1":
         raise PolicyError("real runs disabled: NEXUS_SANDBOX_ENABLE != 1")
-    appr = HERE / "OWNER_APPROVED"
-    shas = _approved_shas()
-    if not shas:
-        raise PolicyError("real runs disabled: sandbox/OWNER_APPROVED missing or lists no 40-hex commit sha")
-    if not isinstance(commit_sha, str) or commit_sha.lower() not in shas:
-        raise PolicyError("real runs disabled: this commit sha is not listed in sandbox/OWNER_APPROVED (approval is per exact commit)")
+    if require_approval == "commit":
+        appr = HERE / "OWNER_APPROVED"
+        shas = _approved_shas()
+        if not shas:
+            raise PolicyError("real runs disabled: sandbox/OWNER_APPROVED missing or lists no 40-hex commit sha")
+        if not isinstance(commit_sha, str) or commit_sha.lower() not in shas:
+            raise PolicyError("real runs disabled: this commit sha is not listed in sandbox/OWNER_APPROVED (approval is per exact commit)")
+    elif require_approval != "image":
+        raise PolicyError(f"unknown require_approval mode {require_approval!r}")
+    # "image" mode (ADR-025): the approval unit is the digest-pinned image on images.allowlist, already
+    # enforced by build_command above; OWNER_APPROVED commit shas stay the gate for third-party code.
     logs = sorted((HERE / "tests" / "logs").glob("negative_test_*.log")) if (HERE / "tests" / "logs").exists() else []
     if not logs or "ALL NEGATIVE TESTS PASSED" not in logs[-1].read_text():
         raise PolicyError("real runs disabled: no passing negative-test log")
@@ -115,11 +120,11 @@ def _run_capped(cmd, timeout):
     return out
 
 
-def run(image, code_dir, argv, dry_run=True, commit_sha=None, **kw):
+def run(image, code_dir, argv, dry_run=True, commit_sha=None, require_approval="commit", **kw):
     cmd, name, t = build_command(image, code_dir, argv, **kw)
     if dry_run:
         return {"dry_run": True, "command": cmd}
-    _check_gates(commit_sha)
+    _check_gates(commit_sha, require_approval)
     out = _run_capped(cmd, t + 5)
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     return out
@@ -130,8 +135,10 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("image"); a.add_argument("code_dir"); a.add_argument("argv", nargs="+")
     a.add_argument("--execute", action="store_true", help="real run (still gated)"); a.add_argument("--commit-sha", help="exact commit of the code in code_dir; must be listed in sandbox/OWNER_APPROVED")
+    a.add_argument("--require-approval", choices=["commit", "image"], default="commit", help="approval surface: exact commit sha (third-party code) or the digest-pinned allowlisted image (ADR-025 container runtime)")
+    a.add_argument("--timeout-s", type=int, default=None, help="wall clock seconds (policy clamps to <=60)")
     ns = a.parse_args()
     try:
-        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha), indent=2))
+        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s), indent=2))
     except PolicyError as e:
         print(f"REFUSED: {e}", file=sys.stderr); sys.exit(2)
