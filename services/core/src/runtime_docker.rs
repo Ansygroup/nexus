@@ -13,15 +13,25 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use super::runtime::{JobSpec, RunStatus, RuntimeAdapter, RuntimeError, RuntimeResult, RtResult, SubmitReceipt};
 
+/// ADR-026: submit returns at once and the container runs on a background OS thread (bounded by the
+/// sandbox wall clock, <=60s), so a cancel can land mid-run. A cancel that already landed wins over a
+/// late finish: the killed container is the truth, not the runner's exit JSON.
+#[derive(Debug, Clone)]
+enum JobState {
+    Running,
+    Finished(RuntimeResult),
+    Cancelled,
+}
+
 pub struct DockerRuntime {
     runner: PathBuf,
     staging: PathBuf,
-    jobs: Mutex<HashMap<String, RuntimeResult>>,
+    jobs: Arc<Mutex<HashMap<String, JobState>>>,
 }
 
 impl DockerRuntime {
@@ -68,7 +78,7 @@ impl DockerRuntime {
             .map(PathBuf::from)
             .unwrap_or_else(|_| sandbox_dir.join("staging"));
         std::fs::create_dir_all(&staging).map_err(|e| format!("staging dir {}: {}", staging.display(), e))?;
-        Ok(DockerRuntime { runner, staging, jobs: Mutex::new(HashMap::new()) })
+        Ok(DockerRuntime { runner, staging, jobs: Arc::new(Mutex::new(HashMap::new())) })
     }
 
     pub fn runner_display(&self) -> String {
@@ -76,7 +86,7 @@ impl DockerRuntime {
     }
 
     /// Turn the runner's process result into a RuntimeResult. Pure string/JSON work, unit-tested without Docker.
-    fn interpret(&self, job: &JobSpec, runner_exit: i32, runner_stdout: &[u8], runner_stderr: &[u8], started: Instant) -> RuntimeResult {
+    fn interpret(job: &JobSpec, runner_exit: i32, runner_stdout: &[u8], runner_stderr: &[u8], started: Instant) -> RuntimeResult {
         let usage = |extra: Value| {
             let mut u = json!({"duration_ms": started.elapsed().as_millis() as u64, "capability": job.capability_key.clone(), "timeout_seconds": job.timeout_seconds, "runtime": "container"});
             u["extra"] = extra;
@@ -145,41 +155,76 @@ impl RuntimeAdapter for DockerRuntime {
         let id = format!("docker-{}", job.execution_id);
         let dir = self.staging.join(job.execution_id.to_string());
         std::fs::create_dir_all(&dir).map_err(|e| RuntimeError::Invalid(format!("staging dir: {}", e)))?;
+        // input.json first, then the Running marker: a job that cannot stage never appears.
         std::fs::write(dir.join("input.json"), serde_json::to_vec(&job.input).map_err(|e| RuntimeError::Invalid(e.to_string()))?)
             .map_err(|e| RuntimeError::Invalid(format!("staging input.json: {}", e)))?;
+        {
+            let mut jobs = self.jobs.lock().unwrap();
+            if jobs.contains_key(&id) {
+                return Err(RuntimeError::Invalid("duplicate execution id".into()));
+            }
+            jobs.insert(id.clone(), JobState::Running);
+        }
         let argv: Vec<String> = job.entrypoint["argv"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let image = job.entrypoint["image"].as_str().unwrap_or("").to_string();
         let runner = self.runner.clone();
         let timeout_s = job.timeout_seconds.to_string();
-        // tokio's `process` feature is not enabled in this crate; the runner is a bounded blocking call.
-        let out = tokio::task::spawn_blocking(move || {
-            std::process::Command::new("python3")
+        // ADR-026: the container is named deterministically so cancel() can `docker rm -f` it mid-run.
+        let name = format!("nexus-{}", job.execution_id);
+        let jobs = Arc::clone(&self.jobs);
+        let jid = id.clone();
+        // tokio's `process` feature is not enabled in this crate; the runner is a bounded blocking call
+        // on its own OS thread (the sandbox wall clock caps it at <=60s + grace).
+        std::thread::spawn(move || {
+            let out = std::process::Command::new("python3")
                 .arg(&runner)
                 .arg("--execute")
                 .arg("--require-approval").arg("image")
                 .arg("--timeout-s").arg(&timeout_s)
+                .arg("--name").arg(&name)
                 .arg(&image)
                 .arg(&dir)
                 .arg("--") // argparse: everything after is the entrypoint argv, even dash-leading args like `-c`
                 .args(&argv)
-                .output()
-        })
-        .await
-        .map_err(|e| RuntimeError::Invalid(format!("sandbox runner task failed: {}", e)))?
-        .map_err(|e| RuntimeError::Invalid(format!("sandbox runner failed to start: {}", e)))?;
-        let result = self.interpret(&job, out.status.code().unwrap_or(-1), &out.stdout, &out.stderr, started);
-        let status = result.status.clone();
-        self.jobs.lock().unwrap().insert(id.clone(), result);
-        Ok(SubmitReceipt { provider_execution_id: id, status })
+                .output();
+            let result = match out {
+                Ok(o) => DockerRuntime::interpret(&job, o.status.code().unwrap_or(-1), &o.stdout, &o.stderr, started),
+                Err(e) => RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "SANDBOX_REFUSED_OR_FAILED", "message": format!("sandbox runner failed to start: {}", e)})), usage: json!({"duration_ms": started.elapsed().as_millis() as u64, "runtime": "container"}) },
+            };
+            let mut m = jobs.lock().unwrap();
+            // A cancel that landed while the container ran wins: the kill is the truth.
+            if matches!(m.get(&jid), Some(JobState::Running)) {
+                m.insert(jid, JobState::Finished(result));
+            }
+        });
+        Ok(SubmitReceipt { provider_execution_id: id, status: RunStatus::Running })
     }
 
     async fn status(&self, id: &str) -> RtResult<RuntimeResult> {
-        self.jobs.lock().unwrap().get(id).map(|r| r.clone()).ok_or(RuntimeError::NotFound)
+        match self.jobs.lock().unwrap().get(id) {
+            Some(JobState::Finished(r)) => Ok(r.clone()),
+            Some(JobState::Running) => Ok(RuntimeResult { status: RunStatus::Running, output: None, error: None, usage: json!({"runtime": "container", "state": "running"}) }),
+            Some(JobState::Cancelled) => Ok(RuntimeResult { status: RunStatus::Cancelled, output: None, error: Some(json!({"code": "CANCELLED", "message": "execution cancelled; the container was killed"})), usage: json!({"runtime": "container"}) }),
+            None => Err(RuntimeError::NotFound),
+        }
     }
 
     async fn cancel(&self, id: &str) -> RtResult<()> {
-        // Submit is synchronous (bounded by the sandbox wall clock), so a known id is already finished.
-        if self.jobs.lock().unwrap().contains_key(id) { Err(RuntimeError::AlreadyFinished) } else { Err(RuntimeError::NotFound) }
+        let Some(name) = id.strip_prefix("docker-").map(|s| format!("nexus-{}", s)) else { return Err(RuntimeError::NotFound) };
+        {
+            let mut m = self.jobs.lock().unwrap();
+            match m.get(id) {
+                Some(JobState::Running) => {
+                    m.insert(id.to_string(), JobState::Cancelled);
+                }
+                Some(JobState::Finished(_)) | Some(JobState::Cancelled) => return Err(RuntimeError::AlreadyFinished),
+                None => return Err(RuntimeError::NotFound),
+            }
+        }
+        // Kill the container (best effort; it may have just exited). The runner thread sees the kill and
+        // its late result is discarded because the job state is already Cancelled.
+        let _ = std::process::Command::new("docker").arg("rm").arg("-f").arg(&name).output();
+        Ok(())
     }
 }
 
@@ -189,7 +234,7 @@ mod tests {
     use uuid::Uuid;
 
     fn rt() -> DockerRuntime {
-        DockerRuntime { runner: PathBuf::from("/nonexistent/runner.py"), staging: PathBuf::from("/tmp"), jobs: Mutex::new(HashMap::new()) }
+        DockerRuntime { runner: PathBuf::from("/nonexistent/runner.py"), staging: PathBuf::from("/tmp"), jobs: Arc::new(Mutex::new(HashMap::new())) }
     }
     fn job(entrypoint: Value) -> JobSpec {
         JobSpec {
@@ -239,27 +284,45 @@ mod tests {
     #[tokio::test]
     async fn interpret_success_validates_the_output_schema() {
         let runner_json = json!({"exit": 0, "stdout": "{\"words\": 2, \"chars\": 11}\n", "stderr": ""}).to_string();
-        let r = rt().interpret(&job(cmd_ep(None)), 0, runner_json.as_bytes(), b"", Instant::now());
+        let r = DockerRuntime::interpret(&job(cmd_ep(None)), 0, runner_json.as_bytes(), b"", Instant::now());
         assert_eq!(r.status, RunStatus::Succeeded);
         assert_eq!(r.output.unwrap()["words"], json!(2));
     }
     #[tokio::test]
     async fn interpret_schema_mismatch_fails() {
         let runner_json = json!({"exit": 0, "stdout": "{\"words\": \"two\"}", "stderr": ""}).to_string();
-        let r = rt().interpret(&job(cmd_ep(None)), 0, runner_json.as_bytes(), b"", Instant::now());
+        let r = DockerRuntime::interpret(&job(cmd_ep(None)), 0, runner_json.as_bytes(), b"", Instant::now());
         assert_eq!(r.status, RunStatus::Failed);
         assert_eq!(r.error.unwrap()["code"], json!("OUTPUT_SCHEMA_MISMATCH"));
     }
     #[tokio::test]
     async fn interpret_container_exit_timeout_and_garbage() {
         let j = job(cmd_ep(None));
-        let r = rt().interpret(&j, 0, json!({"exit": 3, "stdout": "", "stderr": "boom"}).to_string().as_bytes(), b"", Instant::now());
+        let r = DockerRuntime::interpret(&j, 0, json!({"exit": 3, "stdout": "", "stderr": "boom"}).to_string().as_bytes(), b"", Instant::now());
         assert_eq!(r.error.unwrap()["code"], json!("CONTAINER_EXIT"));
-        let r = rt().interpret(&j, 0, json!({"exit": -9, "timeout": true}).to_string().as_bytes(), b"", Instant::now());
+        let r = DockerRuntime::interpret(&j, 0, json!({"exit": -9, "timeout": true}).to_string().as_bytes(), b"", Instant::now());
         assert_eq!(r.error.unwrap()["code"], json!("RUN_TIMEOUT"));
-        let r = rt().interpret(&j, 0, json!({"exit": 0, "stdout": "not json", "stderr": ""}).to_string().as_bytes(), b"", Instant::now());
+        let r = DockerRuntime::interpret(&j, 0, json!({"exit": 0, "stdout": "not json", "stderr": ""}).to_string().as_bytes(), b"", Instant::now());
         assert_eq!(r.error.unwrap()["code"], json!("OUTPUT_NOT_JSON"));
-        let r = rt().interpret(&j, 2, b"", b"REFUSED: image must be digest-pinned", Instant::now());
+        let r = DockerRuntime::interpret(&j, 2, b"", b"REFUSED: image must be digest-pinned", Instant::now());
         assert_eq!(r.error.unwrap()["code"], json!("SANDBOX_REFUSED_OR_FAILED"));
+    }
+
+    #[tokio::test]
+    async fn adr026_status_and_cancel_state_machine() {
+        let rt = rt();
+        assert!(matches!(rt.cancel("docker-00000000-0000-0000-0000-000000000000").await, Err(RuntimeError::NotFound)));
+        assert!(matches!(rt.status("docker-00000000-0000-0000-0000-000000000000").await, Err(RuntimeError::NotFound)));
+        assert!(matches!(rt.cancel("nope").await, Err(RuntimeError::NotFound)));
+        let id = "docker-11111111-1111-1111-1111-111111111111".to_string();
+        rt.jobs.lock().unwrap().insert(id.clone(), JobState::Running);
+        assert_eq!(rt.status(&id).await.unwrap().status, RunStatus::Running);
+        rt.cancel(&id).await.unwrap(); // docker rm -f finds nothing here; best effort, still Ok
+        assert_eq!(rt.status(&id).await.unwrap().status, RunStatus::Cancelled);
+        assert!(matches!(rt.cancel(&id).await, Err(RuntimeError::AlreadyFinished)));
+        let id2 = "docker-22222222-2222-2222-2222-222222222222".to_string();
+        rt.jobs.lock().unwrap().insert(id2.clone(), JobState::Finished(RuntimeResult { status: RunStatus::Succeeded, output: Some(json!({})), error: None, usage: json!({}) }));
+        assert!(matches!(rt.cancel(&id2).await, Err(RuntimeError::AlreadyFinished)));
+        assert_eq!(rt.status(&id2).await.unwrap().status, RunStatus::Succeeded);
     }
 }

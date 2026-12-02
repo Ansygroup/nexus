@@ -81,6 +81,14 @@ os.environ.pop("NEXUS_SANDBOX_ENABLE")
 check("image mode refuses without NEXUS_SANDBOX_ENABLE=1", not gate_image())
 os.environ["NEXUS_SANDBOX_ENABLE"] = "1"
 runner.HERE = _h
+# ADR-026: a deterministic container name lets the core cancel a real run (docker rm -f by name);
+# the policy restricts it to a safe charset so it can never become another docker flag.
+refuses("container name with shell metacharacters refused", name="x; rm -rf /")
+refuses("container name with spaces refused", name="bad name")
+refuses("container name starting with a dash refused", name="-rm")
+refuses("container name over 63 chars refused", name="n" * 64)
+_nc, _nm, _ = runner.build_command(IMG, d, ["python", "x.py"], name="nexus-01234567-89ab-4def-8000-0123456789ab")
+check("deterministic name is used", _nm == "nexus-01234567-89ab-4def-8000-0123456789ab" and "--name nexus-01234567-89ab-4def-8000-0123456789ab" in " ".join(_nc))
 if _e is None: os.environ.pop("NEXUS_SANDBOX_ENABLE", None)
 else: os.environ["NEXUS_SANDBOX_ENABLE"] = _e
 print("ALL POLICY TESTS PASSED" if not fails else f"FAILED: {fails}")

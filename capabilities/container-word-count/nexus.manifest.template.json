@@ -33,6 +33,16 @@
    "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
    "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 100000, "idempotent": true },
    "entrypoint": { "kind": "command", "argv": ["python3", "-c", "print('{}')"] }
+  },
+  {
+   "key": "text.container_sleep",
+   "description": "ADR-026 fixture: sleeps 60s inside the container so a real cancel can land mid-run; the container must be killed.",
+   "input_schema": { "type": "object", "properties": {} },
+   "output_schema": { "type": "object", "properties": {} },
+   "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 100000, "idempotent": true },
+   "entrypoint": { "kind": "command", "argv": ["python3", "-c", "import time,json;time.sleep(60);print(json.dumps({}))"], "image": "@IMAGE@" }
   }
  ]
 }

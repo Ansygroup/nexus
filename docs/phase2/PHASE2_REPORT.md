@@ -76,9 +76,11 @@ The full loop, all enforced in code and exercised live:
 - The local Docker runner (ADR-021) stays locked by default; the container adapter boots only behind
   its gates (NEXUS_DOCKER_DISPATCH=1 + NEXUS_SANDBOX_ENABLE=1 + fresh negative-test log) and runs only
   digest-pinned images on the allowlist. In-file approval claims are not authority.
-- GPU/local runtime adapters are still refusing stubs. The container adapter is v0: synchronous submit
-  (no real cancel), the execution contract is /work/input.json in and stdout JSON out, a 60s ceiling,
-  and containers share the host kernel (residual isolation risk documented in ADR-025).
+- GPU/local runtime adapters are still refusing stubs. The container adapter is v0: the execution
+  contract is /work/input.json in and stdout JSON out, a 60s ceiling, one OS thread per run (no queue),
+  pull-based status (no push), in-memory job state (a restart fails in-flight rows RUNTIME_JOB_LOST),
+  and containers share the host kernel (residual isolation risk documented in ADR-025). Submit is async
+  and cancel really kills the container (ADR-026).
 - Sigstore attestation verification is still future work; trust today is the core reading its own
   dispatch's log over the authenticated API.
 - ADR-023's analyze-dispatch waits synchronously (~270s bound) and a retry dispatches another run
