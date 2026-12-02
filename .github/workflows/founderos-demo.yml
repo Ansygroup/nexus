@@ -12,7 +12,7 @@ on:
         description: manual label
         default: manual
       seed:
-        description: demo (fictional company) or public (owner's PUBLIC project info only)
+        description: demo (fictional company), public (owner's PUBLIC portfolio) or aipulse (AI Pulse Daily public sitemap articles)
         default: demo
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
       BRAIN_PROVIDER: stub
       CI: "1"
-      GLADOS_DEFAULT_MODE: ${{ inputs.seed == 'public' && 'real' || 'demo' }}
+      GLADOS_DEFAULT_MODE: ${{ inputs.seed != 'demo' && 'real' || 'demo' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,6 +77,9 @@ jobs:
       - name: seed PUBLIC project info only (names, public URLs, goals) when seed=public
         if: inputs.seed == 'public'
         run: node "$GITHUB_WORKSPACE/sim/founderos_seed.mjs"
+      - name: seed AI Pulse PUBLIC sitemap data when seed=aipulse
+        if: inputs.seed == 'aipulse'
+        run: node "$GITHUB_WORKSPACE/sim/founderos_seed_aipulse.mjs"
       - name: screenshots (headless chrome, loopback only)
         run: |
           mkdir -p /tmp/shots
