@@ -7,12 +7,172 @@
     {
       "key": "text.search",
       "description": "Searches the sandbox sample corpus for a fixed string with ripgrep 14.1.1, built from a pinned commit and run in the NEXUS sandbox (no network, read-only, non-root).",
-      "input_schema": { "type": "object", "required": ["pattern"], "additionalProperties": false, "properties": { "pattern": { "type": "string", "minLength": 1, "maxLength": 100, "description": "fixed string (not a regex)" } } },
-      "output_schema": { "type": "object", "required": ["commit_sha", "version", "pattern", "match_count", "matches"], "properties": { "commit_sha": { "type": "string", "minLength": 40, "maxLength": 40 }, "version": { "type": "string" }, "pattern": { "type": "string" }, "match_count": { "type": "integer", "minimum": 0 }, "matches": { "type": "array", "items": { "type": "object" } }, "sandbox": { "type": "object" } } },
-      "runtime": { "kinds": ["github_actions"], "gpu": false, "vram_mb": 0, "memory_mb": 1024, "region": "any" },
-      "permissions": { "network": "egress_allowlist", "egress_allowlist": ["github.com", "index.crates.io", "static.crates.io"], "secrets": [], "filesystem": "scratch" },
-      "execution_policy": { "max_timeout_seconds": 1200, "max_cost_micro": 24000, "idempotent": true },
-      "entrypoint": { "kind": "command", "argv": ["python3", "sandbox/run_third_party.py"] }
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "fixed string (not a regex)"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "commit_sha",
+          "version",
+          "pattern",
+          "match_count",
+          "matches"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 40
+          },
+          "version": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "match_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "sandbox": {
+            "type": "object"
+          }
+        }
+      },
+      "runtime": {
+        "kinds": [
+          "github_actions"
+        ],
+        "gpu": false,
+        "vram_mb": 0,
+        "memory_mb": 1024,
+        "region": "any"
+      },
+      "permissions": {
+        "network": "egress_allowlist",
+        "egress_allowlist": [
+          "github.com",
+          "index.crates.io",
+          "static.crates.io"
+        ],
+        "secrets": [],
+        "filesystem": "scratch"
+      },
+      "execution_policy": {
+        "max_timeout_seconds": 1200,
+        "max_cost_micro": 24000,
+        "idempotent": true
+      },
+      "entrypoint": {
+        "kind": "command",
+        "argv": [
+          "python3",
+          "sandbox/run_third_party.py"
+        ]
+      }
+    },
+    {
+      "key": "text.count",
+      "description": "Counts fixed-string matches in the sandbox sample corpus with ripgrep 14.1.1 (same pinned build, same sandbox as text.search; proves the dispatch path generalizes beyond one capability).",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "pattern"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "pattern": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "description": "fixed string (not a regex)"
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "commit_sha",
+          "version",
+          "pattern",
+          "match_count",
+          "files_with_matches"
+        ],
+        "properties": {
+          "commit_sha": {
+            "type": "string",
+            "minLength": 40,
+            "maxLength": 40
+          },
+          "version": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "match_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "files_with_matches": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sandbox": {
+            "type": "object"
+          }
+        }
+      },
+      "runtime": {
+        "kinds": [
+          "github_actions"
+        ],
+        "gpu": false,
+        "vram_mb": 0,
+        "memory_mb": 1024,
+        "region": "any"
+      },
+      "permissions": {
+        "network": "egress_allowlist",
+        "egress_allowlist": [
+          "github.com",
+          "index.crates.io",
+          "static.crates.io"
+        ],
+        "secrets": [],
+        "filesystem": "scratch"
+      },
+      "execution_policy": {
+        "max_timeout_seconds": 1200,
+        "max_cost_micro": 24000,
+        "idempotent": true
+      },
+      "entrypoint": {
+        "kind": "command",
+        "argv": [
+          "python3",
+          "sandbox/run_third_party.py"
+        ]
+      }
     }
   ]
 }

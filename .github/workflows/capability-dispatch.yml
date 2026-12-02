@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "$EXECUTION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-          [ "$CAPABILITY_KEY" = "text.search" ]
+          [ "$CAPABILITY_KEY" = "text.search" ] || [ "$CAPABILITY_KEY" = "text.count" ]
           [ "${#PATTERN}" -ge 1 ] && [ "${#PATTERN}" -le 100 ]
       - uses: actions/checkout@v4
         with:
@@ -82,6 +82,7 @@ jobs:
       - name: emit the capability result between marker lines (the core reads THIS log, never a callback)
         env:
           RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CAPABILITY_KEY: ${{ inputs.capability_key }}
         run: |
           set -euo pipefail
           node -e '
@@ -90,16 +91,21 @@ jobs:
             const rg = r.runs[1];
             let count = 0;
             const matches = [];
+            const files = new Set();
             for (const line of rg.stdout.split("\n")) {
               if (!line.startsWith("{")) continue;
               let m; try { m = JSON.parse(line); } catch { continue; }
               if (m.type !== "match") continue;
               count++;
+              files.add(m.data.path.text);
               if (matches.length < 50) matches.push({ path: m.data.path.text, line_number: m.data.line_number, text: m.data.lines.text.replace(/\n$/, "") });
             }
-            const out = { commit_sha: r.commit_sha, version: r.runs[0].stdout.split("\n")[0].trim(), pattern: r.pattern,
-              match_count: count, matches,
+            const base = { commit_sha: r.commit_sha, version: r.runs[0].stdout.split("\n")[0].trim(), pattern: r.pattern,
+              match_count: count,
               sandbox: { image: r.image, exits: r.runs.map((x) => x.exit), run_url: process.env.RUN_URL } };
+            const out = process.env.CAPABILITY_KEY === "text.count"
+              ? { ...base, files_with_matches: files.size }
+              : { ...base, matches };
             console.log("NEXUS-RESULT-BEGIN");
             console.log(JSON.stringify(out));
             console.log("NEXUS-RESULT-END");

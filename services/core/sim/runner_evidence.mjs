@@ -38,8 +38,9 @@ async function main() {
   const manifest = JSON.parse(fs.readFileSync(process.env.NEXUS_MANIFEST, 'utf8'));
   const an = await nx.orgCall(org.token, 'POST', `/v1/projects/${p.json.project.id}/analyze`, { manifest });
   const cap = an.json?.capabilities?.find((c) => c.key === 'text.search');
-  check('P2-3', 'analysis with the in-repo ripgrep manifest yields the text.search capability', an.status === 201 && !!cap, j(an));
-  if (!cap) throw new Error('no capability');
+  const cap2 = an.json?.capabilities?.find((c) => c.key === 'text.count');
+  check('P2-3', 'analysis with the in-repo ripgrep manifest yields the text.search AND text.count capabilities', an.status === 201 && !!cap && !!cap2, j(an));
+  if (!cap || !cap2) throw new Error('missing capability');
 
   const before = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-4', `before evidence: level is ${before.json?.evidence_level}, NOT runnable, NOT dispatchable (assertion never runs)`, before.status === 200 && ['claimed', 'detected'].includes(before.json?.evidence_level) && before.json?.runnable === false && before.json?.dispatchable === false && before.json?.commit_sha === SHA, j(before));
@@ -50,6 +51,9 @@ async function main() {
   const envelope = { artifact_sha256: art, capability_id: cap.id, details: { pattern: resJson.pattern, image: resJson.image, exits: resJson.runs?.map((r) => r.exit) }, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL };
   const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...envelope, signature: sign(envelope) });
   check('P2-5', 'signed executed-evidence from the isolated run is accepted (201, execution row recorded)', imp.status === 201 && imp.json?.level === 'executed' && !!imp.json?.execution_id, j(imp));
+  const envelope2 = { ...envelope, capability_id: cap2.id };
+  const imp2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap2.id}/evidence/import`, { ...envelope2, signature: sign(envelope2) });
+  check('P2-5b', 'the same isolated run evidence also lifts text.count to executed (per-capability import)', imp2.status === 201 && imp2.json?.level === 'executed', j(imp2));
 
   const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-6', 'capability is now executed and runnable, evidence pinned to the SHA and this run URL', after.status === 200 && after.json?.evidence_level === 'executed' && after.json?.runnable === true, j(after));
@@ -77,6 +81,20 @@ async function main() {
   const retry = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, invokeBody, idem);
   check('P2-17c', 'the idempotent retry dispatches nothing new (same execution, same provider run id)',
     retry.status === 201 && retry.json?.execution_id === inv.json?.execution_id && retry.json?.provider_execution_id === inv.json?.provider_execution_id, j(retry));
+
+  // Generalization proof: a SECOND capability dispatches through the same adapter and workflow, keyed by
+  // capability_key, with its own output shape (counts, not match rows). Corpus ground truth: 3 matches, 2 files.
+  const inv2 = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap2.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 1200, max_cost_micro: 24000 });
+  let done2 = null;
+  for (let i = 0; i < 100 && !done2; i++) {
+    await new Promise((r) => setTimeout(r, 15000));
+    const g = await nx.orgCall(org.token, 'GET', `/v1/executions/${inv2.json?.execution_id}`);
+    if (['succeeded', 'failed', 'cancelled'].includes(g.json?.status)) done2 = g;
+  }
+  check('P2-21', 'second capability text.count dispatches and returns its own real result shape (3 matches, 2 files, pinned sha)',
+    inv2.status === 201 && done2?.status === 200 && done2.json?.status === 'succeeded' && done2.json?.result?.commit_sha === SHA
+    && done2.json?.result?.match_count === 3 && done2.json?.result?.files_with_matches === 2 && done2.json?.result?.pattern === resJson.pattern,
+    `invoke=${j(inv2)} | ${j(done2 ?? { status: 'poll timeout' })}`);
 
   // ADR-022 timeout enforcement: a run that outlives timeout_seconds is cancelled at the provider and
   // failed RUN_TIMEOUT. Dispatches one extra short-lived run (cached build, cancelled after ~5s).
@@ -119,12 +137,14 @@ async function main() {
   check('P2-9', 'live upstream check: ripgrep HEAD has moved away from the pinned SHA (source changed)', gh.ok && /^[0-9a-f]{40}$/.test(headSha) && headSha !== SHA, `status=${gh.status} head=${headSha}`);
 
   const reset = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'detected' });
+  const reset2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap2.id}/level`, { level: 'detected' });
   const afterReset = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
-  check('P2-10', 'on the move the trust resets to detected and the capability is NOT runnable or dispatchable any more', reset.status === 200 && afterReset.status === 200 && afterReset.json?.evidence_level === 'detected' && afterReset.json?.runnable === false && afterReset.json?.dispatchable === false, `${j(reset)} | ${j(afterReset)}`);
+  const afterReset2 = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap2.id}`);
+  check('P2-10', 'on the move BOTH capabilities reset to detected and are NOT runnable or dispatchable any more', reset.status === 200 && reset2.status === 200 && afterReset.json?.evidence_level === 'detected' && afterReset.json?.runnable === false && afterReset.json?.dispatchable === false && afterReset2.json?.evidence_level === 'detected' && afterReset2.json?.runnable === false && afterReset2.json?.dispatchable === false, `${j(reset)} | ${j(reset2)}`);
 
   const audit = await nx.rootCall('GET', '/v1/audit');
   const rows = Array.isArray(audit.json) ? audit.json : [];
-  check('P2-11', 'the reset is an audited event (capability.level_set targeting this capability)', audit.status === 200 && rows.some((r) => r.action === 'capability.level_set' && r.target === cap.id), `status=${audit.status} rows=${rows.length}`);
+  check('P2-11', 'the reset is an audited event (capability.level_set targeting both capabilities)', audit.status === 200 && rows.some((r) => r.action === 'capability.level_set' && r.target === cap.id) && rows.some((r) => r.action === 'capability.level_set' && r.target === cap2.id), `status=${audit.status} rows=${rows.length}`);
 
   // P2-5: the source move files a pending human re-pin approval; the registry never re-pins itself, and even
   // an approved decision widens nothing by itself (a fresh manifest + signed evidence run must come first).
@@ -150,7 +170,8 @@ async function main() {
 
   // ADR-022 guard: with trust reset to `detected`, dispatch is refused before anything is submitted.
   const nope = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 1200, max_cost_micro: 24000 });
-  check('P2-18', 'after the source move (trust detected), dispatch is refused and nothing runs (409 EVIDENCE_REQUIRED)', nope.status === 409 && nope.json?.code === 'EVIDENCE_REQUIRED', j(nope));
+  const nope2 = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap2.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 1200, max_cost_micro: 24000 });
+  check('P2-18', 'after the source move (trust detected), dispatch is refused for BOTH capabilities and nothing runs (409 EVIDENCE_REQUIRED)', nope.status === 409 && nope.json?.code === 'EVIDENCE_REQUIRED' && nope2.status === 409 && nope2.json?.code === 'EVIDENCE_REQUIRED', `${j(nope)} | ${j(nope2)}`);
 
   const n = results.filter((x) => !x.ok).length;
   console.log(`RESULT ${results.length - n}/${results.length} passed, ${n} failed`);
