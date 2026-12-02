@@ -1,0 +1,38 @@
+{
+ "manifest_version": "1",
+ "project": "nexus-container-fixtures",
+ "commit_sha": "@SHA@",
+ "license": "MIT",
+ "capabilities": [
+  {
+   "key": "text.container_wc",
+   "description": "Counts words and characters of the input text inside a digest-pinned container (ADR-025 fixture; the program is NEXUS-owned inline python).",
+   "input_schema": { "type": "object", "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 10000 } } },
+   "output_schema": { "type": "object", "required": ["words", "chars"], "properties": { "words": { "type": "integer", "minimum": 0 }, "chars": { "type": "integer", "minimum": 0 } } },
+   "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+   "entrypoint": { "kind": "command", "argv": ["python3", "-c", "import json;d=json.load(open('/work/input.json'));t=d.get('text','');print(json.dumps({'words':len(t.split()),'chars':len(t)}))"], "image": "@IMAGE@" }
+  },
+  {
+   "key": "text.container_bad_output",
+   "description": "ADR-025 negative fixture: prints a result that violates its own output schema; the schema gate must fail the execution.",
+   "input_schema": { "type": "object", "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 10000 } } },
+   "output_schema": { "type": "object", "required": ["words"], "properties": { "words": { "type": "integer", "minimum": 0 } } },
+   "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+   "entrypoint": { "kind": "command", "argv": ["python3", "-c", "import json;print(json.dumps({'words':'two'}))"], "image": "@IMAGE@" }
+  },
+  {
+   "key": "text.container_no_image",
+   "description": "ADR-025 negative fixture: a command entrypoint without a digest-pinned image; the container adapter must refuse the job.",
+   "input_schema": { "type": "object", "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 10000 } } },
+   "output_schema": { "type": "object", "properties": {} },
+   "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 0, "idempotent": true },
+   "entrypoint": { "kind": "command", "argv": ["python3", "-c", "print('{}')"] }
+  }
+ ]
+}

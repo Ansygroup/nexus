@@ -1,0 +1,105 @@
+name: docker-runtime-evidence
+# ADR-025 (P2-23..P2-30): the REAL local Docker container runtime end to end against a live core.
+# The image approval unit is the digest-pinned python:3.12-slim resolved in THIS run and appended to
+# the checked-out images.allowlist (a run-local edit, never committed). The executed evidence is one
+# direct sandboxed fixture run of NEXUS-owned inline python (no third-party code), signed with an
+# ephemeral per-run key and imported into a live core (NEXUS_GITHUB_MODE=live): the capability's
+# trust must rise to `executed`, an invoke must return the real container-computed result through the
+# output-schema gate, a schema-violating program must fail OUTPUT_SCHEMA_MISMATCH, and a command
+# entrypoint without a pinned image must be refused RUNTIME_REJECTED_JOB. No secrets, public-repo
+# minutes only.
+run-name: docker-runtime-evidence ${{ github.run_id }}
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      NEXUS_SANDBOX_ENABLE: "1"
+      # Per-run ephemeral GITHUB_TOKEN (auto-issued, expires with the run, not an owner secret): used only to
+      # raise the anonymous api.github.com rate limit, which shared runner egress IPs exhaust (403 on 60/hr).
+      NEXUS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: resolve the digest-pinned image, allowlist it for this run, fresh sandbox negative test
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          echo "IMG=$IMG" >> "$GITHUB_ENV"
+          echo "$IMG" >> sandbox/images.allowlist
+          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+      - name: render the fixture manifest (this run's commit + the resolved digest)
+        run: |
+          set -euo pipefail
+          sed -e "s|@SHA@|$GITHUB_SHA|g" -e "s|@IMAGE@|$IMG|g" \
+            capabilities/container-word-count/nexus.manifest.template.json > /tmp/nexus-manifest.json
+          jq empty /tmp/nexus-manifest.json
+      - name: direct sandboxed fixture run (the executed evidence, real container)
+        run: |
+          set -euo pipefail
+          mkdir -p sandbox/staging/evidence-direct
+          printf '%s' '{"text":"hello nexus container"}' > sandbox/staging/evidence-direct/input.json
+          mapfile -t ARGV < <(jq -r '.capabilities[] | select(.key=="text.container_wc") | .entrypoint.argv[]' /tmp/nexus-manifest.json)
+          python3 sandbox/runner.py --execute --require-approval image --timeout-s 60 \
+            "$IMG" sandbox/staging/evidence-direct "${ARGV[@]}" | tee /tmp/container-result.json
+          jq -e '.exit == 0 and (.stdout | fromjson | .words == 3 and .chars == 21)' /tmp/container-result.json
+      - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
+        run: |
+          node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ed25519');const fs=require('node:fs');fs.writeFileSync('/tmp/runner_pub.json',JSON.stringify([k.publicKey.export({format:'jwk'})]));fs.writeFileSync('/tmp/runner_priv.json',JSON.stringify(k.privateKey.export({format:'jwk'})));"
+      - name: build the core with live GitHub
+        working-directory: services/core
+        run: cargo build --locked --features live-github
+      - name: boot the core (live GitHub mode, container adapter enabled, trusted runner = this run's ephemeral key)
+        working-directory: services/core
+        run: |
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
+            NEXUS_DOCKER_DISPATCH=1 NEXUS_ENABLE_RUNTIME_PROFILES=container-eu \
+            ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
+      - name: import the signed evidence and verify the container trust climb (P2-23..P2-30)
+        env:
+          NEXUS_RUNNER_PRIV_JWK_FILE: /tmp/runner_priv.json
+          NEXUS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEXUS_RESULT_FILE: /tmp/container-result.json
+          NEXUS_MANIFEST: /tmp/nexus-manifest.json
+          NEXUS_IMAGE: ${{ env.IMG }}
+        working-directory: services/core
+        run: |
+          export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
+          node sim/docker_evidence.mjs
+      - name: teardown (dump core log on failure)
+        if: always()
+        run: |
+          if [ -f /tmp/nexus-core.pid ]; then kill "$(cat /tmp/nexus-core.pid)" 2>/dev/null || true; fi
+          if [ "${{ job.status }}" = "failure" ] && [ -f /tmp/nexus-core.log ]; then tail -50 /tmp/nexus-core.log; fi
