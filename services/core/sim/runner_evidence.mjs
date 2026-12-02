@@ -89,6 +89,21 @@ async function main() {
   }
   check('P2-19', 'a dispatched run that outlives timeout_seconds fails RUN_TIMEOUT (provider asked to cancel)', tdone?.status === 200 && tdone.json?.status === 'failed' && tdone.json?.error?.code === 'RUN_TIMEOUT', j(tdone ?? { status: 'poll timeout' }));
 
+  // ADR-022 user-initiated cancel: POST /v1/executions/:id/cancel must cancel the provider run for
+  // real, not only flip the row. Verified against the live GitHub API (job env carries the per-run token).
+  const cinv = await nx.orgCall(org.token, 'POST', `/v1/capabilities/${cap.id}/executions`, { input: { pattern: resJson.pattern }, timeout_seconds: 1200, max_cost_micro: 24000 });
+  const cx = await nx.orgCall(org.token, 'POST', `/v1/executions/${cinv.json?.execution_id}/cancel`, {});
+  let runConclusion = 'unverified';
+  if (cx.status === 200 && cinv.json?.provider_execution_id) {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 10000));
+      const g = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${cinv.json.provider_execution_id}`, { headers: { authorization: `Bearer ${process.env.NEXUS_GITHUB_TOKEN}`, 'user-agent': 'nexus-sim', accept: 'application/vnd.github+json' } });
+      const gj = await g.json();
+      if (gj.status === 'completed') { runConclusion = gj.conclusion; break; }
+    }
+  }
+  check('P2-20', 'user-initiated cancel: execution cancelled AND the dispatched run really concludes cancelled at the provider', cinv.status === 201 && cx.status === 200 && cx.json?.status === 'cancelled' && runConclusion === 'cancelled', `invoke=${cinv.status} cancel=${j(cx)} gh=${runConclusion}`);
+
   const tampered = { ...envelope, signature: sign({ ...envelope, artifact_sha256: 'b'.repeat(64) }) };
   const r1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);
   check('P2-7', 'a signature over different bytes is refused (401 EVIDENCE_UNTRUSTED)', r1.status === 401 && r1.json?.code === 'EVIDENCE_UNTRUSTED', j(r1));
