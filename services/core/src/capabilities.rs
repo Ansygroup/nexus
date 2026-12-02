@@ -348,7 +348,7 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
     st.runtimes.count_submit();
     let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
-    let res = adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    let res = schema_checked(&cap.get::<Value, _>("output_schema"), adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?);
     let row = sqlx::query("UPDATE executions SET provider_execution_id=$2, status=$3, result=$4, error=$5, usage=$6 WHERE id=$1 RETURNING *")
         .bind(eid).bind(&receipt.provider_execution_id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&mut *tx).await?;
     db::audit(&mut tx, Some(org), atype, &aid, "execution.create", &eid.to_string(), json!({"capability_id": cap_id, "runtime": chosen.profile.name, "adapter": adapter.name(), "fallback_used": decision.fallback_used, "submit_status": receipt.status.as_str(), "status": res.status.as_str()})).await?;
@@ -359,6 +359,23 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     Ok(reply(StatusCode::CREATED, out))
 }
 
+/// ADR-022 honesty gate: a succeeded result is stored only when it matches the capability's output
+/// schema. A mismatch fails the execution with OUTPUT_SCHEMA_MISMATCH instead of persisting a
+/// wrong-shaped result. (The mock runtime already self-validates; this covers external adapters.)
+fn schema_checked(schema: &Value, mut res: runtime::RuntimeResult) -> runtime::RuntimeResult {
+    if res.status == RunStatus::Succeeded {
+        if let Some(out) = &res.output {
+            let errs = manifest::validate_value(schema, out);
+            if !errs.is_empty() {
+                res.status = RunStatus::Failed;
+                res.output = None;
+                res.error = Some(json!({"code": "OUTPUT_SCHEMA_MISMATCH", "message": errs.join("; ")}));
+            }
+        }
+    }
+    res
+}
+
 async fn refresh(st: &AppState, r: sqlx::postgres::PgRow) -> ApiResult<sqlx::postgres::PgRow> {
     let status: String = r.get("status");
     if matches!(status.as_str(), "succeeded" | "failed" | "cancelled") { return Ok(r); }
@@ -366,8 +383,12 @@ async fn refresh(st: &AppState, r: sqlx::postgres::PgRow) -> ApiResult<sqlx::pos
     let Some(ad) = st.runtimes.get(&a) else { return Ok(r) };
     let id: Uuid = r.get("id");
     match ad.status(&pid).await {
-        Ok(res) if res.status.as_str() != status => Ok(sqlx::query("UPDATE executions SET status=$2, result=$3, error=$4, usage=$5 WHERE id=$1 RETURNING *")
-            .bind(id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&st.pool).await?),
+        Ok(res) if res.status.as_str() != status => {
+            let schema: Option<Value> = sqlx::query("SELECT output_schema FROM capabilities WHERE id=$1").bind(r.get::<Uuid, _>("capability_id")).fetch_optional(&st.pool).await?.map(|row| row.get(0));
+            let res = match &schema { Some(s) => schema_checked(s, res), None => res };
+            Ok(sqlx::query("UPDATE executions SET status=$2, result=$3, error=$4, usage=$5 WHERE id=$1 RETURNING *")
+            .bind(id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&st.pool).await?)
+        }
         Ok(_) => Ok(r),
         // Mock jobs live in memory; after a restart the job is gone, so fail it safely instead of guessing.
         Err(runtime::RuntimeError::NotFound) => Ok(sqlx::query("UPDATE executions SET status='failed', error=$2 WHERE id=$1 RETURNING *")
