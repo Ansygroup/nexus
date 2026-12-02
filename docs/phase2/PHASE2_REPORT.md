@@ -47,6 +47,7 @@ The full loop, all enforced in code and exercised live:
 | ADR-022 cancel E2E | PR #76, [run 46795419866](https://github.com/Ansygroup/nexus/actions/runs/46795419866) | 23/23 |
 | ADR-022 second capability | PR #77, [run 46798138712](https://github.com/Ansygroup/nexus/actions/runs/46798138712) | 25/25 |
 | ADR-023 analysis by dispatch | PRs #79-#82, [run 46806329251](https://github.com/Ansygroup/nexus/actions/runs/46806329251) | 27/27 |
+| ADR-024 OpenAPI real schemas in drafts | PR #84, [run 46810452561](https://github.com/Ansygroup/nexus/actions/runs/46810452561) | 27/27 + contract 9/9; analyzer unit tests 20/20 |
 
 ## Defects found and fixed on the way (real, not simulated)
 
@@ -70,3 +71,6 @@ The full loop, all enforced in code and exercised live:
   dispatch's log over the authenticated API.
 - ADR-023's analyze-dispatch waits synchronously (~270s bound) and a retry dispatches another run
   (no idempotency); analysis produces a DRAFT manifest only - validation, trust and execution are unchanged.
+- ADR-024 parses JSON OpenAPI specs only; YAML specs fall back to the generic `api.call` draft with a
+  note, `$ref`-only schemas sanitize to `{type:object}` (the drop is recorded), and output schemas stay
+  generic because responses are not analysed in v0.
