@@ -5,6 +5,9 @@
 // and nothing here sets an evidence level (the registry starts every capability at `claimed`).
 // Usage: node manifest.mjs report.json > draft.json
 import fs from 'node:fs';
+// ADR-024: drafts built from OpenAPI operations reuse the gateway's own schema sanitizer (same enforced
+// 13-keyword subset, dropped keywords recorded). One implementation, one subset, no silent weakening.
+import { sanitizeSchema } from '../gateway/mcp_adapter.mjs';
 
 const KIND_MAP = {
   cli: { key: 'cli.run', desc: 'Runs the command line tool' },
@@ -29,8 +32,45 @@ export function draftManifest(r) {
   if (sug.kind === 'not_wrappable' || sug.kind === 'none' || sug.kind === 'skill_only') return { manifest: null, sidecar, reason: sug.kind === 'not_wrappable' ? 'not_wrappable: ' + sug.reasons.join('; ') : sug.kind === 'skill_only' ? 'skill_only: claimed card, no callable capability' : 'no wrappable entry point detected' };
   const slug = r.project.full_name.split('/')[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'project';
   const caps = [];
+  // ADR-024: when the analyzer extracted operations from a JSON OpenAPI spec, each operation becomes its own
+  // capability with a REAL input schema (sanitized into the enforced subset; dropped keywords named on the
+  // description). Output schemas stay generic: responses are not analysed in v0. Entrypoint argv stays a
+  // placeholder; trust is unchanged (every capability still starts at claimed).
+  const oaOps = (r.openapi_operations?.operations || []).slice(0, 20);
   for (const c of r.capabilities) {
-    const m = KIND_MAP[c.kind]; if (!m || caps.some((x) => x.key === m.key)) continue;
+    const m = KIND_MAP[c.kind]; if (!m) continue;
+    if (c.kind === 'openapi_api' && oaOps.length) {
+      for (const op of oaOps) {
+        let slug = String(op.op_id || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+        if (!/^[a-z]/.test(slug)) slug = 'op_' + slug;
+        slug = slug.slice(0, 56) || 'op';
+        let key = `api.${slug}`; let i = 2;
+        while (caps.some((x) => x.key === key)) key = `api.${slug.slice(0, 52)}_${i++}`;
+        const dropped = [];
+        const properties = {}; const required = [];
+        for (const prm of op.params || []) {
+          const pk = `${prm.in}:${prm.name}`;
+          if (Object.hasOwn(properties, pk)) continue;
+          properties[pk] = sanitizeSchema({ ...(prm.schema || { type: 'string' }), ...(prm.description ? { description: prm.description } : {}) }, dropped).out;
+          if (prm.required) required.push(pk);
+        }
+        if (op.body_schema) properties.body = sanitizeSchema(op.body_schema, dropped).out;
+        caps.push({
+          key, description: `${op.method} ${op.path} (draft, auto-detected from OpenAPI, unverified)${dropped.length ? ` [schema weakened: dropped ${[...new Set(dropped)].join(',')}]` : ''}`.slice(0, 500),
+          input_schema: { type: 'object', additionalProperties: false, properties, required },
+          output_schema: { type: 'object' },
+          runtime: { kinds: ['container'], gpu: !!r.runtime?.gpu_likely, vram_mb: r.runtime?.gpu_likely ? 8192 : 0, memory_mb: 512, region: 'any' },
+          permissions: { network: 'none', secrets: [], filesystem: 'scratch' },
+          execution_policy: { max_timeout_seconds: 60, max_cost_micro: 0, idempotent: op.method === 'GET' },
+          entrypoint: { kind: 'command', argv: [slug] },
+          io: { input_mode: 'http', output_mode: 'http' },
+        });
+      }
+      sidecar.notes.push(`${oaOps.length} OpenAPI operation(s) became api.<operation> capabilities with real input schemas (sanitized into the enforced subset); output schemas stay generic (responses not analysed in v0); entrypoint argv is a placeholder`);
+      continue;
+    }
+    if (c.kind === 'openapi_api' && r.openapi_operations?.notes?.length) for (const note of r.openapi_operations.notes) sidecar.notes.push(`openapi: ${note}`);
+    if (caps.some((x) => x.key === m.key)) continue;
     caps.push({
       key: m.key, description: `${m.desc} (draft, auto-detected, unverified)`.slice(0, 500),
       input_schema: { type: 'object' },

@@ -208,6 +208,33 @@ export async function analyze(fullName, ref) {
   if (cardFiles.length) cap('a2a_agent_card', 'detected', cardFiles.slice(0, 2).map((t) => ev(t.path)), 'agent card file present');
   const oaFiles = tree.filter((t) => /openapi|swagger/i.test(t.path) && /\.(ya?ml|json)$/.test(t.path) && !/(^|\/)(tests?|__tests__|fixtures?|examples?|samples?|testdata|node_modules|vendor|docs?)\//i.test(t.path));
   if (oaFiles.length) cap('openapi_api', 'detected', oaFiles.slice(0, 2).map((t) => ev(t.path)), 'OpenAPI/Swagger document present: operations can become tools');
+  // v0.5 (ADR-024): extract operations from JSON OpenAPI specs so drafts can carry REAL input schemas
+  // instead of generic {type:object}. JSON specs only in v0: no YAML parser is vendored, so YAML specs are
+  // noted and skipped honestly. Bounded: 2 spec files, 50 operations, 20 parameters per operation.
+  // Schemas are extracted as raw data here and sanitized into the enforced subset at the draft boundary
+  // (manifest.mjs, same sanitizeSchema the gateway adapters use). Static text parsing only; nothing runs.
+  const openapiOps = []; const oaNotes = [];
+  for (const t of oaFiles.slice(0, 2)) {
+    const x = texts[t.path];
+    if (x == null) { oaNotes.push(`${t.path}: not read (beyond the read budget)`); continue; }
+    if (!/\.json$/i.test(t.path)) { oaNotes.push(`${t.path}: YAML spec not parsed in v0 (JSON specs only); schemas stay generic`); continue; }
+    let spec; try { spec = JSON.parse(x); } catch { oaNotes.push(`${t.path}: not valid JSON; schemas stay generic`); continue; }
+    if (!spec || typeof spec !== 'object' || !spec.paths || typeof spec.paths !== 'object') { oaNotes.push(`${t.path}: no paths object (not an OpenAPI 3.x spec); schemas stay generic`); continue; }
+    for (const [p, item] of Object.entries(spec.paths)) {
+      if (!item || typeof item !== 'object') continue;
+      for (const method of ['get', 'post', 'put', 'delete', 'patch']) {
+        const op = item[method];
+        if (!op || typeof op !== 'object') continue;
+        if (openapiOps.length >= 50) break;
+        const params = [...(Array.isArray(item.parameters) ? item.parameters : []), ...(Array.isArray(op.parameters) ? op.parameters : [])]
+          .filter((y) => y && typeof y === 'object' && typeof y.name === 'string' && typeof y.in === 'string').slice(0, 20)
+          .map((y) => ({ in: y.in.slice(0, 20), name: y.name.slice(0, 100), required: !!y.required, schema: y.schema && typeof y.schema === 'object' && !Array.isArray(y.schema) ? y.schema : { type: 'string' }, ...(y.description ? { description: String(y.description).slice(0, 200) } : {}) }));
+        const bodySchema = op.requestBody?.content?.['application/json']?.schema;
+        openapiOps.push({ op_id: String(op.operationId || `${method} ${p}`).slice(0, 80), method: method.toUpperCase(), path: p.slice(0, 200), params, body_schema: bodySchema && typeof bodySchema === 'object' && !Array.isArray(bodySchema) ? bodySchema : null, source: ev(t.path) });
+      }
+    }
+  }
+  const openapi_operations = { count: openapiOps.length, operations: openapiOps, trust: 'detected', notes: oaNotes, note: 'operation surface extracted statically from the spec text; input schemas are raw here and sanitized at the draft boundary; output schemas are NOT analysed in v0' };
   const harness = tree.filter((t) => /(^|\/)HARNESS\.md$/.test(t.path));
   if (harness.length) cap('cli_harness_method', 'detected', harness.slice(0, 1).map((t) => ev(t.path)), 'harness-generation method document (CLI-Anything style)');
   if (!tree.some((t) => /\.(py|js|mjs|ts|go|rs|java|rb|sh)$/.test(t.path)) ) cap('docs_or_data_only', 'detected', [], 'no source files in tree');
@@ -253,11 +280,11 @@ export async function analyze(fullName, ref) {
   if (lic.copyleft) sf('copyleft_license', 'review', licFile ? [ev(licFile.path)] : [], `license ${spdx} is copyleft; not listable publicly in round 1`);
 
   const report = {
-    report_version: '0.4-ref', generated_at: new Date().toISOString(),
+    report_version: '0.5-ref', generated_at: new Date().toISOString(),
     project: { full_name: meta.full_name, html_url: meta.html_url, default_branch: meta.default_branch, pinned_ref: branch, commit_sha: sha, tree_sha: c.commit.tree.sha, repo_id: meta.id, stars: meta.stargazers_count, archived: meta.archived, pushed_at: meta.pushed_at },
     tree: { files: tree.length, truncated: !!tr.truncated },
     languages: languages.slice(0, 6), dependencies: { count: deps.length, ecosystems: [...new Set(deps.map((d) => d.ecosystem))], sample: deps.slice(0, 12).map((d) => d.name) },
-    frameworks, architecture: arch, capabilities: caps, entry_points: entryPoints, http_routes: httpRoutes, lockfiles, readme_claims: claims, runtime, security: sec, license: lic,
+    frameworks, architecture: arch, capabilities: caps, entry_points: entryPoints, http_routes: httpRoutes, openapi_operations, lockfiles, readme_claims: claims, runtime, security: sec, license: lic,
     trust_summary: { claimed: claims.length, detected: caps.length + frameworks.length + arch.length, tested: 0, executed: 0, note: 'tested/executed stay 0: this engine never runs project code' },
     safety: { code_executed: false, files_read: rawCalls, bytes_read: bytesRead, api_calls: apiCalls, stored_code_bytes: 0 },
   };
