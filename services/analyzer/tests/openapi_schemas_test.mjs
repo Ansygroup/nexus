@@ -22,6 +22,10 @@ const SPEC = {
           { in: 'path', name: 'id', required: true, description: 'user id', schema: { type: 'integer', minimum: 1, maximum: 9999 } },
           { in: 'query', name: 'verbose', required: false, schema: { type: 'boolean' } },
         ],
+        responses: {
+          '200': { content: { 'application/json': { schema: { type: 'object', required: ['id'], properties: { id: { type: 'integer' }, name: { type: 'string', pattern: '^[a-z]+$' } } } } } },
+          '404': { content: { 'application/json': { schema: { type: 'object' } } } },
+        },
       },
       post: {
         operationId: 'updateUser',
@@ -47,6 +51,7 @@ t('A: getUser params extracted (path id required, query verbose)', getUser && ge
 const upd = r.openapi_operations.operations.find((x) => x.op_id === 'updateUser');
 t('A: updateUser body schema extracted raw (pattern still present pre-sanitize)', upd && upd.body_schema?.properties?.name?.pattern === '^[a-z]+$', JSON.stringify(upd?.body_schema));
 t('A: operation evidence carries path + blob sha', getUser && getUser.source.path === 'openapi.json' && getUser.source.blob_sha === '1', JSON.stringify(getUser?.source));
+t('A: declared 2xx response schema extracted raw (pattern present pre-sanitize)', getUser && getUser.response_code === '200' && getUser.response_schema?.properties?.name?.pattern === '^[a-z]+$', JSON.stringify(getUser?.response_schema));
 t('A: YAML spec noted and skipped (v0 JSON only)', r.openapi_operations.notes.some((x) => /api\/openapi\.yaml: YAML spec not parsed/.test(x)), JSON.stringify(r.openapi_operations.notes));
 t('A: report_version bumped to 0.5-ref', r.report_version === '0.5-ref', r.report_version);
 t('A: nothing executed', r.safety.code_executed === false && r.safety.stored_code_bytes === 0);
@@ -68,9 +73,11 @@ t('B: GET is idempotent, POST is not', g.execution_policy.idempotent === true &&
 const u = d.manifest.capabilities.find((c) => c.key === 'api.updateuser');
 t('B: updateuser body sanitized (pattern dropped, minLength kept)', u.input_schema.properties.body.properties.name.pattern === undefined && u.input_schema.properties.body.properties.name.minLength === 1, JSON.stringify(u.input_schema.properties.body));
 t('B: dropped keyword named on the description', /schema weakened: dropped pattern/.test(u.description), u.description);
-t('B: output schema stays generic (responses not analysed)', g.output_schema.type === 'object' && Object.keys(g.output_schema).length === 1, JSON.stringify(g.output_schema));
+t('B: getuser output schema is the declared 2xx schema, sanitized (pattern dropped)', g.output_schema.type === 'object' && g.output_schema.properties?.id?.type === 'integer' && g.output_schema.properties?.name?.pattern === undefined && g.output_schema.required?.includes('id'), JSON.stringify(g.output_schema));
+t('B: operation without a declared 2xx schema keeps a generic output schema', u.output_schema.type === 'object' && Object.keys(u.output_schema).length === 1, JSON.stringify(u.output_schema));
+t('B: response-side dropped keyword named on the description', /dropped .*pattern/.test(g.description), g.description);
 t('B: io http/http upgrades manifest to v1.1', d.manifest.manifest_version === '1.1' && d.manifest.capabilities.every((c) => c.io?.input_mode === 'http' && c.io?.output_mode === 'http'));
-t('B: sidecar notes the real-schema extraction', d.sidecar.notes.some((x) => /real input schemas/.test(x)), JSON.stringify(d.sidecar.notes));
+t('B: sidecar notes the real-schema extraction and the output-schema count', d.sidecar.notes.some((x) => /real input schemas/.test(x) && /1 also carry the declared 2xx response schema/.test(x)), JSON.stringify(d.sidecar.notes));
 // every emitted schema object uses only the enforced 13-keyword subset
 const SUBSET = new Set(['type', 'properties', 'required', 'additionalProperties', 'enum', 'minLength', 'maxLength', 'minimum', 'maximum', 'items', 'maxItems', 'description', 'title']);
 const walk = (s) => typeof s === 'object' && s !== null && Object.keys(s).every((k) => SUBSET.has(k) && (k === 'properties' ? Object.values(s[k]).every(walk) : k === 'items' ? walk(s[k]) : true));

@@ -230,11 +230,15 @@ export async function analyze(fullName, ref) {
           .filter((y) => y && typeof y === 'object' && typeof y.name === 'string' && typeof y.in === 'string').slice(0, 20)
           .map((y) => ({ in: y.in.slice(0, 20), name: y.name.slice(0, 100), required: !!y.required, schema: y.schema && typeof y.schema === 'object' && !Array.isArray(y.schema) ? y.schema : { type: 'string' }, ...(y.description ? { description: String(y.description).slice(0, 200) } : {}) }));
         const bodySchema = op.requestBody?.content?.['application/json']?.schema;
-        openapiOps.push({ op_id: String(op.operationId || `${method} ${p}`).slice(0, 80), method: method.toUpperCase(), path: p.slice(0, 200), params, body_schema: bodySchema && typeof bodySchema === 'object' && !Array.isArray(bodySchema) ? bodySchema : null, source: ev(t.path) });
+        // v0.5.1: the declared 2xx JSON response schema, when the spec carries one (first 2xx code wins).
+        const resps = op.responses && typeof op.responses === 'object' ? op.responses : {};
+        const okCode = Object.keys(resps).find((k) => /^2\d\d$/.test(k));
+        const respSchema = okCode ? resps[okCode]?.content?.['application/json']?.schema : null;
+        openapiOps.push({ op_id: String(op.operationId || `${method} ${p}`).slice(0, 80), method: method.toUpperCase(), path: p.slice(0, 200), params, body_schema: bodySchema && typeof bodySchema === 'object' && !Array.isArray(bodySchema) ? bodySchema : null, response_schema: respSchema && typeof respSchema === 'object' && !Array.isArray(respSchema) ? respSchema : null, ...(okCode ? { response_code: okCode } : {}), source: ev(t.path) });
       }
     }
   }
-  const openapi_operations = { count: openapiOps.length, operations: openapiOps, trust: 'detected', notes: oaNotes, note: 'operation surface extracted statically from the spec text; input schemas are raw here and sanitized at the draft boundary; output schemas are NOT analysed in v0' };
+  const openapi_operations = { count: openapiOps.length, operations: openapiOps, trust: 'detected', notes: oaNotes, note: 'operation surface extracted statically from the spec text; input and declared 2xx response schemas are raw here and sanitized at the draft boundary' };
   const harness = tree.filter((t) => /(^|\/)HARNESS\.md$/.test(t.path));
   if (harness.length) cap('cli_harness_method', 'detected', harness.slice(0, 1).map((t) => ev(t.path)), 'harness-generation method document (CLI-Anything style)');
   if (!tree.some((t) => /\.(py|js|mjs|ts|go|rs|java|rb|sh)$/.test(t.path)) ) cap('docs_or_data_only', 'detected', [], 'no source files in tree');

@@ -72,5 +72,5 @@ The full loop, all enforced in code and exercised live:
 - ADR-023's analyze-dispatch waits synchronously (~270s bound) and a retry dispatches another run
   (no idempotency); analysis produces a DRAFT manifest only - validation, trust and execution are unchanged.
 - ADR-024 parses JSON OpenAPI specs only; YAML specs fall back to the generic `api.call` draft with a
-  note, `$ref`-only schemas sanitize to `{type:object}` (the drop is recorded), and output schemas stay
-  generic because responses are not analysed in v0.
+  note, `$ref`-only schemas sanitize to `{type:object}` (the drop is recorded), and output schemas are
+  real only where the spec declares a 2xx JSON response schema (v0.5.1); everything else stays generic.
