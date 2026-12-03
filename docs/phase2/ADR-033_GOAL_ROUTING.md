@@ -86,5 +86,8 @@ it is the same data, in one line, so a UI can show a job without knowing each ca
    URL, the text, the file) is the next layer, and it needs its own decision on where that extraction runs.
 4. **One capability per job.** No chaining or planning across capabilities; `services/gateway/planner.mjs`
    already plans DAGs, and wiring a goal to a plan rather than a single capability is the following step.
-5. **Score is a heuristic**, so it is reported next to every choice rather than hidden. If routing is wrong,
+5. **A correct route can still be refused by the core.** `text.uppercase_eu` needs region `eu` and this build
+   has no runtime profile there, so a goal routed to it comes back `RUNTIME_UNAVAILABLE` with the job id. That
+   is the core's decision about runtimes, not the router's: the surface reports it unchanged.
+6. **Score is a heuristic**, so it is reported next to every choice rather than hidden. If routing is wrong,
    the record says exactly which words matched and by how much.
