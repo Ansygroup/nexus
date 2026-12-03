@@ -213,6 +213,44 @@ test('over a real socket, the request reaches the pinned address while Host carr
   }
 });
 
+test('a refused address moves on to the next validated one, in order', async () => {
+  const pins = [];
+  const r = await fetchUrlText('https://multi.example/post', {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }, { address: '93.184.216.35', family: 4 }],
+    requestImpl: async (url, opts) => {
+      pins.push(opts.pinnedIp);
+      if (opts.pinnedIp === '93.184.216.34') throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
+      return page('<p>second address</p>');
+    },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'second address');
+  assert.equal(r.pinned_ip, '93.184.216.35');
+  assert.equal(r.attempts, 2);
+  assert.deepEqual(pins, ['93.184.216.34', '93.184.216.35'], 'addresses are tried in the order the resolver gave them');
+});
+
+test('every validated address failing is one failure that names what was tried', async () => {
+  const r = await fetchUrlText('https://dead.example/', {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }, { address: '93.184.216.35', family: 4 }],
+    requestImpl: async () => { throw Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }); },
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'FETCH_FAILED');
+  assert.equal(r.attempts, 2);
+  assert.match(r.reason, /93\.184\.216\.34/);
+});
+
+test('an error that is not a connection failure is not retried on another address', async () => {
+  let calls = 0;
+  const r = await fetchUrlText('https://weird.example/', {
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }, { address: '93.184.216.35', family: 4 }],
+    requestImpl: async () => { calls += 1; throw Object.assign(new Error('certificate has expired'), { code: 'CERT_HAS_EXPIRED' }); },
+  });
+  assert.equal(r.ok, false);
+  assert.equal(calls, 1);
+});
+
 test('a URL is found in a task sentence, without trailing punctuation', () => {
   assert.equal(findUrl('summarise https://example.com/post?id=7, please'), 'https://example.com/post?id=7');
   assert.equal(findUrl('see (http://example.com/a).'), 'http://example.com/a');

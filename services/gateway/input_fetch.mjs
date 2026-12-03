@@ -22,6 +22,9 @@ import net from 'node:net';
 export const MAX_BYTES = Number(process.env.NEXUS_FETCH_MAX_BYTES || 2 * 1024 * 1024);
 export const TIMEOUT_MS = Number(process.env.NEXUS_FETCH_TIMEOUT_MS || 8000);
 export const MAX_REDIRECTS = 3;
+// How many validated addresses one hop may try before the fetch gives up. Bounded so a host with many records
+// cannot turn one task into a long sequence of connection attempts.
+export const MAX_ADDRESS_ATTEMPTS = 4;
 export const MAX_TEXT_CHARS = 20_000;
 const ALLOWED_PORTS = new Set(['', '80', '443']);
 const ALLOWED_TYPES = [/^text\/html\b/i, /^text\/plain\b/i, /^text\/markdown\b/i, /^application\/json\b/i, /^application\/xhtml\+xml\b/i];
@@ -163,19 +166,32 @@ export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dn
     const host = current.hostname.replace(/^\[|\]$/g, '');
     const hostCheck = await checkHost(host, lookup);
     if (!hostCheck.ok) return hostCheck;
-    // Pin the first validated address; every other answer was validated too, so any of them is safe to use.
-    const pinnedIp = hostCheck.addresses[0];
-    const family = net.isIPv6(pinnedIp) ? 6 : 4;
-
-    const left = deadline - Date.now();
-    if (left <= 0) return { ok: false, code: 'FETCH_TIMEOUT', reason: `no answer within ${timeoutMs}ms` };
-
-    let res;
-    try {
-      res = await requestImpl(current, { pinnedIp, family, timeoutMs: left, headers: { 'user-agent': 'NexusInputFetch/1.0 (+https://nexus.local)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.1' } });
-    } catch (e) {
-      const code = e?.name === 'TimeoutError' ? 'FETCH_TIMEOUT' : 'FETCH_FAILED';
-      return { ok: false, code, reason: String(e?.message || e).slice(0, 200) };
+    // Every answer was validated, so every one of them is safe to try. Pinning stops a new resolution; it does
+    // not stop trying another address that was checked in the same breath. A refused or unreachable address is
+    // a dead endpoint, not a reason to fail a task whose site is up on its other address.
+    const addresses = hostCheck.addresses.slice(0, MAX_ADDRESS_ATTEMPTS);
+    let res = null;
+    let lastError = null;
+    const tried = [];
+    for (const pinnedIp of addresses) {
+      const family = net.isIPv6(pinnedIp) ? 6 : 4;
+      const left = deadline - Date.now();
+      if (left <= 0) return { ok: false, code: 'FETCH_TIMEOUT', reason: `no answer within ${timeoutMs}ms` };
+      tried.push(pinnedIp);
+      try {
+        res = await requestImpl(current, { pinnedIp, family, timeoutMs: left, headers: { 'user-agent': 'NexusInputFetch/1.0 (+https://nexus.local)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.1' } });
+        break;
+      } catch (e) {
+        lastError = e;
+        // Only a failure to reach that address moves on to the next one; anything else is the answer.
+        const retryable = ['ECONNREFUSED', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN', 'ECONNRESET', 'EPIPE'].includes(e?.code)
+          || e?.name === 'TimeoutError';
+        if (!retryable) break;
+      }
+    }
+    if (!res) {
+      const code = lastError?.name === 'TimeoutError' ? 'FETCH_TIMEOUT' : 'FETCH_FAILED';
+      return { ok: false, code, reason: `${String(lastError?.message || lastError).slice(0, 160)} (tried ${tried.join(', ') || 'no address'})`, attempts: tried.length };
     }
 
     const status = res.status;
@@ -215,7 +231,7 @@ export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dn
     }
 
     const rawBody = Buffer.concat(chunks).toString('utf8');
-    return { ok: true, text: sanitizeText(rawBody, contentType), final_url: current.toString(), content_type: contentType.split(';')[0], bytes: size, hops, pinned_ip: pinnedIp };
+    return { ok: true, text: sanitizeText(rawBody, contentType), final_url: current.toString(), content_type: contentType.split(';')[0], bytes: size, hops, pinned_ip: tried[tried.length - 1], attempts: tried.length };
   }
   return { ok: false, code: 'TOO_MANY_REDIRECTS', reason: `more than ${MAX_REDIRECTS} redirects` };
 }

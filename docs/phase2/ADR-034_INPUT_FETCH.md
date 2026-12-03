@@ -64,7 +64,9 @@ below exercises the same path the platform runs.
   classifier across all ranges above, a hostname resolving private, redirect to metadata refused without a
   second call, a redirect chain followed and counted, body cap enforced while streaming, declared length
   refused before reading, binary type refused, timeout, HTTP error, redirect loop, sanitizer output and cap,
-  URL extraction from a sentence, and the rebinding cases: a resolver that answers public first and loopback
+  URL extraction from a sentence, the address-retry cases (a refused address moves on in order; all addresses
+  failing is one failure that names what was tried; a certificate error is not retried elsewhere), and the
+  rebinding cases: a resolver that answers public first and loopback
   second is consulted **once** and the request goes to the public address; a resolver that answers loopback
   first is refused before any request; each redirect hop is pinned on its own. One test runs a real HTTP server
   on loopback and calls the transport with a pinned address and a name that does not resolve at all: the socket
@@ -79,5 +81,8 @@ below exercises the same path the platform runs.
 3. The field mapping is a heuristic over the capability's schema (a required string field, preferring names
    like `text`, `content`, `body`, `markdown`, `html`, `input`).
 4. No caching and no per-host rate limiting yet; a caller can make the surface fetch the same URL repeatedly.
-5. One pinned address per hop (the first validated one). If that address is down while another validated answer
-   works, the fetch fails rather than retrying the others; a retry across validated addresses is a follow-up.
+5. A hop tries up to four validated addresses, in the order the resolver returned them, and only a failure to
+   reach an address (refused, unreachable, reset, timed out) moves on to the next. Pinning stops a new
+   resolution; it does not stop using another address that was checked in the same breath, so one dead address
+   does not read as "the site is down". Every address tried was validated first, and the record carries how many
+   were tried.
