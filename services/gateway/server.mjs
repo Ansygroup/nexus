@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // NEXUS job surface over HTTP (ADR-032). One job in, one finished result out.
-// Named "job" to stay clear of /v1/jobs in the core (the A2A task lifecycle: quote, authorize, deliver, settle).
-//   POST /v1/jobs            {goal?, capability, input?, timeout_seconds?}  -> one task record
-//   GET  /v1/jobs/{id}       the stored task record (status, result, execution id, trust)
-//   GET  /v1/jobs?limit=N    recent tasks, newest first
+// Named "job" to stay clear of /v1/tasks in the core (the A2A task lifecycle: quote, authorize, deliver, settle).
+//   POST /v1/jobs            {goal?, capability, input?, timeout_seconds?}  -> one job record
+//   GET  /v1/jobs/{id}       the stored job record (status, result, execution id, trust)
+//   GET  /v1/jobs?limit=N    recent jobs, newest first
 //   GET  /v1/health           liveness + which core it talks to
 // Auth: Authorization: Bearer $NEXUS_JOBS_TOKEN (falls back to the root token in local use).
 // The service never runs project code itself: it drives the core's own execution path, so policy, trust
@@ -17,7 +17,7 @@ const ROOT = process.env.NEXUS_ROOT_TOKEN;
 const TOKEN = process.env.NEXUS_JOBS_TOKEN || ROOT;
 const PORT = Number(process.env.NEXUS_JOBS_PORT || 18090);
 const HOST = process.env.NEXUS_JOBS_HOST || '127.0.0.1';
-const ORG_NAME = process.env.NEXUS_JOBS_ORG || `tasks-${Date.now()}`;
+const ORG_NAME = process.env.NEXUS_JOBS_ORG || `jobs-${Date.now()}`;
 const DATA_DIR = process.env.NEXUS_JOBS_DATA_DIR || null;
 if (!ROOT) { console.error('NEXUS_ROOT_TOKEN required'); process.exit(2); }
 
@@ -72,7 +72,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
     if (url.pathname === '/v1/health') {
-      return json(res, 200, { ok: true, core: BASE, org: orgLabel, tasks: jobs.jobs.size });
+      return json(res, 200, { ok: true, core: BASE, org: orgLabel, jobs: jobs.jobs.size });
     }
     const auth = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
     if (!TOKEN || auth !== TOKEN) return json(res, 401, { code: 'UNAUTHORIZED', message: 'Authorization: Bearer <token> required' });
@@ -84,7 +84,7 @@ const server = http.createServer(async (req, res) => {
         capability: body.capability,
         input: body.input ?? {},
         timeout_seconds: body.timeout_seconds,
-        job_id: typeof body.job_id === 'string' ? body.task_id : null,
+        job_id: typeof body.job_id === 'string' ? body.job_id : null,
       });
       if (out.error) return json(res, out.status, out.error);
       // A refusal from the core is answered as a refusal with the core's code; the job row keeps the record.
@@ -94,7 +94,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/v1/jobs' && req.method === 'GET') {
       return json(res, 200, { jobs: jobs.list(Number(url.searchParams.get('limit') || 20)) });
     }
-    const m = url.pathname.match(/^\/v1\/tasks\/([0-9a-fA-F-]{36})$/);
+    const m = url.pathname.match(/^\/v1\/jobs\/([0-9a-fA-F-]{36})$/);
     if (m && req.method === 'GET') {
       const j = jobs.get(m[1]);
       return j ? json(res, 200, j) : json(res, 404, { code: 'JOB_NOT_FOUND', message: 'no task with that id' });
