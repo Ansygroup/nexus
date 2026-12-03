@@ -110,7 +110,7 @@ export class JobService {
     if (!routed.ok) {
       return {
         error: {
-          status: routed.code === 'GOAL_AMBIGUOUS' || routed.code === 'CAPABILITY_NOT_RUNNABLE' ? 409 : 422,
+          status: routed.code === 'GOAL_AMBIGUOUS' ? 409 : 422,
           code: routed.code,
           message: routed.message,
           candidates: routed.candidates,
@@ -118,7 +118,19 @@ export class JobService {
       };
     }
     const full = cat.items.find((c) => c.key === routed.chosen.key);
-    return { cap: full, routing: { source: 'goal', chosen: routed.chosen.key, score: routed.chosen.score, matched_terms: routed.chosen.matched_terms, candidates: routed.candidates } };
+    return {
+      cap: full,
+      routing: {
+        source: 'goal',
+        chosen: routed.chosen.key,
+        score: routed.chosen.score,
+        matched_terms: routed.chosen.matched_terms,
+        evidence_level: routed.chosen.evidence_level,
+        runnable: routed.chosen.runnable,
+        warning: routed.warning ?? null,
+        candidates: routed.candidates,
+      },
+    };
   }
 
   /**

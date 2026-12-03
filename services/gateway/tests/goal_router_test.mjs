@@ -58,11 +58,16 @@ test('an exact tie is answered as a tie', () => {
   assert.ok(r.candidates.every((c) => c.score === r.candidates[0].score));
 });
 
-test('a capability that cannot run here is refused with its evidence level', () => {
+test('a capability below executed evidence is chosen but flagged, not refused', () => {
   const r = routeGoal('extract a thumbnail from a video', catalogue);
-  assert.equal(r.ok, false);
-  assert.equal(r.code, 'CAPABILITY_NOT_RUNNABLE');
-  assert.match(r.message, /tested/);
+  assert.equal(r.ok, true);
+  assert.equal(r.chosen.key, 'video.thumbnail');
+  assert.equal(r.chosen.runnable, false);
+  assert.match(r.warning, /tested/);
+});
+
+test('a runnable choice carries no warning', () => {
+  assert.equal(routeGoal('count the words in this text', catalogue).warning, null);
 });
 
 test('the returned candidates carry the evidence the choice was made on', () => {

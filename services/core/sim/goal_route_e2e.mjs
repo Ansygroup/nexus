@@ -66,6 +66,11 @@ check('the routing is on the record: source, chosen capability, score and matche
   wc.json.routing?.source === 'goal' && wc.json.routing?.chosen === 'text.word_count' && wc.json.routing.score > 0 && wc.json.routing.matched_terms?.length > 0, j(wc));
 check('the job carries a readable one-line summary of the finished result',
   typeof wc.json.summary === 'string' && wc.json.summary.includes('text.word_count') && wc.json.summary.includes('words=3'), j(wc));
+// A freshly analysed fixture is at "claimed", not "executed": routing still runs it (the core decides what
+// runs) and the record says plainly that the result is not evidence-backed.
+check('a choice below executed evidence runs and says so on the record',
+  wc.json.routing?.evidence_level === 'claimed' && wc.json.routing?.runnable === false
+  && typeof wc.json.routing?.warning === 'string' && wc.json.routing.warning.includes('not evidence-backed'), j(wc));
 
 const sha = await api('POST', '/v1/jobs', { goal: 'sha256 digest of the text', input: { text: 'abc' } });
 check('a different goal routes to a different capability',

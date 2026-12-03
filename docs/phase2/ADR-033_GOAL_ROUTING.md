@@ -32,15 +32,27 @@ Routing lives in `services/gateway/goal_router.mjs` as one pure function, `route
 - `score = min(1, hits / (3 × goal words))`, so a capability named by the goal scores 1.0 and one sharing a
   single word scores 0.33. Highest score wins; ties break on key name only for ordering, never for choosing.
 
+### Evidence level: reported, not enforced
+The router does **not** decide what may run. The catalogue's `runnable` flag reports whether a capability has
+`executed` evidence, and the core owns the decision to execute. A choice below `executed` is therefore made
+and flagged, not blocked:
+
+```json
+"routing": { "chosen": "text.word_count", "evidence_level": "claimed", "runnable": false,
+             "warning": "text.word_count is at evidence level \"claimed\", not \"executed\": its result is not evidence-backed" }
+```
+
+This was the first version's mistake, found by the CI E2E: it refused with `409 CAPABILITY_NOT_RUNNABLE` on a
+freshly analysed fixture, because analysis leaves capabilities at `claimed` — and a surface that refuses work
+the core would happily run is a surface that lies about the product. The warning keeps the honesty without
+blocking: the result comes back, and the record says what it is worth.
+
 ### What it refuses, and why that is the feature
 - **`409 GOAL_AMBIGUOUS`** — two or more capabilities score exactly the same. The surface does not coin-toss:
   it returns the tied candidates and the caller names one. Guessing here is how a user gets a hash when they
   asked for a word count.
 - **`422 GOAL_NOT_ROUTABLE`** — nothing in the catalogue shares a word with the goal. The answer lists what
   the catalogue does have. Inventing an execution for an unrelated goal is worse than saying "I can't".
-- **`409 CAPABILITY_NOT_RUNNABLE`** — the best match exists but sits below `executed` evidence, so this build
-  cannot run it. The refusal names the capability and its evidence level and lists what can run instead. This
-  keeps the trust ladder in the answer instead of turning it into a mysterious core error.
 - **`400 BAD_FIELD`** — neither a goal nor a capability. A job with no work named is not a job.
 - **`GOAL_EMPTY`** — a goal made only of stopwords routes nowhere; it is refused rather than matched to
   whatever happens to be first.
@@ -54,13 +66,15 @@ A succeeded job now carries `summary`, built from the result's own fields only (
 it is the same data, in one line, so a UI can show a job without knowing each capability's schema.
 
 ## Evidence
-- `services/gateway/tests/goal_router_test.mjs` — 9 unit tests over the router: tokenization, three goals to
-  three different capabilities, key weight over description weight, miss, empty goal, exact tie, non-runnable
-  refusal, and the evidence each candidate carries.
+- `services/gateway/tests/goal_router_test.mjs` — 10 unit tests over the router: tokenization, three goals to
+  three different capabilities, key weight over description weight, miss, empty goal, exact tie, a
+  below-executed choice flagged rather than refused, no warning on a runnable choice, and the evidence each
+  candidate carries.
 - `services/core/sim/goal_route_e2e.mjs` — against a live core with the word fixture registered: three goals
-  route to three different capabilities with real executions and real results, a tie is 409, a miss is 422,
-  neither field is 400, an explicit capability is honoured with `routing: null`, and the stored record still
-  shows the routing afterwards. Nothing mocked beyond the core's own mock runtime; no project code runs.
+  route to three different capabilities with real executions and real results, the claimed-evidence warning is
+  on the record, a tie is 409, a miss is 422, neither field is 400, an explicit capability is honoured with
+  `routing: null`, and the stored record still shows the routing afterwards. Nothing mocked beyond the core's
+  own mock runtime; no project code runs.
 
 ## Limits (deliberate, for this version)
 1. **Keyword routing, not intent understanding.** A goal that shares no words with the catalogue misses even

@@ -7,6 +7,8 @@
 // answer, and every candidate's score and matched terms are returned so the choice can be checked.
 // What this is not: it does not understand intent beyond shared words, it does not read input schemas to
 // build input, and it will not guess between two equally good candidates. A tie is answered as a tie.
+// It does not decide what may run: a capability's evidence level is reported on the choice, and the core
+// still owns the decision to execute.
 const STOPWORDS = new Set([
   'a', 'an', 'the', 'this', 'that', 'these', 'those', 'of', 'for', 'to', 'in', 'on', 'at', 'by', 'with',
   'me', 'my', 'i', 'you', 'your', 'it', 'its', 'is', 'are', 'be', 'do', 'does', 'can', 'could', 'would',
@@ -86,14 +88,11 @@ export function routeGoal(goal, capabilities) {
       candidates: all.filter((c) => Math.abs(c.score - top.score) < 1e-9),
     };
   }
-  if (!top.runnable) {
-    // Never send an execution the catalogue already says cannot run here; say what is missing instead.
-    return {
-      ok: false,
-      code: 'CAPABILITY_NOT_RUNNABLE',
-      message: `${top.key} matches the goal but is at evidence level "${top.evidence_level}" and cannot run in this build`,
-      candidates: all.filter((c) => c.runnable).slice(0, 10).concat([top]),
-    };
-  }
-  return { ok: true, chosen: top, candidates: named };
+  // Evidence level is reported, not used to block: the catalogue's `runnable` flag says whether a capability
+  // has executed evidence, and the core — not the router — decides what it will run. A claimed capability that
+  // runs on the mock runtime must not be presented as evidence-backed, so the choice carries the warning.
+  const warning = top.runnable
+    ? null
+    : `${top.key} is at evidence level "${top.evidence_level}", not "executed": its result is not evidence-backed`;
+  return { ok: true, chosen: top, candidates: named, warning };
 }
