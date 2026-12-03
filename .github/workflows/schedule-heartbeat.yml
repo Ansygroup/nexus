@@ -1,0 +1,25 @@
+name: schedule-heartbeat
+# Diagnostic control, not a feature. GitHub's scheduler produced zero schedule-triggered runs for the
+# scout cron after it landed on main (2026-12-02 07:21 UTC), including the 04:23 UTC slot on 2026-12-03
+# and the 6 hours after it. A plain heartbeat schedule in the same repo tells us whether scheduled events
+# fire here at all, which separates "the scheduler is not firing this repo" from "something about
+# scout.yml stops it". Remove this workflow once the cause is known and recorded in ADR-030.
+run-name: heartbeat ${{ github.event.schedule || 'manual' }}
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: schedule-heartbeat
+jobs:
+  beat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: record the firing time and the event that triggered it
+        run: |
+          echo "HEARTBEAT_UTC $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "HEARTBEAT_EVENT ${{ github.event_name }}"
+          echo "HEARTBEAT_SCHEDULE ${{ github.event.schedule }}"
