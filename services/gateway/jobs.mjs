@@ -1,36 +1,38 @@
-// NEXUS task surface (ADR-032): "task in, finished result out".
-// A task is a named unit of work: a capability the caller wants run plus its input. The service resolves
+// NEXUS job surface (ADR-032): one job in, one finished result out.
+// Named "job", not "task": /v1/tasks in the core is the A2A task lifecycle (quote, authorize, deliver,
+// settle), a different thing. A job is one capability run with a finished result.
+// A job is a named unit of work: a capability the caller wants run plus its input. The service resolves
 // the capability in the live catalogue, runs it through the core's execution path (same policy, same
 // trust checks, same evidence trail as any other execution) and hands back one finished record with the
 // result and a terminal status. Nothing here executes project code itself, and nothing is mocked: when the
-// core cannot run a capability the task fails with the core's own code and message.
+// core cannot run a capability the job fails with the core's own code and message.
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
 
-export class TaskService {
+export class JobService {
   /**
    * @param {object} opts
    * @param {string} opts.base        core base URL, e.g. http://127.0.0.1:18080
    * @param {string} opts.orgToken    org dev token used for catalogue + execution calls
-   * @param {string} [opts.dataDir]   when set, finished tasks are written to tasks.json here
-   * @param {number} [opts.waitMs]    bounded wait for a task to finish (default 60s)
+   * @param {string} [opts.dataDir]   when set, job records are written to jobs.json here
+   * @param {number} [opts.waitMs]    bounded wait for a job to finish (default 60s)
    */
   constructor({ base, orgToken, dataDir = null, waitMs = 60_000, pollMs = 500 }) {
-    if (!base || !orgToken) throw new Error('TaskService needs base and orgToken');
+    if (!base || !orgToken) throw new Error('JobService needs base and orgToken');
     this.base = base.replace(/\/$/, '');
     this.orgToken = orgToken;
     this.waitMs = waitMs;
     this.pollMs = pollMs;
-    this.tasks = new Map();
+    this.jobs = new Map();
     this.dataDir = dataDir;
     if (dataDir) {
       fs.mkdirSync(dataDir, { recursive: true });
-      const file = path.join(dataDir, 'tasks.json');
+      const file = path.join(dataDir, 'jobs.json');
       if (fs.existsSync(file)) {
-        for (const t of JSON.parse(fs.readFileSync(file, 'utf8'))) this.tasks.set(t.task_id, t);
+        for (const j of JSON.parse(fs.readFileSync(file, 'utf8'))) this.jobs.set(j.job_id, j);
       }
     }
   }
@@ -49,15 +51,15 @@ export class TaskService {
 
   #save() {
     if (!this.dataDir) return;
-    fs.writeFileSync(path.join(this.dataDir, 'tasks.json'), JSON.stringify([...this.tasks.values()], null, 2));
+    fs.writeFileSync(path.join(this.dataDir, 'jobs.json'), JSON.stringify([...this.jobs.values()], null, 2));
   }
 
-  get(taskId) {
-    return this.tasks.get(taskId) || null;
+  get(jobId) {
+    return this.jobs.get(jobId) || null;
   }
 
   list(limit = 20) {
-    return [...this.tasks.values()].slice(-Math.min(Math.max(limit, 1), 100)).reverse();
+    return [...this.jobs.values()].slice(-Math.min(Math.max(limit, 1), 100)).reverse();
   }
 
   /** Resolve a capability by key (preferred) or id, in the caller's own catalogue. */
@@ -77,20 +79,20 @@ export class TaskService {
   }
 
   /**
-   * Run one task to a terminal state, bounded by waitMs.
-   * Returns { status, task } where status is the HTTP status the surface should answer with.
+   * Run one job to a terminal state, bounded by waitMs.
+   * Returns { status, job, refusal? } where status is the HTTP status the surface should answer with.
    */
-  async run({ goal = null, capability, input = {}, timeout_seconds, task_id: taskId = null, idempotency_key = null }) {
+  async run({ goal = null, capability, input = {}, timeout_seconds, job_id: jobId = null, idempotency_key = null }) {
     const resolved = await this.resolve(capability);
     if (resolved.error) return { status: resolved.error.status, error: resolved.error };
 
     const cap = resolved.cap;
-    const id = taskId || randomUUID();
-    const existing = this.tasks.get(id);
-    if (existing) return { status: 200, task: existing };
+    const id = jobId || randomUUID();
+    const existing = this.jobs.get(id);
+    if (existing) return { status: 200, job: existing };
 
-    const task = {
-      task_id: id,
+    const job = {
+      job_id: id,
       goal,
       capability: { id: cap.id, key: cap.key, version: cap.version ?? null, commit_sha: cap.commit_sha ?? null, trust: cap.evidence_level ?? cap.trust_level ?? null },
       status: 'running',
@@ -101,53 +103,54 @@ export class TaskService {
       result: null,
       error: null,
     };
-    this.tasks.set(id, task);
+    this.jobs.set(id, job);
 
-    // One idempotency key per task: a retry of the same task can never run the work twice.
-    const key = idempotency_key || `task-${id}`;
+    // One idempotency key per job: a retry of the same job can never run the work twice.
+    const key = idempotency_key || `job-${id}`;
     const body = { input, ...(timeout_seconds ? { timeout_seconds } : {}) };
     const created = await this.#call('POST', `/v1/capabilities/${cap.id}/executions`, body, { 'idempotency-key': key });
     if (created.status !== 201 && created.status !== 200) {
-      task.status = 'failed';
-      task.finished_at = new Date().toISOString();
-      task.error = created.json?.code ? { code: created.json.code, message: created.json.message || created.text.slice(0, 400) } : { code: 'EXECUTION_REFUSED', message: created.text.slice(0, 400) };
+      job.status = 'failed';
+      job.finished_at = new Date().toISOString();
+      job.error = created.json?.code ? { code: created.json.code, message: created.json.message || created.text.slice(0, 400) } : { code: 'EXECUTION_REFUSED', message: created.text.slice(0, 400) };
       this.#save();
-      return { status: created.status, task };
+      // A refusal is answered as a refusal, and the job row keeps the record for the audit trail.
+      return { status: created.status, job, refusal: job.error };
     }
 
-    task.execution_id = created.json.execution_id;
-    task.status = created.json.status || 'queued';
-    task.runtime = created.json.runtime ?? null;
+    job.execution_id = created.json.execution_id;
+    job.status = created.json.status || 'queued';
+    job.runtime = created.json.runtime ?? null;
 
     const deadline = Date.now() + this.waitMs;
     let last = created.json;
-    while (!TERMINAL.has(task.status) && Date.now() < deadline) {
+    while (!TERMINAL.has(job.status) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, this.pollMs));
-      const got = await this.#call('GET', `/v1/executions/${task.execution_id}`);
+      const got = await this.#call('GET', `/v1/executions/${job.execution_id}`);
       if (got.status !== 200) {
-        task.status = 'failed';
-        task.error = { code: 'EXECUTION_READ_FAILED', message: got.text.slice(0, 400) };
+        job.status = 'failed';
+        job.error = { code: 'EXECUTION_READ_FAILED', message: got.text.slice(0, 400) };
         break;
       }
       last = got.json;
-      task.status = last.status;
-      task.runtime = last.runtime ?? task.runtime;
+      job.status = last.status;
+      job.runtime = last.runtime ?? job.runtime;
     }
 
-    if (!TERMINAL.has(task.status)) {
-      // Honest timeout: the task is still running at the core; report it, do not pretend it finished.
-      task.finished_at = null;
+    if (!TERMINAL.has(job.status)) {
+      // Honest timeout: the job is still running at the core; report it, do not pretend it finished.
+      job.finished_at = null;
       this.#save();
-      return { status: 202, task };
+      return { status: 202, job };
     }
 
-    task.finished_at = new Date().toISOString();
-    if (task.status === 'succeeded') {
-      task.result = last.result ?? null;
+    job.finished_at = new Date().toISOString();
+    if (job.status === 'succeeded') {
+      job.result = last.result ?? null;
     } else {
-      task.error = last.error ? { code: last.error.code || 'EXECUTION_FAILED', message: last.error.message || JSON.stringify(last.error).slice(0, 400) } : { code: 'EXECUTION_FAILED', message: `execution ended ${task.status}` };
+      job.error = last.error ? { code: last.error.code || 'EXECUTION_FAILED', message: last.error.message || JSON.stringify(last.error).slice(0, 400) } : { code: 'EXECUTION_FAILED', message: `execution ended ${job.status}` };
     }
     this.#save();
-    return { status: task.status === 'succeeded' ? 201 : 200, task };
+    return { status: job.status === 'succeeded' ? 201 : 200, job };
   }
 }
