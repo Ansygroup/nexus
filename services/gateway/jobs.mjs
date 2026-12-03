@@ -7,10 +7,25 @@
 // result and a terminal status. Nothing here executes project code itself, and nothing is mocked: when the
 // core cannot run a capability the job fails with the core's own code and message.
 import { randomUUID } from 'node:crypto';
+import { routeGoal } from './goal_router.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
+
+// One line a person can read out of a finished result. Derived only from the result itself: scalars are
+// shown as key=value, arrays as key[n]; nothing is invented and nothing is rounded into a claim.
+export function summarize(capabilityKey, result) {
+  if (!result || typeof result !== 'object') return `${capabilityKey} finished with no result body`;
+  const parts = [];
+  for (const [k, v] of Object.entries(result)) {
+    if (parts.length >= 6) break;
+    if (typeof v === 'string') parts.push(`${k}=${v.length > 60 ? `${v.slice(0, 57)}...` : v}`);
+    else if (typeof v === 'number' || typeof v === 'boolean') parts.push(`${k}=${v}`);
+    else if (Array.isArray(v)) parts.push(`${k}[${v.length}]`);
+  }
+  return parts.length ? `${capabilityKey} finished: ${parts.join(', ')}` : `${capabilityKey} finished with an empty result`;
+}
 
 export class JobService {
   /**
@@ -78,12 +93,57 @@ export class JobService {
     return { error: { status: 404, code: 'CAPABILITY_NOT_FOUND', message: `no capability "${capability}" in this catalogue` } };
   }
 
+  /** The catalogue this org can see: what a goal is routed against. */
+  async catalogue() {
+    const r = await this.#call('GET', '/v1/capabilities');
+    if (r.status !== 200 || !Array.isArray(r.json?.items)) {
+      return { error: { status: 502, code: 'CATALOGUE_UNAVAILABLE', message: r.text.slice(0, 300) || `catalogue read failed (${r.status})` } };
+    }
+    return { items: r.json.items };
+  }
+
+  /** Route a goal to one capability in the live catalogue; a tie or a miss is answered as such. */
+  async route(goal) {
+    const cat = await this.catalogue();
+    if (cat.error) return { error: cat.error };
+    const routed = routeGoal(goal, cat.items);
+    if (!routed.ok) {
+      return {
+        error: {
+          status: routed.code === 'GOAL_AMBIGUOUS' ? 409 : 422,
+          code: routed.code,
+          message: routed.message,
+          candidates: routed.candidates,
+        },
+      };
+    }
+    const full = cat.items.find((c) => c.key === routed.chosen.key);
+    return {
+      cap: full,
+      routing: {
+        source: 'goal',
+        chosen: routed.chosen.key,
+        score: routed.chosen.score,
+        matched_terms: routed.chosen.matched_terms,
+        evidence_level: routed.chosen.evidence_level,
+        runnable: routed.chosen.runnable,
+        warning: routed.warning ?? null,
+        candidates: routed.candidates,
+      },
+    };
+  }
+
   /**
    * Run one job to a terminal state, bounded by waitMs.
    * Returns { status, job, refusal? } where status is the HTTP status the surface should answer with.
    */
   async run({ goal = null, capability, input = {}, timeout_seconds, job_id: jobId = null, idempotency_key = null }) {
-    const resolved = await this.resolve(capability);
+    // A task in: either the caller names a capability, or the surface routes the goal to one.
+    const explicit = typeof capability === 'string' && capability.trim();
+    if (!explicit && !(typeof goal === 'string' && goal.trim())) {
+      return { status: 400, error: { code: 'BAD_FIELD', message: 'one of `capability` or `goal` is required' } };
+    }
+    const resolved = explicit ? await this.resolve(capability) : await this.route(goal);
     if (resolved.error) return { status: resolved.error.status, error: resolved.error };
 
     const cap = resolved.cap;
@@ -96,6 +156,8 @@ export class JobService {
       goal,
       capability: { id: cap.id, key: cap.key, version: cap.version ?? null, commit_sha: cap.commit_sha ?? null, trust: cap.evidence_level ?? cap.trust_level ?? null },
       status: 'running',
+      // How the capability was chosen: null when the caller named it, otherwise the goal routing evidence.
+      routing: resolved.routing ?? null,
       created_at: new Date().toISOString(),
       finished_at: null,
       execution_id: null,
@@ -147,6 +209,8 @@ export class JobService {
     job.finished_at = new Date().toISOString();
     if (job.status === 'succeeded') {
       job.result = last.result ?? null;
+      // A finished result a person can read: the named capability plus the result's own scalar fields.
+      job.summary = summarize(job.capability.key, job.result);
     } else {
       job.error = last.error ? { code: last.error.code || 'EXECUTION_FAILED', message: last.error.message || JSON.stringify(last.error).slice(0, 400) } : { code: 'EXECUTION_FAILED', message: `execution ended ${job.status}` };
     }

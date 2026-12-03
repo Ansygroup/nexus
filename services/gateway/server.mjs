@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // NEXUS job surface over HTTP (ADR-032). One job in, one finished result out.
 // Named "job" to stay clear of /v1/tasks in the core (the A2A task lifecycle: quote, authorize, deliver, settle).
-//   POST /v1/jobs            {goal?, capability, input?, timeout_seconds?}  -> one job record
+//   POST /v1/jobs            {goal | capability, input?, timeout_seconds?}  -> one job record
+//                            `capability` names the work; without it the `goal` is routed to a capability.
 //   GET  /v1/jobs/{id}       the stored job record (status, result, execution id, trust)
 //   GET  /v1/jobs?limit=N    recent jobs, newest first
 //   GET  /v1/health           liveness + which core it talks to
@@ -87,9 +88,11 @@ const server = http.createServer(async (req, res) => {
         timeout_seconds: body.timeout_seconds,
         job_id: typeof body.job_id === 'string' ? body.job_id : null,
       });
-      if (out.error) return json(res, out.status, out.error);
+      if (out.error) return json(res, out.status, { ...out.error, job_id: out.job?.job_id ?? null });
       // A refusal from the core is answered as a refusal with the core's code; the job row keeps the record.
-      if (out.refusal) return json(res, out.status, { ...out.refusal, job_id: out.job?.job_id });
+      // A refusal still answers the question "what did you do with my task?": the job id and, when the goal
+      // was routed, how it was routed, come back with the core's own code.
+      if (out.refusal) return json(res, out.status, { ...out.refusal, job_id: out.job?.job_id ?? null, routing: out.job?.routing ?? null });
       return json(res, out.status, out.job);
     }
     if (url.pathname === '/v1/jobs' && req.method === 'GET') {
