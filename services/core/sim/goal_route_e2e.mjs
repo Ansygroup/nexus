@@ -100,6 +100,14 @@ const explicit = await api('POST', '/v1/jobs', { goal: 'hash this text', capabil
 check('a named capability is used as named, and the record shows no routing',
   explicit.status === 201 && explicit.json.capability?.key === 'text.word_count' && explicit.json.routing === null, j(explicit));
 
+// --- a task that carries a link: the input gate is wired into the surface, and a metadata address never leaves
+const meta = await api('POST', '/v1/jobs', { capability: 'text.word_count', goal: 'count the words at http://169.254.169.254/latest/meta-data/', input: {} });
+check('a task pointing at the cloud metadata address is refused before any fetch',
+  meta.status === 422 && meta.json?.code === 'ADDRESS_BLOCKED', j(meta));
+const loop = await api('POST', '/v1/jobs', { capability: 'text.word_count', goal: 'count the words at http://127.0.0.1:8080/admin', input: {} });
+check('a task pointing at loopback on another port is refused',
+  loop.status === 422 && ['URL_PORT_BLOCKED', 'ADDRESS_BLOCKED', 'HOST_BLOCKED'].includes(loop.json?.code), j(loop));
+
 // --- the evidence survives the request
 const stored = await api('GET', `/v1/jobs/${wc.json.job_id}`);
 check('the stored record still shows how the capability was chosen',

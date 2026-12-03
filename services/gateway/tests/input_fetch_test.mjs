@@ -1,0 +1,158 @@
+// Unit tests for the input fetch gate (ADR-034). No network: the resolver and the fetch are injected, so every
+// refusal path is exercised for real instead of being asserted about.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkUrl, checkHost, fetchUrlText, findUrl, isBlockedAddress, sanitizeText, MAX_TEXT_CHARS } from '../input_fetch.mjs';
+
+const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
+const privateLookup = async () => [{ address: '10.0.0.7', family: 4 }];
+
+const htmlResponse = (body, { status = 200, headers = {} } = {}) => ({
+  status,
+  ok: status >= 200 && status < 300,
+  headers: new Map(Object.entries({ 'content-type': 'text/html; charset=utf-8', ...headers })),
+  body: (async function* () { yield Buffer.from(body); })(),
+});
+
+test('only http and https, only ports 80 and 443', () => {
+  assert.equal(checkUrl('https://example.com/post').ok, true);
+  assert.equal(checkUrl('http://example.com:443/x').ok, true);
+  assert.equal(checkUrl('file:///etc/passwd').code, 'URL_SCHEME_BLOCKED');
+  assert.equal(checkUrl('ftp://example.com/x').code, 'URL_SCHEME_BLOCKED');
+  assert.equal(checkUrl('gopher://example.com/').code, 'URL_SCHEME_BLOCKED');
+  assert.equal(checkUrl('http://example.com:8080/x').code, 'URL_PORT_BLOCKED');
+  assert.equal(checkUrl('https://user:pw@example.com/').code, 'URL_CREDENTIALS_BLOCKED');
+  assert.equal(checkUrl('not a url').code, 'URL_INVALID');
+});
+
+test('loopback, private, metadata and reserved addresses are refused as literals', () => {
+  for (const url of [
+    'http://127.0.0.1/', 'http://127.1.2.3/', 'http://10.0.0.1/', 'http://172.16.4.2/', 'http://192.168.1.1/',
+    'http://169.254.169.254/latest/meta-data/', 'http://100.64.0.1/', 'http://0.0.0.0/', 'http://[::1]/',
+    'http://[fd00::1]/', 'http://[fe80::1]/', 'http://localhost/', 'http://app.localhost/', 'http://printer.local/',
+    'http://service.internal/',
+  ]) {
+    const r = checkUrl(url);
+    assert.equal(r.ok, false, `${url} must be refused`);
+    assert.ok(['ADDRESS_BLOCKED', 'HOST_BLOCKED'].includes(r.code), `${url} -> ${r.code}`);
+  }
+  assert.equal(checkUrl('https://93.184.216.34/').ok, true);
+});
+
+test('the address classifier covers the ranges that matter', () => {
+  for (const ip of ['0.0.0.0', '10.1.2.3', '127.0.0.1', '169.254.169.254', '172.20.0.1', '192.168.0.1', '100.100.1.1', '224.0.0.1', '255.255.255.255', '::1', '::', 'fc00::1', 'fe80::2', '::ffff:192.168.0.1']) {
+    assert.equal(isBlockedAddress(ip), true, `${ip} must be blocked`);
+  }
+  for (const ip of ['8.8.8.8', '93.184.216.34', '2606:4700:4700::1111']) {
+    assert.equal(isBlockedAddress(ip), false, `${ip} must be allowed`);
+  }
+});
+
+test('a hostname resolving to a private address is refused before any request', async () => {
+  const r = await checkHost('internal.example.com', privateLookup);
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'ADDRESS_BLOCKED');
+  const ok = await checkHost('example.com', publicLookup);
+  assert.equal(ok.ok, true);
+  const dead = await checkHost('nope.example', async () => { throw Object.assign(new Error('nx'), { code: 'ENOTFOUND' }); });
+  assert.equal(dead.code, 'HOST_UNRESOLVED');
+});
+
+test('a fetched page is reduced to text, with scripts and markup gone', async () => {
+  const body = '<html><head><style>body{color:red}</style><script>alert(1)</script></head><body><h1>Hello</h1><p>World &amp; friends</p></body></html>';
+  const r = await fetchUrlText('https://example.com/post', { lookup: publicLookup, fetchImpl: async () => htmlResponse(body) });
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'Hello World & friends');
+  assert.equal(r.content_type, 'text/html');
+  assert.equal(r.hops, 0);
+});
+
+test('a redirect to a private address is refused, not followed', async () => {
+  let calls = 0;
+  const r = await fetchUrlText('https://example.com/go', {
+    lookup: publicLookup,
+    fetchImpl: async () => {
+      calls += 1;
+      return { status: 302, ok: false, headers: new Map([['location', 'http://169.254.169.254/latest/meta-data/']]), body: null };
+    },
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'ADDRESS_BLOCKED');
+  assert.equal(calls, 1);
+});
+
+test('a redirect chain is followed by hand and counted', async () => {
+  const pages = ['https://example.com/a', 'https://example.com/b', 'https://example.com/c'];
+  const r = await fetchUrlText(pages[0], {
+    lookup: publicLookup,
+    fetchImpl: async (url) => (url.endsWith('/a')
+      ? { status: 301, ok: false, headers: new Map([['location', '/b']]), body: null }
+      : htmlResponse('<p>done</p>')),
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'done');
+  assert.equal(r.hops, 1);
+  assert.equal(r.final_url, 'https://example.com/b');
+});
+
+test('a body over the cap is refused, not silently truncated', async () => {
+  const big = 'x'.repeat(5000);
+  const r = await fetchUrlText('https://example.com/big', { lookup: publicLookup, maxBytes: 1000, fetchImpl: async () => htmlResponse(big) });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'BODY_TOO_LARGE');
+});
+
+test('a declared oversized body is refused before reading it', async () => {
+  const r = await fetchUrlText('https://example.com/big', {
+    lookup: publicLookup,
+    fetchImpl: async () => htmlResponse('small', { headers: { 'content-length': '999999999' } }),
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'BODY_TOO_LARGE');
+});
+
+test('a binary content type is refused', async () => {
+  const r = await fetchUrlText('https://example.com/file.zip', {
+    lookup: publicLookup,
+    fetchImpl: async () => ({ status: 200, ok: true, headers: new Map([['content-type', 'application/zip']]), body: (async function* () { yield Buffer.from('PK'); })() }),
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'CONTENT_TYPE_BLOCKED');
+});
+
+test('a timeout is reported as a timeout', async () => {
+  const r = await fetchUrlText('https://example.com/slow', {
+    lookup: publicLookup,
+    fetchImpl: async () => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); },
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'FETCH_TIMEOUT');
+});
+
+test('an HTTP error status is reported with the status', async () => {
+  const r = await fetchUrlText('https://example.com/gone', { lookup: publicLookup, fetchImpl: async () => htmlResponse('nope', { status: 404 }) });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'FETCH_HTTP_ERROR');
+  assert.match(r.reason, /404/);
+});
+
+test('too many redirects is a refusal', async () => {
+  const r = await fetchUrlText('https://example.com/loop', {
+    lookup: publicLookup,
+    fetchImpl: async () => ({ status: 302, ok: false, headers: new Map([['location', 'https://example.com/loop']]), body: null }),
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'TOO_MANY_REDIRECTS');
+});
+
+test('sanitized text is capped and control characters are gone', () => {
+  const out = sanitizeText(`a\u0000b\u0007c ${'word '.repeat(9000)}`, 'text/plain');
+  assert.ok(out.length <= MAX_TEXT_CHARS + 1);
+  assert.ok(!/[\u0000-\u0008]/.test(out));
+});
+
+test('a URL is found in a task sentence, without trailing punctuation', () => {
+  assert.equal(findUrl('summarise https://example.com/post?id=7, please'), 'https://example.com/post?id=7');
+  assert.equal(findUrl('see (http://example.com/a).'), 'http://example.com/a');
+  assert.equal(findUrl('no link here'), null);
+});
