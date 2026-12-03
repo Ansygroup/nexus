@@ -442,11 +442,25 @@ pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, 
     }
     let run_url = res.usage["run_url"].as_str().unwrap_or_default().to_string();
     match res.status {
-        RunStatus::Succeeded => Ok(reply(StatusCode::OK, json!({
-            "project_id": id, "provider_execution_id": pid, "run_url": run_url,
-            "draft_manifest": res.output.unwrap_or(Value::Null),
-            "note": "DRAFT from the static analyzer (no install/build/run of the target). Nothing was stored and no trust moved: submit it as `manifest` to POST /v1/projects/{id}/analyze for the existing validation.",
-        }))),
+        RunStatus::Succeeded => {
+            let out = res.output.unwrap_or(Value::Null);
+            // ADR-023 addendum: the analyzer's "nothing callable to wrap" verdict is an OUTCOME, not a crash.
+            // It arrives as a green run carrying {no_manifest:true, reason}; report the verdict so the daily
+            // list can say why a candidate produced no card instead of showing ANALYSIS_RUN_FAILED.
+            if let Some(reason) = no_manifest_reason(&out) {
+                return Ok(reply(StatusCode::OK, json!({
+                    "project_id": id, "provider_execution_id": pid, "run_url": run_url,
+                    "draft_manifest": Value::Null,
+                    "verdict": { "kind": "no_manifest", "reason": reason },
+                    "note": "the static analyzer found nothing callable to wrap (see verdict.reason). Nothing was stored, no trust moved, and there is no draft manifest to submit.",
+                })));
+            }
+            Ok(reply(StatusCode::OK, json!({
+                "project_id": id, "provider_execution_id": pid, "run_url": run_url,
+                "draft_manifest": out,
+                "note": "DRAFT from the static analyzer (no install/build/run of the target). Nothing was stored and no trust moved: submit it as `manifest` to POST /v1/projects/{id}/analyze for the existing validation.",
+            })))
+        }
         RunStatus::Failed => Err(ApiError::new(StatusCode::BAD_GATEWAY, "ANALYSIS_RUN_FAILED", format!("analysis run failed: {} ({})", res.error.unwrap_or(Value::Null), run_url))),
         _ => Err(ApiError::new(StatusCode::GATEWAY_TIMEOUT, "ANALYSIS_TIMEOUT", format!("analysis run did not finish within the wait window ({})", run_url))),
     }
@@ -541,4 +555,46 @@ pub async fn github_webhook(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Respo
     }
     tx.commit().await?;
     Ok(reply(StatusCode::ACCEPTED, json!({"received": true, "matched_projects": rows.len()})))
+}
+
+/// ADR-023 addendum: a legitimate "no wrappable entry point" verdict from the analyzer carries
+/// `no_manifest: true` plus a human reason. Returns the reason so the caller reports a verdict
+/// instead of a failure; `None` means the payload is a normal draft manifest (or anything else).
+fn no_manifest_reason(out: &Value) -> Option<String> {
+    if out.get("no_manifest").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    Some(
+        out.get("reason")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("no wrappable entry point detected")
+            .to_string(),
+    )
+}
+
+#[cfg(test)]
+mod no_manifest_tests {
+    use super::no_manifest_reason;
+    use serde_json::{json, Value};
+
+    #[test]
+    fn a_verdict_is_an_outcome_not_a_failure() {
+        assert_eq!(
+            no_manifest_reason(&json!({"no_manifest": true, "reason": "not_wrappable: GUI toolkit dependency"})).as_deref(),
+            Some("not_wrappable: GUI toolkit dependency")
+        );
+        assert_eq!(
+            no_manifest_reason(&json!({"no_manifest": true})).as_deref(),
+            Some("no wrappable entry point detected")
+        );
+        assert_eq!(no_manifest_reason(&json!({"no_manifest": true, "reason": ""})).as_deref(), Some("no wrappable entry point detected"));
+    }
+
+    #[test]
+    fn a_draft_manifest_is_not_a_verdict() {
+        assert_eq!(no_manifest_reason(&json!({"manifest_version": "1", "capabilities": []})), None);
+        assert_eq!(no_manifest_reason(&json!({"no_manifest": false, "reason": "x"})), None);
+        assert_eq!(no_manifest_reason(&Value::Null), None);
+    }
 }

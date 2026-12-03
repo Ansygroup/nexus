@@ -53,3 +53,14 @@ the ADR-022 dispatch machinery the core already trusts.
 - "Project in, callable draft capabilities out" without human manifest writing, with the trust
   ladder untouched: detected stays unrunnable until signed executed evidence exists.
 - Analysis runs cost public-repo Actions minutes only.
+
+## Addendum (v0.5.2): a "nothing callable" verdict is an outcome, not a crash
+The analyzer already declined to draft a manifest for `not_wrappable`, `skill_only` and "no wrappable
+entry point" reports, but the dispatch workflow treated every missing manifest as an analyzer failure.
+A correct verdict therefore turned the run red and the core reported `ANALYSIS_RUN_FAILED` (observed on
+`kemalai/FreeCrawl-SEO-Tool`, 2026-12-03: `not_wrappable: GUI toolkit dependency`).
+Now the draft carries `no_manifest: true` with its human reason, the workflow closes the run green and
+emits `{no_manifest:true, reason}` between the result markers, and the core answers with
+`verdict: {kind:"no_manifest", reason}` and `draft_manifest: null`. The scout list prints the verdict
+instead of an error. Nothing else moves: no manifest is stored, no trust level changes, and a genuine
+analyzer crash (no draft file, or no marker) still fails the run.

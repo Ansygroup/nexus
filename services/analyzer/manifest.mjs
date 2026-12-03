@@ -29,7 +29,10 @@ const IO_BY_KIND = {
 export function draftManifest(r) {
   const sug = r.wrapper_suggestion || { kind: 'none' };
   const sidecar = { source_report: { full_name: r.project.full_name, commit_sha: r.project.commit_sha, report_version: r.report_version }, wrapper_suggestion: sug, setup: { steps: (r.ci_commands || []).map((c) => ({ command: c.command, from: c.source.path, run_policy: 'isolated_sandbox_only' })) }, io: { input_mode: 'unknown', output_mode: 'unknown', output_path: null }, notes: [] };
-  if (sug.kind === 'not_wrappable' || sug.kind === 'none' || sug.kind === 'skill_only') return { manifest: null, sidecar, reason: sug.kind === 'not_wrappable' ? 'not_wrappable: ' + sug.reasons.join('; ') : sug.kind === 'skill_only' ? 'skill_only: claimed card, no callable capability' : 'no wrappable entry point detected' };
+  // ADR-023 addendum: a "nothing callable here" verdict is an OUTCOME, not an analyzer crash. It is marked
+  // explicitly (no_manifest) so the dispatch workflow can close the run green and the core can report a
+  // verdict instead of ANALYSIS_RUN_FAILED. A real crash still produces no draft file at all and stays red.
+  if (sug.kind === 'not_wrappable' || sug.kind === 'none' || sug.kind === 'skill_only') return { manifest: null, no_manifest: true, sidecar, reason: sug.kind === 'not_wrappable' ? 'not_wrappable: ' + sug.reasons.join('; ') : sug.kind === 'skill_only' ? 'skill_only: claimed card, no callable capability' : 'no wrappable entry point detected' };
   const slug = r.project.full_name.split('/')[1].toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'project';
   const caps = [];
   // ADR-024: when the analyzer extracted operations from a JSON OpenAPI spec, each operation becomes its own

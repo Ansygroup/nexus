@@ -46,7 +46,13 @@ for (const c of candidates) {
     cards.push({ ...c, error: `analysis: ${String(r.text).slice(0, 160)}` });
     break;
   }
-  if (out) cards.push({ ...c, pinned_sha: sha, capabilities: (out.draft_manifest?.capabilities || []).map((x) => x.key), run_url: out.run_url });
+  if (out) {
+    // ADR-023 addendum: a marked "nothing callable" verdict is reported as a verdict, never as an error.
+    const verdict = out.verdict?.kind === 'no_manifest' ? String(out.verdict.reason || 'no wrappable entry point detected') : null;
+    cards.push(verdict
+      ? { ...c, pinned_sha: sha, run_url: out.run_url, verdict }
+      : { ...c, pinned_sha: sha, capabilities: (out.draft_manifest?.capabilities || []).map((x) => x.key), run_url: out.run_url });
+  }
 }
 
 console.log('SCOUT_RESULT ' + JSON.stringify({ topic, candidates: cards }));
@@ -55,5 +61,6 @@ console.log(`موضوع اليوم: ${topic}`);
 cards.forEach((c, i) => {
   console.log(`${i + 1}) ${c.full_name} — نجوم: ${c.stars} — ترخيص: ${c.license}`);
   if (c.error) console.log(`   تعذّر: ${c.error}`);
+  else if (c.verdict) console.log(`   حكم المحلل: لا شيء قابل للتغليف — ${c.verdict} — نسخة مثبتة ${String(c.pinned_sha).slice(0, 8)} — لم تُنشأ بطاقة، ولا تحليل ثانٍ مطلوب.`);
   else console.log(`   مسودة وكيل: [${(c.capabilities || []).join(', ') || 'لا قدرات'}] — نسخة مثبتة ${String(c.pinned_sha).slice(0, 8)} — تحليل ساكن فقط، التشغيل بموافقة المالك.`);
 });

@@ -65,7 +65,18 @@ jobs:
             const fs = require("fs");
             const base = `${process.env.REPO_OWNER}_${process.env.REPO_NAME}`;
             const d = JSON.parse(fs.readFileSync(`/tmp/analysis/${base}.draft.json`, "utf8"));
-            if (!d.manifest) { console.error("analyzer produced no manifest:", d.reason || "unknown"); process.exit(1); }
+            if (!d.manifest) {
+              // ADR-023 addendum: a marked verdict (not_wrappable / skill_only / no entry point) is an outcome.
+              // The core reads it between the same markers and reports a verdict, not ANALYSIS_RUN_FAILED.
+              if (d.no_manifest === true) {
+                console.log("NEXUS-RESULT-BEGIN");
+                console.log(JSON.stringify({ no_manifest: true, reason: d.reason || "no wrappable entry point detected" }));
+                console.log("NEXUS-RESULT-END");
+                process.exit(0);
+              }
+              console.error("analyzer produced no manifest:", d.reason || "unknown");
+              process.exit(1);
+            }
             console.log("NEXUS-RESULT-BEGIN");
             console.log(JSON.stringify(d.manifest));
             console.log("NEXUS-RESULT-END");
