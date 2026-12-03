@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto';
 import { routeGoal } from './goal_router.mjs';
 import { fetchUrlText, findUrl } from './input_fetch.mjs';
+import { executePlan, validatePlan } from './plan.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -172,11 +173,137 @@ export class JobService {
   }
 
   /**
+   * One capability run through the core's execution path, bounded by waitMs.
+   * Returns { status, execution_id, runtime, result, error } and never throws on a refusal.
+   */
+  async executeCapability(cap, input, { timeoutSeconds = null, idempotencyKey = null } = {}) {
+    const body = { input, ...(timeoutSeconds ? { timeout_seconds: timeoutSeconds } : {}) };
+    const created = await this.#call('POST', `/v1/capabilities/${cap.id}/executions`, body, { 'idempotency-key': idempotencyKey || `exec-${randomUUID()}` });
+    if (created.status !== 201 && created.status !== 200) {
+      return {
+        status: 'failed',
+        execution_id: null,
+        runtime: null,
+        result: null,
+        error: created.json?.code
+          ? { code: created.json.code, message: created.json.message || created.text.slice(0, 400) }
+          : { code: 'EXECUTION_REFUSED', message: created.text.slice(0, 400) },
+      };
+    }
+    let status = created.json.status || 'queued';
+    let runtime = created.json.runtime ?? null;
+    const deadline = Date.now() + this.waitMs;
+    let last = created.json;
+    while (!TERMINAL.has(status) && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, this.pollMs));
+      const got = await this.#call('GET', `/v1/executions/${created.json.execution_id}`);
+      if (got.status !== 200) {
+        return { status: 'failed', execution_id: created.json.execution_id, runtime, result: null, error: { code: 'EXECUTION_READ_FAILED', message: got.text.slice(0, 400) } };
+      }
+      last = got.json;
+      status = last.status;
+      runtime = last.runtime ?? runtime;
+    }
+    if (!TERMINAL.has(status)) {
+      // Still running at the core: report that, do not pretend it finished.
+      return { status: 'running', execution_id: created.json.execution_id, runtime, result: null, error: null, timed_out: true };
+    }
+    return {
+      status,
+      execution_id: created.json.execution_id,
+      runtime,
+      result: status === 'succeeded' ? last.result ?? null : null,
+      error: status === 'succeeded' ? null
+        : last.error ? { code: last.error.code || 'EXECUTION_FAILED', message: last.error.message || JSON.stringify(last.error).slice(0, 400) }
+          : { code: 'EXECUTION_FAILED', message: `execution ended ${status}` },
+    };
+  }
+
+  /**
+   * Run a plan: validate it against the live catalogue first, then run the steps in dependency order.
+   * A plan that cannot work is refused before any execution is created.
+   */
+  async runPlan({ goal, plan, input, timeout_seconds, jobId = null }) {
+    const cat = await this.catalogue();
+    if (cat.error) return { status: cat.error.status, error: cat.error };
+    const checked = validatePlan(plan, { catalogue: cat.items });
+    if (!checked.ok) {
+      return { status: 422, error: { code: 'PLAN_INVALID', message: `${checked.errors.length} problem(s) in the plan`, errors: checked.errors } };
+    }
+
+    // The job's own input is what a step reaches as {"$ref":"$task.<field>"}; a link in the task is fetched
+    // once, under the ADR-034 gate, and offered as $task.text.
+    let taskInput = input && typeof input === 'object' ? { ...input } : {};
+    let inputSource = null;
+    const url = Object.keys(taskInput).length ? null : findUrl(goal);
+    if (url) {
+      const fetched = await fetchUrlText(url);
+      if (!fetched.ok) return { status: 422, error: { code: fetched.code, message: `${fetched.reason} (${url})` } };
+      taskInput = { ...taskInput, text: fetched.text, url: fetched.final_url };
+      inputSource = { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: 'text', hops: fetched.hops, attempts: fetched.attempts ?? 1 };
+    }
+
+    const id = jobId || randomUUID();
+    const existing = this.jobs.get(id);
+    if (existing) return { status: 200, job: existing };
+
+    const byKey = new Map(cat.items.map((c) => [c.key, c]));
+    const job = {
+      job_id: id,
+      goal,
+      kind: 'plan',
+      capability: null,
+      steps_planned: checked.steps.map((s) => ({ id: s.id, capability: s.capability })),
+      status: 'running',
+      routing: null,
+      input_source: inputSource,
+      created_at: new Date().toISOString(),
+      finished_at: null,
+      execution_id: null,
+      runtime: null,
+      result: null,
+      steps: [],
+      error: null,
+    };
+    this.jobs.set(id, job);
+
+    const outcome = await executePlan(
+      { steps: checked.steps, layers: checked.layers, deps: checked.deps, taskInput },
+      (step, resolvedInput) => this.executeCapability(byKey.get(step.capability), resolvedInput, {
+        timeoutSeconds: timeout_seconds,
+        idempotencyKey: `job-${id}-${step.id}`,
+      }),
+    );
+
+    job.finished_at = new Date().toISOString();
+    job.steps = outcome.steps;
+    job.status = outcome.status === 'succeeded' ? 'succeeded' : 'failed';
+    job.execution_id = outcome.steps.find((s) => s.execution_id)?.execution_id ?? null;
+    job.runtime = outcome.steps.find((s) => s.runtime)?.runtime ?? null;
+    if (job.status === 'succeeded') {
+      job.result = outcome.result;
+      const last = outcome.steps[outcome.steps.length - 1];
+      job.summary = `${outcome.steps.length}/${outcome.steps.length} steps finished; ${summarize(last.capability, last.result)}`;
+    } else {
+      const failed = outcome.steps.find((s) => s.id === outcome.failed_step) || {};
+      job.error = {
+        code: failed.error?.code || 'PLAN_FAILED',
+        message: `step "${outcome.failed_step}" did not succeed: ${failed.error?.message || 'no detail'}`,
+        step: outcome.failed_step ?? null,
+      };
+    }
+    this.#save();
+    return { status: job.status === 'succeeded' ? 201 : 200, job };
+  }
+
+  /**
    * Run one job to a terminal state, bounded by waitMs.
    * Returns { status, job, refusal? } where status is the HTTP status the surface should answer with.
    */
-  async run({ goal = null, capability, input = {}, timeout_seconds, job_id: jobId = null, idempotency_key = null }) {
-    // A task in: either the caller names a capability, or the surface routes the goal to one.
+  async run({ goal = null, capability, plan = null, input = {}, timeout_seconds, job_id: jobId = null, idempotency_key = null }) {
+    // A plan is a task over several capabilities; it is validated before anything runs.
+    if (Array.isArray(plan) && plan.length) return this.runPlan({ goal, plan, input, timeout_seconds, jobId });
+    // Otherwise: either the caller names a capability, or the surface routes the goal to one.
     const explicit = typeof capability === 'string' && capability.trim();
     if (!explicit && !(typeof goal === 'string' && goal.trim())) {
       return { status: 400, error: { code: 'BAD_FIELD', message: 'one of `capability` or `goal` is required' } };
