@@ -2,15 +2,15 @@
 // refusal path is exercised for real instead of being asserted about.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkUrl, checkHost, fetchUrlText, findUrl, isBlockedAddress, sanitizeText, MAX_TEXT_CHARS } from '../input_fetch.mjs';
+import http from 'node:http';
+import { checkUrl, checkHost, fetchUrlText, findUrl, isBlockedAddress, nodeRequest, sanitizeText, MAX_TEXT_CHARS } from '../input_fetch.mjs';
 
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 const privateLookup = async () => [{ address: '10.0.0.7', family: 4 }];
 
-const htmlResponse = (body, { status = 200, headers = {} } = {}) => ({
+const page = (body, { status = 200, headers = {} } = {}) => ({
   status,
-  ok: status >= 200 && status < 300,
-  headers: new Map(Object.entries({ 'content-type': 'text/html; charset=utf-8', ...headers })),
+  headers: { 'content-type': 'text/html; charset=utf-8', ...headers },
   body: (async function* () { yield Buffer.from(body); })(),
 });
 
@@ -60,7 +60,7 @@ test('a hostname resolving to a private address is refused before any request', 
 
 test('a fetched page is reduced to text, with scripts and markup gone', async () => {
   const body = '<html><head><style>body{color:red}</style><script>alert(1)</script></head><body><h1>Hello</h1><p>World &amp; friends</p></body></html>';
-  const r = await fetchUrlText('https://example.com/post', { lookup: publicLookup, fetchImpl: async () => htmlResponse(body) });
+  const r = await fetchUrlText('https://example.com/post', { lookup: publicLookup, requestImpl: async () => page(body) });
   assert.equal(r.ok, true);
   assert.equal(r.text, 'Hello World & friends');
   assert.equal(r.content_type, 'text/html');
@@ -71,9 +71,9 @@ test('a redirect to a private address is refused, not followed', async () => {
   let calls = 0;
   const r = await fetchUrlText('https://example.com/go', {
     lookup: publicLookup,
-    fetchImpl: async () => {
+    requestImpl: async () => {
       calls += 1;
-      return { status: 302, ok: false, headers: new Map([['location', 'http://169.254.169.254/latest/meta-data/']]), body: null };
+      return { status: 302, ok: false, headers: { location: 'http://169.254.169.254/latest/meta-data/' }, body: null };
     },
   });
   assert.equal(r.ok, false);
@@ -85,9 +85,9 @@ test('a redirect chain is followed by hand and counted', async () => {
   const pages = ['https://example.com/a', 'https://example.com/b', 'https://example.com/c'];
   const r = await fetchUrlText(pages[0], {
     lookup: publicLookup,
-    fetchImpl: async (url) => (url.endsWith('/a')
-      ? { status: 301, ok: false, headers: new Map([['location', '/b']]), body: null }
-      : htmlResponse('<p>done</p>')),
+    requestImpl: async (url) => (String(url).endsWith('/a')
+      ? { status: 301, ok: false, headers: { location: '/b' }, body: null }
+      : page('<p>done</p>')),
   });
   assert.equal(r.ok, true);
   assert.equal(r.text, 'done');
@@ -97,7 +97,7 @@ test('a redirect chain is followed by hand and counted', async () => {
 
 test('a body over the cap is refused, not silently truncated', async () => {
   const big = 'x'.repeat(5000);
-  const r = await fetchUrlText('https://example.com/big', { lookup: publicLookup, maxBytes: 1000, fetchImpl: async () => htmlResponse(big) });
+  const r = await fetchUrlText('https://example.com/big', { lookup: publicLookup, maxBytes: 1000, requestImpl: async () => page(big) });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'BODY_TOO_LARGE');
 });
@@ -105,7 +105,7 @@ test('a body over the cap is refused, not silently truncated', async () => {
 test('a declared oversized body is refused before reading it', async () => {
   const r = await fetchUrlText('https://example.com/big', {
     lookup: publicLookup,
-    fetchImpl: async () => htmlResponse('small', { headers: { 'content-length': '999999999' } }),
+    requestImpl: async () => page('small', { headers: { 'content-length': '999999999' } }),
   });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'BODY_TOO_LARGE');
@@ -114,7 +114,7 @@ test('a declared oversized body is refused before reading it', async () => {
 test('a binary content type is refused', async () => {
   const r = await fetchUrlText('https://example.com/file.zip', {
     lookup: publicLookup,
-    fetchImpl: async () => ({ status: 200, ok: true, headers: new Map([['content-type', 'application/zip']]), body: (async function* () { yield Buffer.from('PK'); })() }),
+    requestImpl: async () => ({ status: 200, headers: { 'content-type': 'application/zip' }, body: (async function* () { yield Buffer.from('PK'); })() }),
   });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'CONTENT_TYPE_BLOCKED');
@@ -123,14 +123,14 @@ test('a binary content type is refused', async () => {
 test('a timeout is reported as a timeout', async () => {
   const r = await fetchUrlText('https://example.com/slow', {
     lookup: publicLookup,
-    fetchImpl: async () => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); },
+    requestImpl: async () => { throw Object.assign(new Error('timed out'), { name: 'TimeoutError' }); },
   });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'FETCH_TIMEOUT');
 });
 
 test('an HTTP error status is reported with the status', async () => {
-  const r = await fetchUrlText('https://example.com/gone', { lookup: publicLookup, fetchImpl: async () => htmlResponse('nope', { status: 404 }) });
+  const r = await fetchUrlText('https://example.com/gone', { lookup: publicLookup, requestImpl: async () => page('nope', { status: 404 }) });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'FETCH_HTTP_ERROR');
   assert.match(r.reason, /404/);
@@ -139,7 +139,7 @@ test('an HTTP error status is reported with the status', async () => {
 test('too many redirects is a refusal', async () => {
   const r = await fetchUrlText('https://example.com/loop', {
     lookup: publicLookup,
-    fetchImpl: async () => ({ status: 302, ok: false, headers: new Map([['location', 'https://example.com/loop']]), body: null }),
+    requestImpl: async () => ({ status: 302, ok: false, headers: { location: 'https://example.com/loop' }, body: null }),
   });
   assert.equal(r.ok, false);
   assert.equal(r.code, 'TOO_MANY_REDIRECTS');
@@ -149,6 +149,68 @@ test('sanitized text is capped and control characters are gone', () => {
   const out = sanitizeText(`a\u0000b\u0007c ${'word '.repeat(9000)}`, 'text/plain');
   assert.ok(out.length <= MAX_TEXT_CHARS + 1);
   assert.ok(!/[\u0000-\u0008]/.test(out));
+});
+
+test('the connection is pinned to the validated address, and the name is resolved exactly once', async () => {
+  const seen = [];
+  const r = await fetchUrlText('https://rebind.example/post', {
+    // The trap: a public answer for the check, loopback if anyone asks again.
+    lookup: async (host) => {
+      seen.push(host);
+      return seen.length === 1 ? [{ address: '93.184.216.34', family: 4 }] : [{ address: '127.0.0.1', family: 4 }];
+    },
+    requestImpl: async (url, opts) => {
+      assert.equal(opts.pinnedIp, '93.184.216.34', 'the request must go to the validated address');
+      assert.equal(opts.family, 4);
+      return page('<p>safe</p>');
+    },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.pinned_ip, '93.184.216.34');
+  assert.deepEqual(seen, ['rebind.example'], 'the name must be resolved once, so no second answer can be used');
+});
+
+test('a rebinding answer on the first lookup is refused outright', async () => {
+  const r = await fetchUrlText('https://rebind2.example/', {
+    lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    requestImpl: async () => { throw new Error('must not be called'); },
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, 'ADDRESS_BLOCKED');
+});
+
+test('each redirect hop is resolved and pinned on its own', async () => {
+  const pins = [];
+  const r = await fetchUrlText('https://example.com/start', {
+    lookup: async (host) => [{ address: host === 'other.example' ? '93.184.216.35' : '93.184.216.34', family: 4 }],
+    requestImpl: async (url, opts) => {
+      pins.push([url.hostname, opts.pinnedIp]);
+      return url.hostname === 'example.com'
+        ? { status: 302, headers: { location: 'https://other.example/end' }, body: null }
+        : page('<p>landed</p>');
+    },
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.text, 'landed');
+  assert.deepEqual(pins, [['example.com', '93.184.216.34'], ['other.example', '93.184.216.35']]);
+});
+
+test('over a real socket, the request reaches the pinned address while Host carries the real name', async () => {
+  let seenHost = null;
+  const server = http.createServer((req, res) => { seenHost = req.headers.host; res.writeHead(200, { 'content-type': 'text/plain' }); res.end('pinned body'); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const { port } = server.address();
+  try {
+    // The name here does not resolve at all: the transport must use the pinned address, not the DNS name.
+    const res = await nodeRequest(new URL(`http://pinned.example:${port}/doc`), { pinnedIp: '127.0.0.1', family: 4, timeoutMs: 3000 });
+    const chunks = [];
+    for await (const c of res.body) chunks.push(c);
+    assert.equal(res.status, 200);
+    assert.equal(Buffer.concat(chunks).toString(), 'pinned body');
+    assert.equal(seenHost, `pinned.example:${port}`, 'Host must stay the real name');
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });
 
 test('a URL is found in a task sentence, without trailing punctuation', () => {

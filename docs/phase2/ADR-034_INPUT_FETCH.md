@@ -43,19 +43,32 @@ An oversized body is refused, never truncated: half a document presented as the 
 looks right. Script, style, iframe, object and embed blocks are removed whole, then tags, then entities are
 decoded, then control characters and runs of whitespace are collapsed.
 
-## Residual risk, stated
-A hostname is resolved for validation and then fetched by name, so a DNS answer that changes between the check
-and the connection (rebinding) is not fully closed in this version. What is in place: every hop is validated
-and only public addresses are accepted. Closing it properly means pinning the validated address for the
-connection, which the Node fetch client does not expose directly; that is a follow-up with its own test, not a
-claim to have solved it here.
+## DNS rebinding: closed by pinning the connection
+The attack is one step: a name that answers with a public address for the check and a private one for the
+connection. Validating the name and then fetching the name leaves that door open, so the fetch does not connect
+by name at all (`nodeRequest` in `input_fetch.mjs`):
+
+1. The name is resolved once, here, and every answer must be public.
+2. One validated address is pinned, and the socket is opened to **that address** through a custom `lookup` on the
+   request, which returns the pinned address and never consults DNS.
+3. The `Host` header and TLS SNI still carry the original name, so the site serves the right virtual host and
+   certificate checks still run against the name.
+4. Each redirect hop repeats all four steps for the new URL.
+
+There is no second resolution, so there is no window between the check and the connection. Node asks `lookup`
+with `{ all: true }` under happy-eyeballs; the answer is shaped accordingly, which is why the real-socket test
+below exercises the same path the platform runs.
 
 ## Evidence
-- `services/gateway/tests/input_fetch_test.mjs` — 15 tests: scheme/port/credential/host refusals, the address
+- `services/gateway/tests/input_fetch_test.mjs` — 19 tests: scheme/port/credential/host refusals, the address
   classifier across all ranges above, a hostname resolving private, redirect to metadata refused without a
   second call, a redirect chain followed and counted, body cap enforced while streaming, declared length
   refused before reading, binary type refused, timeout, HTTP error, redirect loop, sanitizer output and cap,
-  URL extraction from a sentence.
+  URL extraction from a sentence, and the rebinding cases: a resolver that answers public first and loopback
+  second is consulted **once** and the request goes to the public address; a resolver that answers loopback
+  first is refused before any request; each redirect hop is pinned on its own. One test runs a real HTTP server
+  on loopback and calls the transport with a pinned address and a name that does not resolve at all: the socket
+  reaches the server and the `Host` header still carries the real name.
 - `services/core/sim/goal_route_e2e.mjs` — the gate is wired into the surface: a task pointing at
   `169.254.169.254` and one pointing at loopback on a non-web port both come back `422` with the gate's code,
   with no execution created.
@@ -66,3 +79,5 @@ claim to have solved it here.
 3. The field mapping is a heuristic over the capability's schema (a required string field, preferring names
    like `text`, `content`, `body`, `markdown`, `html`, `input`).
 4. No caching and no per-host rate limiting yet; a caller can make the surface fetch the same URL repeatedly.
+5. One pinned address per hop (the first validated one). If that address is down while another validated answer
+   works, the fetch fails rather than retrying the others; a retry across validated addresses is a follow-up.

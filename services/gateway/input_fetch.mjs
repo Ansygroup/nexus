@@ -11,10 +11,12 @@
 //      into a half-truth.
 //   5. Only text-like content types are accepted, and HTML is reduced to text before it can reach a pipeline.
 //
-// Residual risk, stated rather than hidden: a hostname is resolved here and then fetched by name, so a DNS
-// answer that changes between the check and the connection (rebinding) is not fully closed in this version.
-// The mitigation in place is that every hop is validated and only public addresses are ever accepted.
+//   6. The connection is made to the address that was validated, not to the name: the socket is pinned with a
+//      custom lookup, while the Host header and TLS SNI keep the real name. A DNS answer that changes between
+//      validation and connection therefore cannot move the request, because there is no second resolution.
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 
 export const MAX_BYTES = Number(process.env.NEXUS_FETCH_MAX_BYTES || 2 * 1024 * 1024);
@@ -114,7 +116,43 @@ export function sanitizeText(raw, contentType = '') {
  * @returns {{ok:true, text:string, final_url:string, content_type:string, bytes:number, hops:number}
  *          | {ok:false, code:string, reason:string}}
  */
-export async function fetchUrlText(raw, { fetchImpl = fetch, lookup = dns.lookup, maxBytes = MAX_BYTES, timeoutMs = TIMEOUT_MS } = {}) {
+/**
+ * One request, pinned. The name is resolved once, the address is validated, and the socket is opened to that
+ * address while the Host header and TLS SNI still carry the original name — so a DNS answer that changes
+ * between validation and connection cannot redirect the request anywhere: there is no second resolution.
+ */
+export function nodeRequest(url, { pinnedIp, family = 4, timeoutMs = TIMEOUT_MS, headers = {} } = {}) {
+  return new Promise((resolve, reject) => {
+    const isHttps = url.protocol === 'https:';
+    const mod = isHttps ? https : http;
+    const hostname = url.hostname.replace(/^\[|\]$/g, '');
+    const req = mod.request({
+      protocol: url.protocol,
+      host: hostname,
+      servername: isHttps ? hostname : undefined,   // SNI stays the real name
+      port: url.port || (isHttps ? 443 : 80),
+      path: `${url.pathname}${url.search}`,
+      method: 'GET',
+      headers: { ...headers, host: url.host },       // Host stays the real name
+      // The only resolution this request will do: the address that was already checked.
+      // Node asks with { all: true } when it is doing happy-eyeballs; answer in the shape it asked for.
+      lookup: (_host, opts, cb) => (opts && opts.all ? cb(null, [{ address: pinnedIp, family }]) : cb(null, pinnedIp, family)),
+      agent: false,
+    }, (res) => {
+      resolve({ status: res.statusCode, headers: res.headers, body: res });
+    });
+    req.setTimeout(timeoutMs, () => req.destroy(Object.assign(new Error(`no answer within ${timeoutMs}ms`), { name: 'TimeoutError' })));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/**
+ * Fetch a user-supplied URL under the gate rules, with the connection pinned to the validated address.
+ * @returns {{ok:true, text:string, final_url:string, content_type:string, bytes:number, hops:number, pinned_ip:string}
+ *          | {ok:false, code:string, reason:string}}
+ */
+export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dns.lookup, maxBytes = MAX_BYTES, timeoutMs = TIMEOUT_MS } = {}) {
   const first = checkUrl(raw);
   if (!first.ok) return first;
   const deadline = Date.now() + timeoutMs;
@@ -122,42 +160,43 @@ export async function fetchUrlText(raw, { fetchImpl = fetch, lookup = dns.lookup
   let hops = 0;
 
   while (hops <= MAX_REDIRECTS) {
-    const hostCheck = await checkHost(current.hostname.replace(/^\[|\]$/g, ''), lookup);
+    const host = current.hostname.replace(/^\[|\]$/g, '');
+    const hostCheck = await checkHost(host, lookup);
     if (!hostCheck.ok) return hostCheck;
+    // Pin the first validated address; every other answer was validated too, so any of them is safe to use.
+    const pinnedIp = hostCheck.addresses[0];
+    const family = net.isIPv6(pinnedIp) ? 6 : 4;
 
     const left = deadline - Date.now();
     if (left <= 0) return { ok: false, code: 'FETCH_TIMEOUT', reason: `no answer within ${timeoutMs}ms` };
 
     let res;
     try {
-      res = await fetchImpl(current.toString(), {
-        redirect: 'manual',
-        signal: AbortSignal.timeout(left),
-        headers: { 'user-agent': 'NexusInputFetch/1.0 (+https://nexus.local)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.1' },
-      });
+      res = await requestImpl(current, { pinnedIp, family, timeoutMs: left, headers: { 'user-agent': 'NexusInputFetch/1.0 (+https://nexus.local)', accept: 'text/html,text/plain,application/json;q=0.9,*/*;q=0.1' } });
     } catch (e) {
       const code = e?.name === 'TimeoutError' ? 'FETCH_TIMEOUT' : 'FETCH_FAILED';
       return { ok: false, code, reason: String(e?.message || e).slice(0, 200) };
     }
 
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const location = res.headers.get('location');
-      if (!location) return { ok: false, code: 'FETCH_FAILED', reason: `redirect ${res.status} without a location` };
+    const status = res.status;
+    if ([301, 302, 303, 307, 308].includes(status)) {
+      const location = res.headers?.location;
+      if (!location) return { ok: false, code: 'FETCH_FAILED', reason: `redirect ${status} without a location` };
       let next;
       try { next = new URL(location, current); } catch { return { ok: false, code: 'URL_INVALID', reason: 'redirect to an unparseable URL' }; }
       const checked = checkUrl(next.toString());
       if (!checked.ok) return { ...checked, reason: `redirect refused: ${checked.reason}` };
       current = checked.url;
       hops += 1;
-      continue;
+      continue;                                     // the next hop is resolved, validated and pinned again
     }
 
-    if (!res.ok) return { ok: false, code: 'FETCH_HTTP_ERROR', reason: `the page answered ${res.status}` };
-    const contentType = res.headers.get('content-type') || '';
+    if (status < 200 || status >= 300) return { ok: false, code: 'FETCH_HTTP_ERROR', reason: `the page answered ${status}` };
+    const contentType = res.headers?.['content-type'] || '';
     if (contentType && !ALLOWED_TYPES.some((re) => re.test(contentType))) {
       return { ok: false, code: 'CONTENT_TYPE_BLOCKED', reason: `only text documents are read, not ${contentType.split(';')[0]}` };
     }
-    const declared = Number(res.headers.get('content-length') || 0);
+    const declared = Number(res.headers?.['content-length'] || 0);
     if (declared && declared > maxBytes) return { ok: false, code: 'BODY_TOO_LARGE', reason: `${declared} bytes is over the ${maxBytes} byte limit` };
 
     const chunks = [];
@@ -166,7 +205,7 @@ export async function fetchUrlText(raw, { fetchImpl = fetch, lookup = dns.lookup
       for await (const chunk of res.body ?? []) {
         size += chunk.length;
         if (size > maxBytes) {
-          try { await res.body?.cancel?.(); } catch { /* the abort already happened */ }
+          try { res.body?.destroy?.(); } catch { /* the request is already going away */ }
           return { ok: false, code: 'BODY_TOO_LARGE', reason: `the document is over the ${maxBytes} byte limit` };
         }
         chunks.push(chunk);
@@ -176,7 +215,7 @@ export async function fetchUrlText(raw, { fetchImpl = fetch, lookup = dns.lookup
     }
 
     const rawBody = Buffer.concat(chunks).toString('utf8');
-    return { ok: true, text: sanitizeText(rawBody, contentType), final_url: current.toString(), content_type: contentType.split(';')[0], bytes: size, hops };
+    return { ok: true, text: sanitizeText(rawBody, contentType), final_url: current.toString(), content_type: contentType.split(';')[0], bytes: size, hops, pinned_ip: pinnedIp };
   }
   return { ok: false, code: 'TOO_MANY_REDIRECTS', reason: `more than ${MAX_REDIRECTS} redirects` };
 }
