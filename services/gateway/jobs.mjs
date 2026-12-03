@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { routeGoal } from './goal_router.mjs';
 import { fetchUrlText, findUrl } from './input_fetch.mjs';
 import { executePlan, validatePlan } from './plan.mjs';
+import { composePlan } from './plan_compose.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -220,6 +221,50 @@ export class JobService {
   }
 
   /**
+   * Compose a plan for a goal and run it (ADR-035 §5): "no single capability can take this task, is there a short
+   * chain that can?" The chain is validated before it runs, and the reason it was built is kept on the job.
+   */
+  async runComposed({ goal, input, timeout_seconds, jobId = null }) {
+    const cat = await this.catalogue();
+    if (cat.error) return { status: cat.error.status, error: cat.error };
+
+    let taskInput = input && typeof input === 'object' ? { ...input } : {};
+    let inputSource = null;
+    const url = Object.keys(taskInput).length ? null : findUrl(goal);
+    if (url) {
+      const fetched = await fetchUrlText(url);
+      if (!fetched.ok) return { status: 422, error: { code: fetched.code, message: `${fetched.reason} (${url})` } };
+      taskInput = { ...taskInput, text: fetched.text, url: fetched.final_url };
+      inputSource = { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: 'text', hops: fetched.hops, attempts: fetched.attempts ?? 1 };
+    }
+
+    const composed = composePlan(goal, cat.items, {
+      available: Object.keys(taskInput),
+      validate: (steps) => validatePlan(steps, { catalogue: cat.items }),
+    });
+    if (!composed.ok) {
+      return {
+        status: composed.code === 'GOAL_AMBIGUOUS' ? 409 : 422,
+        error: {
+          code: composed.code,
+          message: composed.reason,
+          candidates: composed.candidates ?? [],
+          attempts: composed.attempts ?? [],
+        },
+      };
+    }
+
+    const out = await this.runPlan({ goal, plan: composed.steps, input: taskInput, timeout_seconds, jobId });
+    if (out.job) {
+      out.job.composed = true;
+      out.job.composition = composed.why;
+      if (inputSource && !out.job.input_source) out.job.input_source = inputSource;
+      this.#save();
+    }
+    return out;
+  }
+
+  /**
    * Run a plan: validate it against the live catalogue first, then run the steps in dependency order.
    * A plan that cannot work is refused before any execution is created.
    */
@@ -305,6 +350,13 @@ export class JobService {
   async run({ goal = null, capability, plan = null, input = {}, timeout_seconds, job_id: jobId = null, idempotency_key = null }) {
     // A plan is a task over several capabilities; it is validated before anything runs.
     if (Array.isArray(plan) && plan.length) return this.runPlan({ goal, plan, input, timeout_seconds, jobId });
+    // "auto" asks the surface to compose a plan from the goal instead of running one capability.
+    if (plan === 'auto') {
+      if (!(typeof goal === 'string' && goal.trim())) {
+        return { status: 400, error: { code: 'BAD_FIELD', message: '`plan: "auto"` needs a `goal` to compose from' } };
+      }
+      return this.runComposed({ goal, input, timeout_seconds, jobId });
+    }
     // Otherwise: either the caller names a capability, or the surface routes the goal to one.
     const explicit = typeof capability === 'string' && capability.trim();
     if (!explicit && !(typeof goal === 'string' && goal.trim())) {

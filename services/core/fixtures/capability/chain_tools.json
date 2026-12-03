@@ -16,7 +16,7 @@
    "output_schema": {
     "type": "object",
     "required": ["text"],
-    "properties": { "text": { "type": "string" } }
+    "properties": { "text": { "type": "string", "minLength": 1 } }
    },
    "runtime": { "kinds": ["mock"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
    "permissions": { "network": "none", "secrets": [], "filesystem": "none" },
