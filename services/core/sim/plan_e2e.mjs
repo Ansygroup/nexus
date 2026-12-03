@@ -79,6 +79,9 @@ check('the job result is the last step result', run1.json.result?.words === 2, j
 check('every step kept its own execution and status',
   run1.json.steps?.length === 2 && run1.json.steps.every((s) => s.status === 'succeeded' && s.execution_id), j(run1));
 check('the job summary says how many steps finished', /2\/2 steps finished/.test(String(run1.json.summary)), j(run1));
+// Freshly analysed fixtures sit at "claimed": the plan still runs (the core decides) and the job says so.
+check('steps below executed evidence run and are reported as a warning on the job',
+  Array.isArray(run1.json.warnings) && run1.json.warnings.length >= 1 && /evidence level/.test(run1.json.warnings.join(' ')), j(run1));
 
 // --- validation happens before anything runs
 const badPlan = [

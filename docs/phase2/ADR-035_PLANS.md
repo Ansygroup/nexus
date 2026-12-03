@@ -24,9 +24,12 @@ POST /v1/jobs
 
 1. **Validation before anything runs.** The whole plan is validated against the live catalogue first: unknown
    capability, dependency cycle, reference to an unknown step or to a field the producer's `output_schema` does
-   not declare, literal input that violates a consumer's `input_schema`, and a trust floor of `tested`. A plan
-   that cannot work is refused with every error at once, before a single execution is created — a half-run plan
-   that fails at step three has already spent money and left side effects.
+   not declare, literal input that violates a consumer's `input_schema`. A plan that cannot work is refused with
+   every error at once, before a single execution is created — a half-run plan that fails at step three has
+   already spent money and left side effects. Evidence level is **reported, not enforced**: a step below the
+   `tested` floor still runs and the job carries a warning that its result is not evidence-backed. This is the
+   same correction ADR-033 needed for single routing, found the same way — by the E2E refusing work the core
+   would happily run, because analysis leaves a fresh capability at `claimed`.
 2. **Execution in dependency order**, independent steps in parallel with a small bound, dependents aborted when a
    producer fails. Each step is one execution through the core's existing path, so policy, evidence and the
    audit trail are the same as a single job.

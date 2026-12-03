@@ -74,16 +74,17 @@ test('a literal input that violates the schema is refused, and refs are not judg
   assert.equal(refd.ok, true, 'a ref is checked when its value arrives, not before');
 });
 
-test('a capability below the trust floor is refused', () => {
+test('a capability below the trust floor is a warning on the plan, not a refusal', () => {
   const r = validatePlan([{ id: 'w', capability: 'chain.weak', input: { text: { $ref: '$task.text' } } }], { catalogue });
-  assert.equal(r.ok, false);
-  assert.match(r.errors.join(' '), /evidence level "claimed"/);
+  assert.equal(r.ok, true, 'the core decides what it will run; the surface reports the evidence level');
+  assert.equal(r.warnings.length, 1);
+  assert.match(r.warnings[0], /evidence level "claimed"/);
 });
 
 test('every problem is reported at once, not the first one', () => {
   const r = validatePlan([
     { id: 'a', capability: 'nope', input: {} },
-    { id: 'b', capability: 'chain.weak', input: { text: { $ref: '$task.text' } } },
+    { id: 'b', capability: 'chain.upper', input: { text: { $ref: 'ghost.text' } } },
     { id: 'c', capability: 'chain.count', input: { text: 42 } },
   ], { catalogue });
   assert.equal(r.ok, false);

@@ -50,6 +50,9 @@ const schemaHas = (schema, parts) => {
  */
 export function validatePlan(steps, { catalogue = [], minLevel = MIN_LEVEL } = {}) {
   const errors = [];
+  // Evidence level is recorded, not enforced: the core decides what it will run (ADR-033 made the same
+  // correction for single routing). A plan step below the floor still runs, and the job says what it is worth.
+  const warnings = [];
   if (!Array.isArray(steps) || !steps.length) return { ok: false, errors: ['a plan needs at least one step'] };
   if (steps.length > MAX_STEPS) return { ok: false, errors: [`a plan has ${steps.length} steps; the limit is ${MAX_STEPS}`] };
 
@@ -70,7 +73,7 @@ export function validatePlan(steps, { catalogue = [], minLevel = MIN_LEVEL } = {
     if (!cap) { errors.push(`${s.id}: unknown capability "${s.capability}"`); continue; }
     const level = cap.evidence_level ?? cap.trust_level ?? 'claimed';
     if (LEVEL_ORDER.indexOf(level) < LEVEL_ORDER.indexOf(minLevel)) {
-      errors.push(`${s.id}: ${s.capability} is at evidence level "${level}"; a plan needs "${minLevel}" or above`);
+      warnings.push(`${s.id}: ${s.capability} is at evidence level "${level}", below "${minLevel}": its result is not evidence-backed`);
     }
     const input = s.input ?? {};
     for (const [at, ref] of walkRefs(input)) {
@@ -103,7 +106,7 @@ export function validatePlan(steps, { catalogue = [], minLevel = MIN_LEVEL } = {
   }
 
   if (errors.length) return { ok: false, errors };
-  return { ok: true, steps, layers, deps: Object.fromEntries(Object.entries(deps).map(([k, v]) => [k, [...v]])) };
+  return { ok: true, steps, layers, deps: Object.fromEntries(Object.entries(deps).map(([k, v]) => [k, [...v]])), warnings };
 }
 
 /**

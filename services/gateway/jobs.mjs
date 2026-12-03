@@ -254,6 +254,8 @@ export class JobService {
       kind: 'plan',
       capability: null,
       steps_planned: checked.steps.map((s) => ({ id: s.id, capability: s.capability })),
+      // Evidence levels below the floor are reported on the job, not used to refuse the plan.
+      warnings: checked.warnings ?? [],
       status: 'running',
       routing: null,
       input_source: inputSource,
