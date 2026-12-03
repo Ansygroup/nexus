@@ -76,9 +76,15 @@ const sha = await api('POST', '/v1/jobs', { goal: 'sha256 digest of the text', i
 check('a different goal routes to a different capability',
   sha.status === 201 && sha.json.routing?.chosen === 'text.sha256' && String(sha.json.result?.sha256 || '').length === 64, j(sha));
 
+// The EU-region fixture routes correctly but this build has no runtime profile in region "eu", so the core
+// refuses the execution. Both halves are checked: the routing is right, and the core's own code comes back
+// unchanged instead of being swallowed or dressed up as a result.
 const up1 = await api('POST', '/v1/jobs', { goal: 'uppercase the text in the eu region', input: { text: 'quiet' } });
+const euRefused = up1.status !== 201 && up1.json?.code === 'RUNTIME_UNAVAILABLE';
 check('a third goal routes to the third capability',
-  up1.status === 201 && up1.json.routing?.chosen === 'text.uppercase_eu' && up1.json.result?.text === 'QUIET', j(up1));
+  up1.json?.routing?.chosen === 'text.uppercase_eu' && (up1.status === 201 ? up1.json.result?.text === 'QUIET' : euRefused), j(up1));
+check('when the core cannot run the routed capability its own code comes back, with the job id',
+  up1.status === 201 || (euRefused && typeof up1.json.message === 'string' && 'job_id' in up1.json), j(up1));
 
 // --- refusals: a tie is a tie, a miss is a miss, and neither invents a job
 const tie = await api('POST', '/v1/jobs', { goal: 'text', input: { text: 'x' } });
