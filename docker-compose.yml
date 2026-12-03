@@ -36,10 +36,33 @@ services:
       timeout: 3s
       retries: 40
 
+  # ADR-032: one job in, one finished result out. Drives the core's own execution path.
+  jobs:
+    build: services/gateway
+    environment:
+      NEXUS_BASE: http://core:8080
+      NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      # One tenant per surface process for now; per-customer keys arrive with the paid-service work.
+      NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      NEXUS_JOBS_HOST: "0.0.0.0"
+      NEXUS_JOBS_PORT: "18090"
+    ports:
+      - "127.0.0.1:18090:18090"
+    depends_on:
+      core:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:18090/v1/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   dashboard:
     build: services/dashboard
     environment:
       NEXUS_BASE: http://core:8080
+      NEXUS_JOBS_BASE: http://jobs:18090
+      NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       DASH_BIND: "0.0.0.0"
       NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       PORT: "3900"
@@ -47,6 +70,7 @@ services:
       - "127.0.0.1:3900:3900"
     depends_on:
       - core
+      - jobs
 
 volumes:
   nexus-db:
