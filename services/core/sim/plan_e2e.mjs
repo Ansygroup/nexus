@@ -117,6 +117,29 @@ check('a producer the core refuses makes the job failed, naming that step',
 check('the dependent step is skipped, not run on a missing value',
   eu.json.steps?.[1]?.status === 'skipped' && eu.json.steps[1].error?.code === 'DEPENDENCY_FAILED', j(eu));
 
+// --- composition: a goal and no plan; the surface builds the chain itself (ADR-035 §5)
+const composed = await api('POST', '/v1/jobs', { goal: 'count the words in this text', plan: 'auto', input: { text: 'one two three' } });
+check('a goal with plan:auto is composed into a plan and runs to one finished job',
+  composed.status === 201 && composed.json.status === 'succeeded', j(composed));
+check('the composed plan and the reason it was built are recorded on the job',
+  composed.json.composed === true && composed.json.composition?.depth === 1
+  && composed.json.composition?.chain?.[0] === 'chain.count' && typeof composed.json.composition?.reason === 'string', j(composed));
+check('the composed job returns the answer, not the working', composed.json.result?.words === 3, j(composed));
+
+const unfed = await api('POST', '/v1/jobs', { goal: 'uppercase the text', plan: 'auto' });
+check('a goal whose best match nothing in the catalogue can feed is refused as NO_CHAIN, not substituted',
+  unfed.status === 422 && unfed.json?.code === 'NO_CHAIN' && typeof unfed.json.message === 'string', j(unfed));
+
+const noRoute = await api('POST', '/v1/jobs', { goal: 'book me a flight to cairo', plan: 'auto', input: { text: 'x' } });
+check('a goal nothing in the catalogue matches is refused with the reason',
+  noRoute.status === 422 && noRoute.json?.code === 'GOAL_NOT_ROUTABLE' && typeof noRoute.json.message === 'string', j(noRoute));
+
+const autoNeedsGoal = await api('POST', '/v1/jobs', { plan: 'auto', input: { text: 'x' } });
+check('plan:auto without a goal is a 400', autoNeedsGoal.status === 400 && autoNeedsGoal.json?.code === 'BAD_FIELD', j(autoNeedsGoal));
+
+check('the refusals created no job record', [unfed, noRoute, autoNeedsGoal].every((r) => !r.json?.job_id && !r.json?.status),
+  [unfed, noRoute, autoNeedsGoal].map(j).join(' | '));
+
 stop();
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`);
 process.exit(f === 0 ? 0 : 1);

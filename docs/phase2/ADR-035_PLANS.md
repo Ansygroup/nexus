@@ -39,13 +39,20 @@ POST /v1/jobs
 4. **Refusals keep their names.** A failed step's core code is preserved on that step; the job's `error` names
    the step that failed and its code. Nothing is retried silently: retries happen only for runtime-level
    failures (`failed`, `timeout`), never for invalid input or a schema mismatch, which are deterministic.
-5. **Goal → plan, after plan execution works.** With no explicit plan, the surface composes one: it takes the
-   capabilities whose required inputs the task input can satisfy, the capabilities whose words match the goal
-   (ADR-033), and looks for a short chain where a producer's output field satisfies a consumer's required input
-   field (`fieldCompatible` in the planner already decides this, including type and constraint tightness).
-   Bounded depth (2–3 steps), no search explosion, and the chosen chain is recorded on the job with the same
-   evidence as single routing: chosen steps, why each link is valid, and the alternatives considered. If no
-   valid chain exists, the answer is the single-capability route or `GOAL_NOT_ROUTABLE` — never an invented one.
+5. **Goal → plan.** A caller who has a task but no plan sends `"plan": "auto"` and the surface composes one
+   (`services/gateway/plan_compose.mjs`). The rules, in order, and nothing else: a capability may start the chain
+   when the task input supplies every input it requires; a capability may follow another when each input it
+   requires is either supplied by the task or wired from a field the producer declares, of a compatible type and
+   tight enough for the consumer's constraints; the chain ends at the capability whose words best match the goal
+   (ADR-033). Depth is bounded at 3, no search explosion, and every composed chain is put through `validatePlan`
+   before it is returned, so a chain that cannot run is never offered. A composition is recorded on the job as
+   `composition: {depth, chain, reason}` — the steps, why each link is valid, and the alternative producers
+   considered and why each was rejected — and the job is marked `composed: true`.
+   **Only the best-scoring capability is composed for.** An earlier version tried the six top matches and took
+   whichever produced a chain; that answered a different question than the one asked (a goal naming a word count
+   came back as an uppercase task because the counter could not be fed), which is worse than saying no. When no
+   chain exists the answer is `NO_CHAIN` / `GOAL_NOT_ROUTABLE` with the reason and the candidates considered —
+   never an invented one, and never a silent substitution.
 
 ## Rate limiting: required before any public exposure
 ADR-034 left a real hole: the surface will fetch any URL a caller names, as often as they name it. That is the
@@ -75,7 +82,18 @@ is the next one, and it is not optional.
   keep their own execution id, and the summary counts the steps; a plan naming an unknown capability is `422
   PLAN_INVALID` with no job and no execution created; a reference to an absent field is refused; a producer the
   core refuses makes the job failed with that step named and the dependent `skipped`.
-- Still to produce: goal -> plan composition tests, and the rate-limit tests below.
+- `services/gateway/tests/plan_compose_test.mjs` — 9 tests: the task input alone satisfies the best match
+  (depth 1); a two-step chain is composed where a producer's output feeds the goal's capability and the wiring
+  resolves to the producer's field; depth 3 is found; an incompatible type is not wired; a constraint the
+  producer does not promise (a non-empty string where the producer only promises a string) is not wired; a goal
+  nothing matches is `GOAL_NOT_ROUTABLE`; a goal whose best match cannot be fed is `NO_CHAIN` rather than a
+  substitution; an empty goal is `GOAL_EMPTY`; every composed chain passes the validator, and a catalogue where
+  the only chain would be invalid returns no chain.
+- `services/core/sim/plan_e2e.mjs` — the four composition checks run against a live core: `plan: "auto"` with a
+  two-step goal returns one succeeded job whose result is the last step's result; the job carries `composed: true`
+  and the `composition` record with its chain and reason; a goal nothing can do is `422` with the reason and no
+  job created; `plan: "auto"` with no goal is `400 BAD_FIELD`.
+- Still to produce: the rate-limit tests below, which are the release gate.
 
 ## Limits this design accepts
 1. Depth is bounded; a task needing many steps is refused rather than planned badly.
