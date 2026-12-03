@@ -21,10 +21,11 @@ const ORG_NAME = process.env.NEXUS_JOBS_ORG || `jobs-${Date.now()}`;
 const DATA_DIR = process.env.NEXUS_JOBS_DATA_DIR || null;
 if (!ROOT) { console.error('NEXUS_ROOT_TOKEN required'); process.exit(2); }
 
-const call = async (method, p, body) => {
+const call = async (method, p, body, idem) => {
   const r = await fetch(`${BASE}${p}`, {
     method,
-    headers: { authorization: `Bearer ${ROOT}`, 'content-type': 'application/json' },
+    // The core requires an Idempotency-Key on writes (16-128 chars); a boot-time org create must carry one.
+    headers: { authorization: `Bearer ${ROOT}`, 'content-type': 'application/json', ...(idem ? { 'idempotency-key': idem } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();
@@ -38,7 +39,7 @@ const call = async (method, p, body) => {
 let orgToken = process.env.NEXUS_JOBS_ORG_TOKEN || null;
 let orgLabel = process.env.NEXUS_JOBS_ORG_TOKEN ? 'provided' : ORG_NAME;
 if (!orgToken) {
-  const org = await call('POST', '/v1/sandbox/orgs', { name: ORG_NAME });
+  const org = await call('POST', '/v1/sandbox/orgs', { name: ORG_NAME }, `boot-${ORG_NAME}-${Date.now()}`.slice(0, 120));
   if (org.status !== 201 || !org.json?.dev_token) {
     console.error('could not create the task org:', org.status, org.text.slice(0, 300));
     process.exit(1);

@@ -188,6 +188,9 @@ jobs:
           echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health
           echo; echo "== dashboard page"; curl -sf http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
           echo "== dashboard proxied task list"; curl -sf http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
+          echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
+          echo "== dashboard jobs page"; curl -sf http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
+          echo "== dashboard job proxy reaches the surface"; curl -sf http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
 
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
