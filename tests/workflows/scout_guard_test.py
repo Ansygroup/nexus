@@ -57,6 +57,12 @@ check("heartbeat has its own schedule", len(beat_crons) == 1)
 check("heartbeat is read-only", (beat.get("permissions") or {}).get("contents") == "read")
 check("heartbeat prints the firing time and event", "HEARTBEAT_UTC" in str(beat["jobs"]["beat"]["steps"][0]["run"]))
 
+scout = yaml.safe_load((WF / "scout.yml").read_text())
+run_name = str(scout.get("run-name", ""))
+# `inputs` is defined only for workflow_dispatch; a run-name reading it is invalid on a schedule event.
+check("scout run-name never reads the dispatch-only inputs context", "${{ inputs" not in run_name)
+check("scout run-name reads github.event.inputs instead", "github.event.inputs" in run_name)
+
 for name, wf in (("guard", guard), ("heartbeat", beat)):
     runs = " ".join(str(s.get("run", "")) for j in wf["jobs"].values() for s in j["steps"])
     check(f"{name} never installs or builds a project", not any(x in runs for x in ("npm install", "npm ci", "pip install", "cargo ")))

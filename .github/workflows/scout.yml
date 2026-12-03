@@ -3,7 +3,9 @@ name: scout
 # it searches one rotating topic, keeps only commercially safe licenses (GPL/AGPL/SSPL/unknown are
 # excluded), registers the top candidates (metadata + pinned SHA only) and runs the static analyzer.
 # ANALYSIS ONLY: nothing is installed, built or run; execution needs owner approval per project.
-run-name: scout ${{ inputs.topic || '(daily rotation)' }}
+# `inputs` exists only for workflow_dispatch; a run-name that reads it is invalid for schedule events.
+# github.event.inputs is empty on a schedule, so this stays valid for every trigger.
+run-name: scout ${{ github.event.inputs.topic || github.event_name }}
 on:
   schedule:
     - cron: '23 4 * * *'
