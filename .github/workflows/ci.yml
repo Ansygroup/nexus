@@ -136,7 +136,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install jsonschema
+      - run: pip install jsonschema pyyaml
       - name: analyzer + manifest checks (offline, no project code executed)
         run: |
           set +e
@@ -147,6 +147,7 @@ jobs:
           echo "== draft manifests validate against v1 schema"; python3 services/analyzer/validate_drafts.py || FAILS=$((FAILS+1))
           echo "== analyzer io detection tests"; node services/analyzer/tests/manifest_io_test.mjs || FAILS=$((FAILS+1))
           echo "== no-manifest verdict tests (a verdict is an outcome, not a crash)"; node services/analyzer/tests/no_manifest_test.mjs || FAILS=$((FAILS+1))
+          echo "== scout guard + heartbeat workflow checks (static)"; python3 tests/workflows/scout_guard_test.py || FAILS=$((FAILS+1))
           echo "== analyzer engine tests (fixtures, offline)"; node services/analyzer/tests/analyze_test.mjs || FAILS=$((FAILS+1))
           echo "== ADR-024 OpenAPI schema draft tests (fixtures, offline)"; node services/analyzer/tests/openapi_schemas_test.mjs || FAILS=$((FAILS+1))
           echo "== deps.audit entry tests (fixtures, offline)"; node services/analyzer/tests/deps_entry_test.mjs || FAILS=$((FAILS+1))

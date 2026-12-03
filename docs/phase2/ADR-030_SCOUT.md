@@ -26,3 +26,27 @@ real payments hard-locked OFF.
 - License detection relies on GitHub's API field; a repo with a wrong/missing license file is
   excluded (unknown), never assumed safe.
 - Draft capabilities are static signals, not proof the project works.
+
+## Addendum (2026-12-03): the schedule did not fire, so the guard and a heartbeat control
+`scout.yml` landed on `main` at 2026-12-02 07:21 UTC. The first eligible cron slot, 2026-12-03 04:23 UTC,
+produced no run, and six hours later the repo still had **zero** `event=schedule` runs in its whole
+history (`gh api repos/.../actions/runs?event=schedule` -> 0). A manual dispatch stood in for the day
+(run 47039565073). This is not the usual "scheduled runs are delayed" window: the delay documented by
+GitHub is minutes, not hours.
+
+Two responses, deliberately separate:
+
+1. **`scout-guard.yml`** (self-healing, not diagnosis): at 07:17 UTC it dispatches `scout.yml` only when
+   no scout run at all has started that day. It also counts consecutive completed days with no scout
+   run; at 3 or more it logs `GUARD_ALERT_CRON_BROKEN` and opens one deduped issue, because a streak that
+   long is the schedule itself failing rather than one missed day.
+2. **`schedule-heartbeat.yml`** (control, temporary): a plain `*/30 * * * *` schedule that only records
+   its firing time. If it fires, scheduled events work in this repo and the fault is specific to
+   `scout.yml` (next suspect: its `run-name` expression referencing `inputs`, which only exists for
+   `workflow_dispatch`). If it never fires either, scheduled events are not being delivered to this repo
+   at all, and the guard is the real fix rather than a stopgap. Remove the heartbeat once the cause is
+   recorded here.
+
+Confound to keep honest: landing these files is itself a push to `main`, and a push can re-register
+schedules. If `scout` starts firing tomorrow, that push is a competing explanation and the heartbeat is
+what separates the two.

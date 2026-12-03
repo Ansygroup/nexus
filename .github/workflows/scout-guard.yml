@@ -1,0 +1,78 @@
+name: scout-guard
+# ADR-030 addendum: GitHub's scheduler did not fire the daily scout cron at 04:23 UTC on 2026-12-03
+# (zero schedule-triggered runs all day), so the day's list was lost until someone dispatched it by hand.
+# This guard runs a few hours later and dispatches scout.yml only when no scout run at all has started
+# today, so a missed schedule costs a delay instead of the day's list. It also counts consecutive days
+# with no scout run at all: 3 or more means the cron itself is broken, not a single missed day, and it
+# opens an issue so the state is visible in the repo instead of only in a run log.
+# Nothing here runs a project's code: it dispatches the same analysis-only workflow.
+run-name: scout-guard ${{ github.event.schedule || 'manual' }}
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+permissions:
+  actions: write # list scout runs and dispatch scout.yml with the built-in token
+  contents: read
+  issues: write # the 3-day alert opens one issue, never more
+concurrency:
+  group: scout-guard
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: alert when no scout run has happened for 3 days (the cron itself is broken)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/workflows/scout.yml/runs?per_page=50" > /tmp/scout-runs.json
+          MISSED=$(python3 - <<'PY'
+          import json, datetime
+          runs = json.load(open('/tmp/scout-runs.json')).get('workflow_runs', [])
+          days = {r['created_at'][:10] for r in runs}
+          today = datetime.datetime.now(datetime.timezone.utc).date()
+          missed = 0
+          # Only completed days count: today is still in progress and the guard may dispatch it below.
+          for back in range(1, 8):
+              d = (today - datetime.timedelta(days=back)).isoformat()
+              if d in days:
+                  break
+              missed += 1
+          print(missed)
+          PY
+          )
+          echo "GUARD_MISSED_DAYS $MISSED (consecutive completed days with no scout run)"
+          if [ "$MISSED" -lt 3 ]; then
+            echo "GUARD_ALERT_OK below the 3-day threshold"
+            exit 0
+          fi
+          echo "GUARD_ALERT_CRON_BROKEN no scout run for $MISSED days: the cron is not firing, this is not one missed day"
+          open=$(gh issue list --repo "$REPO" --state open --search 'scout cron silent in:title' --json number --jq 'length')
+          if [ "$open" -gt 0 ]; then
+            echo "GUARD_ALERT_DEDUPED an open alert issue already exists"
+            exit 0
+          fi
+          gh issue create --repo "$REPO" \
+            --title "scout cron silent for ${MISSED} days" \
+            --body "The daily scout cron (04:23 UTC) has produced no run for ${MISSED} consecutive days. The guard dispatched today's list, but a streak this long points at the schedule itself, not one missed day. Check the workflow's schedule registration and the repo's schedule health before closing."
+      - name: dispatch today's scout only if no scout run started today
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          today=$(date -u +%Y-%m-%d)
+          now=$(date -u +%H:%M)
+          # Any scout run created today counts, scheduled or manual: the day already has its list.
+          n=$(gh api "repos/$REPO/actions/workflows/scout.yml/runs?per_page=30" \
+                --jq "[.workflow_runs[] | select(.created_at | startswith(\"$today\"))] | length")
+          echo "scout runs created today ($today): $n"
+          if [ "$n" -gt 0 ]; then
+            echo "GUARD_OK today's scout already ran; nothing to dispatch"
+            exit 0
+          fi
+          echo "GUARD_DISPATCH no scout run had started by $now UTC; dispatching scout.yml for $today"
+          gh workflow run scout.yml --repo "$REPO"
