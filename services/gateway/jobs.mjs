@@ -8,6 +8,7 @@
 // core cannot run a capability the job fails with the core's own code and message.
 import { randomUUID } from 'node:crypto';
 import { routeGoal } from './goal_router.mjs';
+import { fetchUrlText, findUrl } from './input_fetch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -93,6 +94,43 @@ export class JobService {
     return { error: { status: 404, code: 'CAPABILITY_NOT_FOUND', message: `no capability "${capability}" in this catalogue` } };
   }
 
+  /**
+   * Build the input for a capability. A caller who supplies input is never second-guessed. With no input, a
+   * link in the task is fetched under the input-fetch gate and placed in the capability's own required string
+   * field, and the record says what was fetched. When the schema gives no place for the text, the job fails
+   * with the schema's own field names instead of guessing.
+   */
+  async resolveInput(cap, input, goal) {
+    const supplied = input && typeof input === 'object' ? input : {};
+    if (Object.keys(supplied).length) return { input: supplied, source: null };
+    const url = findUrl(goal);
+    if (!url) return { input: supplied, source: null };
+
+    const fetched = await fetchUrlText(url);
+    if (!fetched.ok) {
+      return { error: { status: 422, code: fetched.code, message: `${fetched.reason} (${url})` } };
+    }
+
+    const props = cap.input_schema?.properties || {};
+    const required = Array.isArray(cap.input_schema?.required) ? cap.input_schema.required : [];
+    const stringFields = required.filter((k) => props[k]?.type === 'string');
+    const target = stringFields.find((k) => /text|content|body|markdown|html|input/i.test(k)) || stringFields[0];
+    if (!target) {
+      return {
+        error: {
+          status: 422,
+          code: 'INPUT_UNMAPPABLE',
+          message: `fetched ${url} but ${cap.key} has no required text field to put it in; its required fields are: ${required.join(', ') || '(none)'}`,
+        },
+      };
+    }
+    const withUrl = props.url ? { url: fetched.final_url } : props.link ? { link: fetched.final_url } : {};
+    return {
+      input: { ...supplied, [target]: fetched.text, ...withUrl },
+      source: { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: target, hops: fetched.hops },
+    };
+  }
+
   /** The catalogue this org can see: what a goal is routed against. */
   async catalogue() {
     const r = await this.#call('GET', '/v1/capabilities');
@@ -147,6 +185,11 @@ export class JobService {
     if (resolved.error) return { status: resolved.error.status, error: resolved.error };
 
     const cap = resolved.cap;
+
+    const prepared = await this.resolveInput(cap, input, goal);
+    if (prepared.error) return { status: prepared.error.status, error: prepared.error };
+    const jobInput = prepared.input;
+
     const id = jobId || randomUUID();
     const existing = this.jobs.get(id);
     if (existing) return { status: 200, job: existing };
@@ -158,6 +201,8 @@ export class JobService {
       status: 'running',
       // How the capability was chosen: null when the caller named it, otherwise the goal routing evidence.
       routing: resolved.routing ?? null,
+      // Where the input came from: null when the caller supplied it, otherwise what was fetched and where.
+      input_source: prepared.source,
       created_at: new Date().toISOString(),
       finished_at: null,
       execution_id: null,
@@ -169,7 +214,7 @@ export class JobService {
 
     // One idempotency key per job: a retry of the same job can never run the work twice.
     const key = idempotency_key || `job-${id}`;
-    const body = { input, ...(timeout_seconds ? { timeout_seconds } : {}) };
+    const body = { input: jobInput, ...(timeout_seconds ? { timeout_seconds } : {}) };
     const created = await this.#call('POST', `/v1/capabilities/${cap.id}/executions`, body, { 'idempotency-key': key });
     if (created.status !== 201 && created.status !== 200) {
       job.status = 'failed';
