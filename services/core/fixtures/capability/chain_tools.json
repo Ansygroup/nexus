@@ -1,0 +1,46 @@
+{
+ "manifest_version": "1",
+ "project": "chain-tools",
+ "commit_sha": "9b1e4c7a2d5f80316274859a0c3e6b9d8f7a6c51",
+ "license": "MIT",
+ "capabilities": [
+  {
+   "key": "chain.upper",
+   "description": "Uppercases a text.",
+   "input_schema": {
+    "type": "object",
+    "required": ["text"],
+    "additionalProperties": false,
+    "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 10000 } }
+   },
+   "output_schema": {
+    "type": "object",
+    "required": ["text"],
+    "properties": { "text": { "type": "string" } }
+   },
+   "runtime": { "kinds": ["mock"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "none" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 5000, "idempotent": true },
+   "entrypoint": { "kind": "mock", "handler": "uppercase" }
+  },
+  {
+   "key": "chain.count",
+   "description": "Counts words and characters in a text.",
+   "input_schema": {
+    "type": "object",
+    "required": ["text"],
+    "additionalProperties": false,
+    "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 10000 } }
+   },
+   "output_schema": {
+    "type": "object",
+    "required": ["words", "chars"],
+    "properties": { "words": { "type": "integer", "minimum": 0 }, "chars": { "type": "integer", "minimum": 0 } }
+   },
+   "runtime": { "kinds": ["mock"], "gpu": false, "vram_mb": 0, "memory_mb": 128, "region": "any" },
+   "permissions": { "network": "none", "secrets": [], "filesystem": "none" },
+   "execution_policy": { "max_timeout_seconds": 60, "max_cost_micro": 5000, "idempotent": true },
+   "entrypoint": { "kind": "mock", "handler": "word_count" }
+  }
+ ]
+}

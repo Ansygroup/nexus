@@ -83,6 +83,9 @@ jobs:
           echo "== job surface E2E (one job in, one finished result out)"; node sim/jobs_http_e2e.mjs 2>&1 | tee /tmp/jobs_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== goal router unit tests"; node --test ../gateway/tests/goal_router_test.mjs ../gateway/tests/input_fetch_test.mjs 2>&1 | tee /tmp/goal_router.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== goal routing E2E (a task in, the capability picked, a result out)"; node sim/goal_route_e2e.mjs 2>&1 | tee /tmp/goal_route.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== plan unit tests"; node --test ../gateway/tests/plan_test.mjs 2>&1 | tee /tmp/plan_unit.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== gateway import graph (the image must carry every module the surface imports)"; node --test ../gateway/tests/import_graph_test.mjs 2>&1 | tee /tmp/import_graph.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== plan E2E (one task over several capabilities)"; node sim/plan_e2e.mjs 2>&1 | tee /tmp/plan_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
