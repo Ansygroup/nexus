@@ -81,6 +81,8 @@ jobs:
           echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== job surface E2E (one job in, one finished result out)"; node sim/jobs_http_e2e.mjs 2>&1 | tee /tmp/jobs_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== goal router unit tests"; node --test ../gateway/tests/ 2>&1 | tee /tmp/goal_router.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== goal routing E2E (a task in, the capability picked, a result out)"; node sim/goal_route_e2e.mjs 2>&1 | tee /tmp/goal_route.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1

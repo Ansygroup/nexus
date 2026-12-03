@@ -45,6 +45,7 @@
   .failed, .cancelled { color: var(--bad); border-color: var(--bad); background: #f851491a; }
   .meta { color: var(--dim); font-size: 12.5px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 14px; }
   .goal { margin-top: 8px; }
+  .summary { margin-top: 6px; color: var(--ink); font-size: 13px; }
   pre { margin: 8px 0 0; padding: 10px; background: #0b0f14; border: 1px solid var(--line);
     border-radius: 8px; font-size: 12.5px; overflow-x: auto; }
   .empty { color: var(--dim); font-size: 13.5px; }
@@ -67,12 +68,12 @@
 <main>
   <form id="run">
     <div>
-      <label for="cap">capability key</label>
-      <input id="cap" name="cap" placeholder="text.word_count" required>
+      <label for="goal">the task</label>
+      <input id="goal" name="goal" placeholder="count the words in this text">
     </div>
     <div>
-      <label for="goal">goal (optional, recorded)</label>
-      <input id="goal" name="goal" placeholder="count the words">
+      <label for="cap">capability key (optional)</label>
+      <input id="cap" name="cap" placeholder="leave empty to pick it from the task">
     </div>
     <div class="wide">
       <label for="input">input JSON</label>
@@ -97,10 +98,11 @@ const SAMPLE = params.has('sample');
 const SAMPLE_JOBS = [
   { job_id: 'a1f0c0de-1111-4a2b-9c3d-000000000001', goal: 'count the words', capability: { key: 'text.word_count', trust: 'tested', commit_sha: '4f2c9a1e0b7d3c5a' },
     status: 'succeeded', runtime: 'mock', execution_id: 'ex-8f21', created_at: '2026-12-03T11:36:31Z', finished_at: '2026-12-03T11:36:31Z',
-    result: { words: 3, chars: 13 }, error: null },
+    result: { words: 3, chars: 13 }, error: null, summary: 'text.word_count finished: words=3, chars=13',
+    routing: { source: 'goal', chosen: 'text.word_count', score: 1, matched_terms: ['count', 'word', 'text'] } },
   { job_id: 'a1f0c0de-1111-4a2b-9c3d-000000000002', goal: null, capability: { key: 'text.word_count', trust: 'tested', commit_sha: '4f2c9a1e0b7d3c5a' },
     status: 'failed', runtime: 'mock', execution_id: 'ex-8f22', created_at: '2026-12-03T11:36:40Z', finished_at: '2026-12-03T11:36:40Z',
-    result: null, error: { code: 'INPUT_SCHEMA_MISMATCH', message: 'text: required' } },
+    result: null, error: { code: 'INPUT_SCHEMA_MISMATCH', message: 'text: required' }, summary: null, routing: null },
 ];
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -116,6 +118,8 @@ function render(jobs) {
         <span class="meta" style="margin:0">${esc(j.runtime || 'runtime —')}</span>
       </div>
       ${j.goal ? `<div class="goal">${esc(j.goal)}</div>` : ''}
+      ${j.summary ? `<div class="summary">${esc(j.summary)}</div>` : ''}
+      ${j.routing ? `<div class="meta"><span>picked by ${esc(j.routing.source)}: ${esc(j.routing.chosen)} · score ${esc(j.routing.score)} · ${esc((j.routing.matched_terms || []).join(', '))}</span></div>` : ''}
       <div class="meta">
         <span>${when(j.created_at)}</span>
         <span>trust ${esc(j.capability?.trust || '—')}</span>
@@ -145,9 +149,13 @@ document.getElementById('run').addEventListener('submit', async (ev) => {
   msg.className = ''; msg.textContent = 'running…'; btn.disabled = true;
   try {
     const input = JSON.parse(document.getElementById('input').value || '{}');
+    const cap = document.getElementById('cap').value.trim();
+    const goal = document.getElementById('goal').value.trim();
+    if (!cap && !goal) throw new Error('write the task, or name a capability key');
     const r = await fetch('/api/jobs', {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ capability: document.getElementById('cap').value.trim(), goal: document.getElementById('goal').value.trim() || null, input }),
+      // A named capability wins; with the key empty the surface routes the task to one.
+      body: JSON.stringify({ ...(cap ? { capability: cap } : {}), goal: goal || null, input }),
     });
     const body = await r.json();
     if (!r.ok) throw new Error(body.code ? `${body.code}: ${body.message}` : ('HTTP ' + r.status));
