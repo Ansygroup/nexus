@@ -21,6 +21,16 @@ try {
   check('DASH-3', 'proxied task list: root auth works server-side, tasks array present with entries created by the earlier suites',
     t.status === 200 && Array.isArray(body.tasks) && body.tasks.length > 0 && Boolean(body.tasks[0].state) && Boolean(body.tasks[0].budget_max?.amount_micro), `status=${t.status} n=${body.tasks?.length}`);
 
+  const jp = await fetch(`http://127.0.0.1:${PORT}/jobs`);
+  const jhtml = await jp.text();
+  check('DASH-5', 'jobs page serves and carries the run form and the recent list', jp.status === 200 && jhtml.includes('NEXUS jobs') && jhtml.includes('/api/jobs') && jhtml.includes('Recent jobs'), `status=${jp.status}`);
+
+  const jl = await fetch(`http://127.0.0.1:${PORT}/api/jobs`);
+  const jbody = await jl.json().catch(() => ({}));
+  // No job surface runs in this suite: the proxy must say so (502 + code), never pretend an empty list.
+  check('DASH-6', 'job proxy reports a missing job surface instead of faking an empty list',
+    jl.status === 502 && jbody.code === 'JOBS_SURFACE_UNREACHABLE', `status=${jl.status} ${JSON.stringify(jbody).slice(0, 120)}`);
+
   const states = new Set(body.tasks.map((x) => x.state));
   check('DASH-4', 'earlier suites left settled work visible (SETTLED present)', states.has('SETTLED'), [...states].join(','));
 } catch (e) {
