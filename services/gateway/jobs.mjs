@@ -330,6 +330,8 @@ export class JobService {
       status: 'running',
       // How the capability was chosen: null when the caller named it, otherwise the goal routing evidence.
       routing: resolved.routing ?? null,
+      // Anything a reader of the result must know next to the result itself, not only in a log.
+      warnings: resolved.routing?.warning ? [resolved.routing.warning] : [],
       // Where the input came from: null when the caller supplied it, otherwise what was fetched and where.
       input_source: prepared.source,
       created_at: new Date().toISOString(),
