@@ -90,7 +90,9 @@ const server = http.createServer(async (req, res) => {
       });
       if (out.error) return json(res, out.status, { ...out.error, job_id: out.job?.job_id ?? null });
       // A refusal from the core is answered as a refusal with the core's code; the job row keeps the record.
-      if (out.refusal) return json(res, out.status, { ...out.refusal, job_id: out.job?.job_id });
+      // A refusal still answers the question "what did you do with my task?": the job id and, when the goal
+      // was routed, how it was routed, come back with the core's own code.
+      if (out.refusal) return json(res, out.status, { ...out.refusal, job_id: out.job?.job_id ?? null, routing: out.job?.routing ?? null });
       return json(res, out.status, out.job);
     }
     if (url.pathname === '/v1/jobs' && req.method === 'GET') {
