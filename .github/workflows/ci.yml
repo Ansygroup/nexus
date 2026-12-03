@@ -80,6 +80,7 @@ jobs:
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== tasks surface E2E (task in, result out)"; node sim/tasks_http_e2e.mjs 2>&1 | tee /tmp/tasks_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
@@ -119,6 +120,7 @@ jobs:
             /tmp/e2e.log
             /tmp/registry_e2e.log
             /tmp/api_smoke.log
+            /tmp/tasks_e2e.log
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log
             /tmp/gateway_bridge.log
