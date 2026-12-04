@@ -69,8 +69,12 @@ jobs:
             echo "### server"; (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
             echo "### probe"; python /probe/probe.py; echo "### probe exit=$?"
             echo "### server log tail"; tail -n 25 /tmp/server.log
+            echo "### aged probe (fresh server, fresh database)"; pkill -f "memory server" ; sleep 3; rm -f /home/run/m.db*
+            (python /deps/bin/memory server --http > /tmp/server2.log 2>&1 &)
+            python /probe/probe_aged.py; echo "### aged probe exit=$?"
+            echo "### server2 log (forgetting lines)"; grep -iE "forget|archiv|compress|delet|dedup" /tmp/server2.log | tail -n 30 | cut -c1-240
           ' > out/run.log 2>&1; echo "container exit=$?" >> out/run.log
-          cut -c1-330 out/run.log | head -80
+          cut -c1-330 out/run.log | sed -n '/### aged probe/,$p' | head -90
       - uses: actions/upload-artifact@v4
         if: always()
         with:
