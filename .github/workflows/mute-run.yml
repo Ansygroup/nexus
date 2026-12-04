@@ -40,7 +40,7 @@ jobs:
           set +e; set -uo pipefail
           chmod -R a+rwX src
           mkdir -p out
-          docker run --rm -v "$PWD/src:/work" -w /work --user 1000:1000 -e HOME=/tmp -e COREPACK_HOME=/tmp/corepack --tmpfs /tmp:rw,exec --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g "$IMG" bash -c 'node --version; corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$PATH && pnpm --version && pnpm install --frozen-lockfile --ignore-scripts' > out/install.log 2>&1
+          docker run --rm -v "$PWD/src:/work" -w /work --user 1000:1000 -e HOME=/tmp -e COREPACK_HOME=/tmp/corepack --tmpfs /tmp:rw,exec --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g "$IMG" bash -c 'node --version; mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$PATH && pnpm --version && pnpm install --frozen-lockfile --ignore-scripts' > out/install.log 2>&1
           echo "install exit=$?" | tee -a out/install.log
           tail -12 out/install.log
       - name: stage B, run in the sandbox (network none)
