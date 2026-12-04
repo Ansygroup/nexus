@@ -29,7 +29,7 @@ const measure = () => {
     height: de.scrollHeight, words: (document.body.innerText || '').trim().split(/\s+/).length,
     images: imgs.length, images_no_alt: imgs.filter((i) => !i.hasAttribute('alt')).length,
     images_broken: imgs.filter((i) => i.complete && i.naturalWidth === 0).length,
-    small_tap_targets: small, min_font_px: fonts.length ? Math.min(...fonts) : null,
+    small_tap_targets: small, small_list: [...document.querySelectorAll('a,button,[role=button],input[type=submit]')].filter(vis).map((el) => [el, el.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44).slice(0, 80).map(([el, r]) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 40)}#${el.id} ${Math.round(r.width)}x${Math.round(r.height)} ${(el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 18)} | parent=${el.parentElement ? el.parentElement.className.toString().slice(0, 30) : ''}`), min_font_px: fonts.length ? Math.min(...fonts) : null,
     links: document.querySelectorAll('a[href]').length, forms: document.querySelectorAll('form').length,
     buttons: [...document.querySelectorAll('a,button')].filter(vis).map(txt).filter((t) => t && t.length < 40).slice(0, 14),
     ttfb_ms: Math.round(nav.responseStart || 0), dom_ms: Math.round(nav.domContentLoadedEventEnd || 0), load_ms: Math.round(nav.loadEventEnd || 0),
