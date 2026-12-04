@@ -1,0 +1,103 @@
+name: repo-analyze-evidence
+# repo.analyze to `executed`, on the path ADR-027/ADR-025 already proved for a real capability: a signed
+# executed-evidence import from an isolated run, with the capability's trust climbing on that evidence alone.
+# What runs here is the NEXUS analyzer on the owner's own repository: GitHub API reads only, no clone, no
+# install, no project code executed (the report's `code_executed` is asserted false). The pinned SHA is the
+# commit this run checked out, so the evidence is about exactly that source.
+# No owner secrets: the per-run auto-issued GITHUB_TOKEN only raises the anonymous api.github.com rate limit.
+run-name: repo-analyze-evidence ${{ github.run_id }}
+on:
+  workflow_dispatch:
+  push:
+    branches: ['main']
+    paths:
+      - 'services/analyzer/**'
+      - 'capabilities/repo-analyze/**'
+      - 'services/core/sim/repo_analyze_evidence.mjs'
+      - '.github/workflows/repo-analyze-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+      NEXUS_BASE: http://127.0.0.1:18080
+      NEXUS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: the pinned SHA is the commit this run is about
+        run: |
+          set -euo pipefail
+          echo "PINNED_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "pinned $PINNED_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: run the analyzer for real (read-only, nothing executed)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' '{"repo":"Ansygroup/nexus"}' > /tmp/analyze-input.json
+          node services/analyzer/capability-entry.mjs /tmp/analyze-input.json /tmp/repo-analyze-result.json
+          echo "== the report this run produced"
+          cat /tmp/repo-analyze-result.json
+          node -e "
+            const r = require('/tmp/repo-analyze-result.json');
+            if (r.code_executed !== false) { console.error('the analyzer must not execute project code'); process.exit(1); }
+            if (r.commit_sha !== process.env.PINNED_SHA) { console.error('the report is about ' + r.commit_sha + ', this run is about ' + process.env.PINNED_SHA); process.exit(1); }
+            console.log('report is about the pinned commit and executed nothing');
+          "
+      - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
+        run: |
+          node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ed25519');const fs=require('node:fs');fs.writeFileSync('/tmp/runner_pub.json',JSON.stringify([k.publicKey.export({format:'jwk'})]));fs.writeFileSync('/tmp/runner_priv.json',JSON.stringify(k.privateKey.export({format:'jwk'})));"
+      - name: build the core with live GitHub
+        working-directory: services/core
+        run: cargo build --locked --features live-github
+      - name: boot the core (live GitHub, trusted runner = this run's ephemeral key)
+        working-directory: services/core
+        run: |
+          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
+            ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
+      - name: import the signed evidence and verify the trust climb
+        env:
+          NEXUS_RUNNER_PRIV_JWK_FILE: /tmp/runner_priv.json
+          NEXUS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          NEXUS_RESULT_FILE: /tmp/repo-analyze-result.json
+          NEXUS_MANIFEST: ${{ github.workspace }}/capabilities/repo-analyze/nexus.manifest.json
+        working-directory: services/core
+        run: |
+          export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
+          node sim/repo_analyze_evidence.mjs
+      - name: keep the report as an artifact (the thing a person would read)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: repo-analyze-report
+          path: /tmp/repo-analyze-result.json
+          retention-days: 14
+      - name: teardown (dump core log on failure)
+        if: always()
+        run: |
+          if [ -f /tmp/nexus-core.pid ]; then kill "$(cat /tmp/nexus-core.pid)" 2>/dev/null || true; fi
+          if [ "${{ job.status }}" = "failure" ] && [ -f /tmp/nexus-core.log ]; then tail -60 /tmp/nexus-core.log; fi
