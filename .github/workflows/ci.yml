@@ -82,9 +82,17 @@ jobs:
           echo "== E2E (M1+M2)"; node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== SDK live lifecycle (real server, executed entirely via sdk/js)"; node ../../sdk/js/test/live_e2e.mjs 2>&1 | tee /tmp/sdk_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== dashboard smoke (real server)"; node ../dashboard/smoke_test.mjs 2>&1 | tee /tmp/dashboard.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
-          # ADR-037: real accounts. PBKDF2 cost is lowered for the suite only (the migration's CHECK floors it at 100k).
-          start 1 NEXUS_RL_WRITES=100000 NEXUS_PBKDF2_ITERATIONS=100000 || exit 1
+          # ADR-037: real accounts. PBKDF2 cost is lowered for the suite only (the migration's CHECK floors it at 100k),
+          # and the auth limits are raised here because this suite makes many signups from one address on purpose.
+          start 1 NEXUS_RL_WRITES=100000 NEXUS_PBKDF2_ITERATIONS=100000 NEXUS_RL_SIGNUP_PER_HOUR=1000 NEXUS_RL_LOGIN_PER_15M=1000 NEXUS_RL_LOGIN_EMAIL_PER_15M=1000 || exit 1
           echo "== auth E2E (signup, login, keys list/mint/revoke)"; node sim/auth_e2e.mjs 2>&1 | tee /tmp/auth_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # ADR-038: the endpoints that had no caller are the ones that had no limit. Two servers, because the
+          # question is whether a forwarded header is trusted: with the flag the per-account counter still
+          # stops a rotating address; without it the header must buy nothing.
+          start 1 NEXUS_PBKDF2_ITERATIONS=100000 NEXUS_TRUST_PROXY=1 NEXUS_RL_SIGNUP_PER_HOUR=3 NEXUS_RL_LOGIN_PER_15M=5 NEXUS_RL_LOGIN_EMAIL_PER_15M=3 || exit 1
+          echo "== auth rate limits, proxy trusted"; MODE=proxy node sim/auth_rate_limit_e2e.mjs 2>&1 | tee /tmp/auth_rl_proxy.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_PBKDF2_ITERATIONS=100000 NEXUS_RL_SIGNUP_PER_HOUR=3 || exit 1
+          echo "== auth rate limits, no trust flag (negative control)"; MODE=no_proxy node sim/auth_rate_limit_e2e.mjs 2>&1 | tee /tmp/auth_rl_noproxy.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))

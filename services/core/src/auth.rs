@@ -20,6 +20,10 @@ pub struct AppState {
     pub rl_writes_per_min: usize,
     pub rl_discovery_per_min: usize,
     pub rl: Mutex<HashMap<(Uuid, &'static str), VecDeque<Instant>>>,
+    /// ADR-038: sliding-window counters for endpoints that have no caller yet (signup / login), keyed by
+    /// client IP or by email. Bounded by `rl_max_keys` so an open signup cannot grow it without limit.
+    pub rl_key: Mutex<HashMap<String, VecDeque<Instant>>>,
+    pub rl_max_keys: usize,
     /// Capability layer (ADR-017): mock runtime enabled, every other adapter a refusing stub.
     pub runtimes: crate::runtime::Registry,
     /// Directory of local manifest fixtures used by `POST /projects/{id}/analyze`.
@@ -239,6 +243,40 @@ impl AppState {
         }
         q.push_back(now);
         Ok(())
+    }
+
+    /// ADR-038: the same sliding-window shape, keyed by an arbitrary string (a client IP, an email), for
+    /// endpoints that run before any caller exists. `limit == 0` turns the bucket off (used by suites that
+    /// need many calls through the same address); the default is never 0.
+    pub fn rate_key(&self, key: String, bucket: &'static str, limit: usize, window: Duration) -> ApiResult<()> {
+        if limit == 0 { return Ok(()); }
+        let mut m = self.rl_key.lock().unwrap();
+        let now = Instant::now();
+        let q = m.entry(key).or_default();
+        while let Some(t) = q.front() {
+            if now.duration_since(*t) > window { q.pop_front(); } else { break; }
+        }
+        if q.len() >= limit {
+            let wait = window.as_secs().saturating_sub(now.duration_since(*q.front().unwrap()).as_secs()).max(1);
+            let mut e = ApiError::new(StatusCode::TOO_MANY_REQUESTS, "RATE_LIMITED",
+                format!("{} limit {}/{}s", bucket, limit, window.as_secs()));
+            e.retry_after = Some(wait);
+            return Err(e);
+        }
+        q.push_back(now);
+        // Bounded map: over the cap, evict the key whose last hit is oldest. Eviction can only make one key
+        // more permissive, which is the failure direction that cannot lock a person out of their account.
+        if m.len() > self.rl_max_keys {
+            if let Some(victim) = m.iter().min_by_key(|(_, v)| v.back().copied()).map(|(k, _)| k.clone()) {
+                m.remove(&victim);
+            }
+        }
+        Ok(())
+    }
+
+    /// Forget one key's window (a successful login resets that account's failed-attempt counter).
+    pub fn rate_key_clear(&self, key: &str) {
+        self.rl_key.lock().unwrap().remove(key);
     }
 }
 

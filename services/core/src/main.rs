@@ -120,6 +120,8 @@ async fn main() {
         rl_writes_per_min: env("NEXUS_RL_WRITES", "60").parse().unwrap(),
         rl_discovery_per_min: env("NEXUS_RL_DISCOVERY", "30").parse().unwrap(),
         rl: Mutex::new(HashMap::new()),
+        rl_key: Mutex::new(HashMap::new()),
+        rl_max_keys: env("NEXUS_RL_MAX_KEYS", "50000").parse().unwrap(),
         runtimes,
         fixture_dir: env("NEXUS_FIXTURE_DIR", concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/capability")),
         webhook_secret: std::env::var("NEXUS_GITHUB_WEBHOOK_SECRET").ok().filter(|s| s.len() >= 16),
@@ -218,5 +220,6 @@ async fn main() {
     let app = v1.with_state(st);
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     println!("nexus-core listening on http://{} (sandbox, NXC_SANDBOX only)", bind);
-    axum::serve(listener, app).await.unwrap();
+    // ADR-038: the auth limiter needs the peer address, which only arrives with connect info.
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await.unwrap();
 }
