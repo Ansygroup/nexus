@@ -9,7 +9,7 @@ const PROJECTS = [
   { name: "Blog Network", url: "https://mohamedshelebi.blogspot.com", goal: "17 Blogger blogs; ad revenue across the network" },
   { name: "Stash Camp", url: "https://ansygroup.github.io/previews/stashcamp-v3/", goal: "Sell website-building services to US/EU small businesses" },
   { name: "Chatora", url: "https://chatora.us.ci", goal: "Chatbot SaaS; comment-keyword-to-DM automation for creators and businesses" },
-  { name: "NEXORA", url: "https://nexora.ivo.us.ci", goal: "Website-audit and growth reports SaaS for any business" },
+  { name: "NEXORA", url: "https://nexora.chatora.us.ci", goal: "Website-audit and growth reports SaaS for any business" },
   { name: "NEXUS", url: "https://github.com/Ansygroup/nexus", goal: "Neutral agent infrastructure: discovery, escrow, verification, settlement" },
   { name: "Write Intelligence", url: "", goal: "Multilingual AI writing assistant (in build)" },
   { name: "YouTube Network", url: "", goal: "8 channels, Islamic content; reach YouTube Partner Program thresholds" },
