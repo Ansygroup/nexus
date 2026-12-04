@@ -154,10 +154,11 @@ async fn main() {
         Ok(k) => k,
         Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
     };
+    // An ephemeral key is not part of the chain: it has no predecessor to be attested by, and nexus_keys is
+    // append-only, so writing its row would break chain_ok permanently for the sake of one start without a seed.
     if !receipt.persistent {
-        eprintln!("warning: NEXUS_RECEIPT_KEY is not set; the receipt key is ephemeral and receipts will not verify after a restart");
-    }
-    if let Err(e) = receipt_chain_sync(&pool, &receipt, prev_receipt.as_ref()).await {
+        eprintln!("warning: NEXUS_RECEIPT_KEY is not set; the receipt key {} is ephemeral, is NOT added to the key chain, and receipts will not verify after a restart", receipt.kid);
+    } else if let Err(e) = receipt_chain_sync(&pool, &receipt, prev_receipt.as_ref()).await {
         eprintln!("refusing to start: receipt key chain: {}", e);
         std::process::exit(4);
     }

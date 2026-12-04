@@ -152,13 +152,28 @@ async function phase4() {
     `tamper=${tamper.ok} broken=${broken.chain_ok}/${broken.broken_at} restore=${restore.ok} healed=${healed.chain_ok}/${healed.broken_at}`);
 }
 
+// K-5: no seed. The core must still start and sign, but the ephemeral key must stay out of the chain: one start
+// without a seed may not damage an append-only table.
+async function phase5() {
+  const st = load();
+  const kj = await keys();
+  const chain = Array.isArray(kj.chain) ? kj.chain : [];
+  const one = await single();
+  const log = process.env.NEXUS_SERVER_LOG && fs.existsSync(process.env.NEXUS_SERVER_LOG) ? fs.readFileSync(process.env.NEXUS_SERVER_LOG, 'utf8') : '';
+  const warned = /is ephemeral, is NOT added to the key chain/.test(log);
+  check('K-5.1', 'with no seed the core starts and signs with an ephemeral key that is not in the chain: chain unchanged, chain_ok still true, and the start says so',
+    one.kid !== kj.active_kid && !chain.some((c) => c.kid === one.kid) && chain.length === st.chain_len + 1 && kj.chain_ok === true && warned,
+    `single=${one.kid} active=${kj.active_kid} chain=${chain.length} ok=${kj.chain_ok} warned=${warned}`);
+}
+
 async function main() {
   console.log(`# ADR-039 key chain live checks | phase ${PHASE} | core ${BASE} | ${new Date().toISOString()}`);
   if (PHASE === 1) await phase1();
   else if (PHASE === 2) await phase2();
   else if (PHASE === 3) await phase3();
   else if (PHASE === 4) await phase4();
-  else throw new Error('KC_PHASE must be 1, 2, 3 or 4');
+  else if (PHASE === 5) await phase5();
+  else throw new Error('KC_PHASE must be 1, 2, 3, 4 or 5');
   const pass = results.filter((r) => r.ok).length;
   console.log(`\nRESULT phase ${PHASE}: ${pass}/${results.length} passed, ${results.length - pass} failed`);
   process.exit(pass === results.length ? 0 : 1);

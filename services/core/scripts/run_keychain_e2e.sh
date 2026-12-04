@@ -60,6 +60,19 @@ phase 3 "rotation: new key attested by the old one, old key retired and still ve
 restart 0 NEXUS_RECEIPT_KEY="$SEED2" || exit 2
 phase 4 "append-only history and a forged attestation"
 
+# K-5: no seed at all. The ephemeral key must stay out of the chain, and the start must say so.
+restart 0 || exit 2
+phase 5 "no seed: ephemeral key, chain untouched, warning in the log"
+
+# K-4: neither seed may appear anywhere in the server log the four starts wrote.
+echo "== K phase 6: the seeds never reach the server log"
+if grep -qF -e "$SEED1" -e "$SEED2" "$NEXUS_SERVER_LOG"; then
+  echo "FAIL [K-4.1] a seed appears in $NEXUS_SERVER_LOG"
+  FAILS=$((FAILS + 1))
+else
+  echo "PASS [K-4.1] neither seed appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
+fi
+
 pkill -x nexus-core 2>/dev/null
 echo "== keychain E2E: failed phases $FAILS"
 exit "$FAILS"
