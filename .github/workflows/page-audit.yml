@@ -3,6 +3,8 @@ name: page-audit
 # facts from the live public page. Nothing is clicked, submitted or logged in. No secrets, no owner data.
 run-name: page-audit ${{ github.run_id }}
 on:
+  push:
+    branches: [critic/multi]
   workflow_dispatch:
     inputs:
       sites:
