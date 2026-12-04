@@ -60,20 +60,75 @@ deployment, and it is strictly better than "no persistence at all".
 - The right answer for real money. Out of scope under the current "free only" constraint and blocked by
   G-LEGAL anyway. Recorded here so the ADR does not pretend A is the end state.
 
-## Decision proposed
+## Decision (owner, 2026-12-04)
 
-Take **A** now, and leave C and D documented. A is the smallest change that makes an old receipt
-verifiable after a restart, keeps the kid scheme, adds no schema and no dependency, and degrades
-honestly (if no seed is set, the core keeps today's ephemeral behaviour and says so at start).
+The three open questions are answered. The design is fixed as follows and the implementation follows
+this section, not the option list above.
 
-## What A changes
+1. **Seed: a secret environment variable, kept in the vault.** `NEXUS_RECEIPT_KEY` holds the base64
+   32-byte Ed25519 seed. It is stored in the vault, and it is forbidden in the repository, in any file
+   on disk, and in any log line. Option C (private key material in the database, sealed with a KEK) is
+   deferred until we need automatic rotation; when that happens, the sealed-private-key half of C is
+   added on top of what is built now.
+2. **Rotation every 90 days.** The old key stays published for verification **forever**, marked
+   `retired`. Verification never loses an old key; only signing moves on.
+3. **A signed chain.** Each new key's public key is signed by the previous key, and the first key in
+   the chain is pinned in this document. A verifier can therefore tell a genuine rotation from a
+   substituted key: a key that is not attested by its predecessor is not part of the chain.
 
-- `main.rs`: read `NEXUS_RECEIPT_KEY` (base64, 32 bytes) and `NEXUS_RECEIPT_KEYS_RETIRED`; fall back to
-  `SigningKey::generate` with a one-line warning that receipts will not survive a restart.
-- `auth.rs`: `AppState` gains `nexus_retired: Vec<(String, VerifyingKey)>`.
-- `registry.rs`: `GET /v1/nexus/keys` (active + retired). `/v1/nexus/key` unchanged.
+### Chain format
+
+`GET /v1/nexus/keys` returns:
+
+```json
+{
+  "active_kid": "nexus-1a2b3c4d5e6f",
+  "rotation_due_at": "2027-03-04T00:00:00Z",
+  "chain": [
+    {"kid": "nexus-1a2b3c4d5e6f", "alg": "EdDSA", "jwk": {...}, "created_at": "...", "retired_at": null,
+     "attestation": null},
+    {"kid": "nexus-9f8e7d6c5b4a", "alg": "EdDSA", "jwk": {...}, "created_at": "...", "retired_at": "...",
+     "attestation": {"signed_by_kid": "nexus-1a2b3c4d5e6f",
+                     "payload_sha256": "...", "signature": "..."}}
+  ]
+}
+```
+
+- The attestation payload is canonical JSON:
+  `{"purpose":"nexus-key-attestation","kid":<new>,"jwk":<new>,"created_at":<new>,"previous_kid":<old>}`,
+  signed by the **previous** key. `payload_sha256` is included so a verifier can check the signature
+  against a payload it rebuilds itself rather than trusting ours.
+- The genesis key has `attestation: null` and its fingerprint is pinned below. Everything after it must
+  chain back to that fingerprint.
+- The chain is stored in the database (`nexus_keys`, public material and attestations only — never a
+  private key), append-only, one row per key. Seeds stay in the environment; the table never needs a KEK
+  because it never holds a secret.
+- Rotation procedure: put the new seed in `NEXUS_RECEIPT_KEY` and the outgoing seed in
+  `NEXUS_RECEIPT_KEY_PREV` for one start; the core writes the attestation and marks the old key
+  `retired`; then remove `NEXUS_RECEIPT_KEY_PREV`. The old private key is never stored anywhere.
+- 90 days: `rotation_due_at` is `created_at + 90d`, surfaced by `/v1/nexus/keys`, warned about at start
+  once it passes, and reported by a weekly CI check. It is a warning, never an automatic key change:
+  rotation stays a deliberate act.
+
+### Genesis fingerprint
+
+The first key's fingerprint is recorded here when the chain is created (first deploy with
+`NEXUS_RECEIPT_KEY` set). Until that line is filled in, the chain has no pinned root and this ADR is
+not implemented. **Placeholder: to be recorded by the implementation PR.**
+
+## What the implementation changes
+
+- `main.rs`: read `NEXUS_RECEIPT_KEY` (base64, 32 bytes) and, during a rotation only,
+  `NEXUS_RECEIPT_KEY_PREV`; fall back to `SigningKey::generate` with a one-line warning that receipts
+  will not survive a restart (the sandbox default stays usable, and the warning is honest).
+- Migration `0012_nexus_keys.sql`: `nexus_keys(kid text primary key, alg text, public_jwk jsonb,
+  created_at timestamptz, retired_at timestamptz, attestation jsonb)`, append-only trigger in the style
+  of `audit_logs`.
+- `auth.rs`: `AppState` gains the active key, the retired public keys, and `rotation_due_at`.
+- `registry.rs`: `GET /v1/nexus/keys` (active + chain + `rotation_due_at`); `/v1/nexus/key` unchanged.
 - `tasks.rs`: no change — the receipt already embeds `nexus_kid`.
-- No migration.
+- The seed is read into memory once, never formatted into a log line, never echoed in an error, never
+  returned by any endpoint.
 
 ## Test plan (each one a named check in `sim/e2e.mjs`)
 
@@ -91,9 +146,13 @@ honestly (if no seed is set, the core keeps today's ephemeral behaviour and says
 
 ## Open questions for the owner
 
-1. Where is the seed kept in the deployment we eventually use (plain env, platform secret store, file)?
-   That choice is the deployment's, but it decides whether A is enough or C is needed.
-2. Rotation cadence: manual on suspicion only, or scheduled (e.g. every 90 days)?
-3. Do we want the key history itself signed as a chain (each new key attested by the previous one), so a
-   verifier can tell a genuine rotation from a substituted key? That is a small addition to A and a real
-   security gain, but it changes the trust story and should be an explicit decision.
+None. The three that were open are answered above. The one thing the implementation still needs from
+the owner is operational, not design: the actual seed value, which lives in the vault and never in a
+message.
+
+## Not in scope
+
+- Sealed private keys in the database (option C). Deferred until automatic rotation is needed.
+- KMS/HSM (option D). Blocked by G-LEGAL and by "free only".
+- Automatic rotation on the 90-day mark. The date is surfaced and warned about; changing the key stays
+  a deliberate, attested act.
