@@ -10,7 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { Nexus, SandboxAgent, canonical, sha256hex } from './nexus_client.mjs';
+import { Nexus, SandboxAgent, canonical, sha256hex, money } from './nexus_client.mjs';
 import { A } from './agents.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
@@ -56,6 +56,9 @@ async function sandboxTask() {
   if (org.status !== 201) throw new Error('org ' + org.text);
   const o = { id: org.json.org_id, token: org.json.dev_token };
   await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: 5_000_000 });
+  // A task needs an active budget policy before it can be opened (POLICY_DENIED otherwise).
+  const pol = await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(5_000_000), daily_max: money(50_000_000), monthly_max: money(100_000_000) });
+  if (pol.status !== 201) throw new Error('policy ' + pol.text);
   const a = new SandboxAgent(nx, 'kc-requester', 'Keychain Requester');
   await a.register(o.id, o.token);
   const v = await a.verifyEndpoint(); // an unverified agent cannot open a task (AGENT_NOT_ACTIVE)
