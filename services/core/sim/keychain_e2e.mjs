@@ -161,8 +161,9 @@ async function phase5() {
   const one = await single();
   const log = process.env.NEXUS_SERVER_LOG && fs.existsSync(process.env.NEXUS_SERVER_LOG) ? fs.readFileSync(process.env.NEXUS_SERVER_LOG, 'utf8') : '';
   const warned = /is ephemeral, is NOT added to the key chain/.test(log);
+  // The core signs with the ephemeral key, so active_kid names it; the point is that the chain does not.
   check('K-5.1', 'with no seed the core starts and signs with an ephemeral key that is not in the chain: chain unchanged, chain_ok still true, and the start says so',
-    one.kid !== kj.active_kid && !chain.some((c) => c.kid === one.kid) && chain.length === st.chain_len + 1 && kj.chain_ok === true && warned,
+    one.kid === kj.active_kid && !chain.some((c) => c.kid === one.kid) && chain.length === st.chain_len + 1 && kj.chain_ok === true && warned,
     `single=${one.kid} active=${kj.active_kid} chain=${chain.length} ok=${kj.chain_ok} warned=${warned}`);
 }
 
