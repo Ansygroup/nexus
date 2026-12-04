@@ -58,6 +58,8 @@ async function sandboxTask() {
   await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: 5_000_000 });
   const a = new SandboxAgent(nx, 'kc-requester', 'Keychain Requester');
   await a.register(o.id, o.token);
+  const v = await a.verifyEndpoint(); // an unverified agent cannot open a task (AGENT_NOT_ACTIVE)
+  if (v.status !== 200) throw new Error('verify ' + v.text);
   const t = await a.call('POST', '/v1/tasks', A.taskBody('https://example.test/', { budget: 5_000_000 }));
   if (t.status !== 201) throw new Error('task ' + t.text);
   return { org: o, agent: a, task: t.json };
