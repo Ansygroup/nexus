@@ -53,6 +53,9 @@ jobs:
         run: cargo test --locked --features live-github runtime_actions 2>&1 | tee /tmp/cargo-test-live.log | tail -8
       - name: tool check (python3, curl)
         run: python3 --version && curl --version | head -1
+      - name: workflow step order (a run step before checkout cannot inherit a working-directory)
+        # this job runs with working-directory: services/core, so the path is relative to it
+        run: python3 scripts/workflow_order_check.py
       - name: every migration file is listed in the array that applies it
         run: python3 scripts/migrations_listed_test.py
       - name: run suites
