@@ -1,0 +1,41 @@
+name: giando-critic
+# Role-based critic of ONE public page (owner request 2026-12-04 13:03 via Main). Public URL only, no secrets, no owner data.
+# Free model: GitHub Models with the run's own GITHUB_TOKEN. The opinions are LLM judgments of screenshots, not real visitors.
+run-name: giando-critic ${{ github.run_id }}
+on:
+  workflow_dispatch:
+  push:
+    branches: [critic/giando]
+permissions:
+  contents: read
+  models: read
+jobs:
+  critic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      URL: https://ansygroup.github.io/previews/giando-3d/
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: playwright
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i playwright@1 >/dev/null 2>&1 && npx playwright install --with-deps chromium 2>&1 | tail -2
+          echo "NODE_PATH=/tmp/pw/node_modules" >> "$GITHUB_ENV"
+      - name: screenshots
+        run: |
+          cp tools/critic/shots.mjs /tmp/pw/shots.mjs && node /tmp/pw/shots.mjs
+      - name: critic (free model)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node tools/critic/critic.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: critic
+          path: out/
+          retention-days: 7
