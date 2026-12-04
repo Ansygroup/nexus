@@ -58,13 +58,13 @@ async function main() {
       after.status === 401, j(after));
 
     // T-RL-5: the per-IP login limit exists independently of the account counter.
-    const codes = [];
+    const ipCodes = [];
     for (let i = 0; i < 6; i++) {
       const r = await post('/v1/auth/login', { email: `nobody-${i}-${sfx}@example.test`, password }, `192.0.2.${7}`);
-      codes.push(r.status);
+      ipCodes.push(r.status);
     }
     check('T-RL-5', 'login: 5 attempts from one address allowed, the 6th is 429',
-      codes.slice(0, 5).every((c) => c === 401) && codes[5] === 429, codes.join(','));
+      ipCodes.slice(0, 5).every((c) => c === 401) && ipCodes[5] === 429, ipCodes.join(','));
   } else {
     // T-RL-6: the negative control. Same rotating header, no trust flag: every request counts as the one
     // socket it came from, so the header cannot buy a fresh allowance.
