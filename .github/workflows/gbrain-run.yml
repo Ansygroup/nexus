@@ -7,6 +7,8 @@ name: gbrain-run
 run-name: gbrain-run ${{ github.run_id }}
 on:
   workflow_dispatch:
+  push:
+    branches: [sandbox/gbrain-run]   # this branch only, until the workflow is on main
 permissions:
   contents: read
 jobs:
