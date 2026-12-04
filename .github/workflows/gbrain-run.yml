@@ -69,18 +69,16 @@ jobs:
           python3 - <<'PY'
           import re
           log = open('out/run.log').read()
-          secs = re.split(r'^### ', log, flags=re.M)[1:]
-          res = {}
-          for s in secs:
-              head = s.splitlines()[0]
-              if head.startswith('exit='): continue
-              m = re.search(r'^### exit=(\d+)', '### ' + s, flags=re.M)
-              res[head] = int(m.group(1)) if m else None
+          res, cur, body = {}, None, {}
+          for line in log.splitlines():
+              if line.startswith('### exit='): res[cur] = int(line[9:]); continue
+              if line.startswith('### '): cur = line[4:]; body[cur] = ''; continue
+              if cur: body[cur] += line + '\n'
           print(res)
+          s = body['bun src/cli.ts search zebrafish --json']
           assert res.get('bun src/cli.ts --version') == 0
           assert res.get('bun src/cli.ts init --pglite --no-embedding') == 0, 'init failed'
           assert res.get('bun src/cli.ts import /corpus --no-embed') == 0, 'import failed'
-          s = [x for x in secs if x.startswith('bun src/cli.ts search')][0]
           assert res.get('bun src/cli.ts search zebrafish --json') == 0 and 'nexus-notes' in s, 'search did not find the page'
           print('PASS gbrain: init, import, keyword search found the synthetic page, all in --network none')
           PY
