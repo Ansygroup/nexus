@@ -1,0 +1,105 @@
+{
+  "manifest_version": "1",
+  "project": "nexus-push-notify",
+  "commit_sha": "0000000000000000000000000000000000000000",
+  "license": "UNLICENSED",
+  "capabilities": [
+    {
+      "key": "push.notify",
+      "description": "Sends one notification through ntfy's publish API to a topic the caller names, and returns the server's message id or the refusal.",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "topic",
+          "message"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "topic": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 250
+          },
+          "priority": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1
+          },
+          "tags": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "required": [
+          "ok",
+          "topic",
+          "http_status",
+          "message_id",
+          "error"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "http_status": {
+            "type": "integer",
+            "minimum": 100,
+            "maximum": 599
+          },
+          "message_id": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "error": {
+            "type": "string",
+            "maxLength": 400
+          }
+        }
+      },
+      "runtime": {
+        "kinds": [
+          "github_actions"
+        ],
+        "gpu": false,
+        "vram_mb": 0,
+        "memory_mb": 256,
+        "region": "any"
+      },
+      "permissions": {
+        "network": "egress_allowlist",
+        "egress_allowlist": [
+          "ntfy.sh"
+        ],
+        "secrets": [],
+        "filesystem": "none"
+      },
+      "execution_policy": {
+        "max_timeout_seconds": 60,
+        "max_cost_micro": 0,
+        "idempotent": false
+      },
+      "entrypoint": {
+        "kind": "command",
+        "argv": [
+          "node",
+          "capabilities/push-notify/entrypoint.mjs"
+        ]
+      }
+    }
+  ]
+}
