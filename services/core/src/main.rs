@@ -32,7 +32,7 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 12] = [
+const MIGRATIONS: [(&str, &str); 13] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -48,6 +48,8 @@ const MIGRATIONS: [(&str, &str); 12] = [
     ("0011_settlement_ledger_invariant", include_str!("../migrations/0011_settlement_ledger_invariant.sql")),
     // ADR-036: repo_visibility may be public or private (unlisted).
     ("0012_unlisted_projects", include_str!("../migrations/0012_unlisted_projects.sql")),
+    // ADR-037: users + a real api-key table (label / prefix / last use / revoke). Idempotent.
+    ("0013_real_auth", include_str!("../migrations/0013_real_auth.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
