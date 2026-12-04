@@ -83,6 +83,14 @@ except Exception as e: print('DB_QUERY_FAIL', repr(e)[:150])
 import os, glob
 home = os.path.expanduser('~/.mcp_memory_archive')
 print('ARCHIVE_FILES', {d: len(glob.glob(f'{home}/{d}/*')) for d in ('daily', 'compressed', 'metadata')})
+try:
+    print('SOFT_DELETED', con.execute('SELECT count(*) FROM memories WHERE deleted_at IS NOT NULL').fetchone(), 'SUPERSEDED', con.execute('SELECT count(*) FROM memories WHERE superseded_by IS NOT NULL').fetchone())
+    for g, items in groups.items():
+        n = sum(con.execute('SELECT count(*) FROM memories WHERE content=? AND deleted_at IS NULL AND superseded_by IS NULL', (t,)).fetchone()[0] for t in items)
+        print('LIVE_ROWS', g, n, 'of', len(items))
+except Exception as e: print('SQL_FAIL', repr(e)[:150])
+import subprocess
+print('JSON_FILES_WRITTEN', subprocess.run("find /home/run /tmp -type f \\( -name '*.json' -o -name '*archive*' \\) -not -path '*/hf/*' 2>/dev/null | head -20", shell=True, capture_output=True, text=True).stdout.strip()[:800])
 lost = sum(n - k for k, n in res.values())
 print('RESULT', 'ALL_KEPT' if lost == 0 else f'LOST_{lost}_ORIGINAL_TEXTS')
 sys.exit(0)
