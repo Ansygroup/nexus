@@ -48,10 +48,16 @@ jobs:
             -e NEO4J_server_memory_heap_max__size=1g \
             -e NEO4J_server_memory_pagecache_size=512m \
             neo4j:5.18-community
-          # models are pulled with internet first, then the server runs on the internal network only
-          # pull in the foreground so failures are visible and nothing is killed mid-exec
-          docker run --rm -v mfmodels:/root/.ollama ollama/ollama:latest pull $MODEL 2>&1 | tail -3
-          docker run --rm -v mfmodels:/root/.ollama ollama/ollama:latest pull nomic-embed-text 2>&1 | tail -3
+          # models are pulled with internet first: a temporary ollama SERVER on the default network, pull via exec
+          # (a bare `docker run ... pull` has no server to talk to and fails silently), then it is replaced by the
+          # internal-network server that reuses the same volume
+          docker run -d --name ollama-pull -v mfmodels:/root/.ollama ollama/ollama:latest
+          for i in $(seq 1 30); do docker exec ollama-pull ollama list >/dev/null 2>&1 && break; sleep 2; done
+          docker exec ollama-pull ollama pull $MODEL
+          docker exec ollama-pull ollama pull nomic-embed-text
+          docker exec ollama-pull ollama list | tee mfout/models.txt
+          docker exec ollama-pull ollama list | grep -q "$MODEL" || { echo "MODEL_PULL_FAILED"; exit 1; }
+          docker rm -f ollama-pull
           df -h / | tail -1
           docker run -d --name ollama --network mfnet -v mfmodels:/root/.ollama \
             -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_KEEP_ALIVE=30m -e OLLAMA_NUM_CTX=8192 ollama/ollama:latest
@@ -85,10 +91,13 @@ jobs:
         run: |
           docker exec ollama sh -c "time ollama run $MODEL 'Reply with the single word OK'" 2>&1 | tail -12
       - name: headless run
+        shell: bash
         run: |
           set +e
           timeout 8400 docker exec mf-app python /work/driver.py 2>&1 | tee mfout/driver.log | tail -80
-          echo "driver_exit=$?"
+          rc=${PIPESTATUS[0]}
+          echo "driver_exit=$rc" | tee mfout/driver_exit.txt
+          echo "$rc" > mfout/.rc
       - name: collect
         if: always()
         run: |
@@ -105,6 +114,12 @@ jobs:
           name: mirofish-run
           path: mfout/
           retention-days: 7
+      - name: fail the job if the simulation failed
+        if: always()
+        run: |
+          rc=$(cat mfout/.rc 2>/dev/null || echo 99)
+          echo "driver rc=$rc"
+          test "$rc" = "0"
       - name: teardown
         if: always()
         run: docker rm -f mf-app ollama neo4j ollama-pull 2>/dev/null; docker network rm mfnet 2>/dev/null; true
