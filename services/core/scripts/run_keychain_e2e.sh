@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# ADR-039 live checks: the receipt key chain across restarts. Four server starts against one database, because
+# persistence, rotation and append-only history are exactly the properties a single process cannot show.
+#   K-1  same seed, restart  -> same kid, chain does not grow, an old receipt still verifies
+#   K-2  new seed + PREV     -> one attested key added, the old one retired, old receipts still verify
+#   K-3  guard trigger + a forged attestation -> history cannot be rewritten, and a broken chain is reported
+# Seeds are generated here, held in shell variables, and never written to a file or echoed: test values only,
+# same shape as production (base64 of a 32-byte Ed25519 seed). Sandbox credits only, 127.0.0.1 only.
+# Usage: scripts/run_keychain_e2e.sh [log-file]
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export PATH="$HOME/.cargo/bin:$PATH"
+LOG="${1:-tests/keychain_e2e_$(date -u +%F).log}"
+mkdir -p "$(dirname "$LOG")"
+exec > >(tee "$LOG") 2>&1
+
+export NEXUS_BIND=127.0.0.1:18080 NEXUS_BASE=http://127.0.0.1:18080
+export NEXUS_SERVER_LOG=/tmp/nexus-core-keychain.log KC_STATE=/tmp/keychain-state.json
+export NEXUS_ROOT_TOKEN="${NEXUS_ROOT_TOKEN:-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')}"
+export PSQL="${PSQL:-psql}"
+
+echo "== ADR-039 key chain E2E $(date -u +%FT%TZ)"
+if [ -z "${NEXUS_DB_URL:-}" ]; then
+  NEXUS_DB_URL=$(scripts/pg_start.sh | tail -1) || { echo "postgres failed"; exit 2; }
+  export NEXUS_DB_URL
+  export PSQL="${PG_BIN:-/tmp/nexus-pgbin/pgserver/pginstall/bin}/psql"
+fi
+echo "== database: ${NEXUS_DB_URL%%\?*}"
+[ -x ./target/debug/nexus-core ] || { cargo build --quiet || { echo "build failed"; exit 2; }; }
+
+SEED1=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64"))')
+SEED2=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64"))')
+[ "$SEED1" != "$SEED2" ] || { echo "seed generation collided"; exit 2; }
+rm -f "$KC_STATE"
+
+restart() { # restart <migrations 1|0> [KEY=VALUE ...]
+  local mig=$1; shift
+  pkill -x nexus-core 2>/dev/null; sleep 0.5
+  env NEXUS_APPLY_MIGRATIONS="$mig" NEXUS_DB_URL="$NEXUS_DB_URL" "$@" ./target/debug/nexus-core >> "$NEXUS_SERVER_LOG" 2>&1 &
+  for _ in $(seq 1 60); do curl -sf "$NEXUS_BASE/v1/health" >/dev/null && return 0; sleep 0.2; done
+  echo "server did not start"; tail -20 "$NEXUS_SERVER_LOG"; return 1
+}
+
+FAILS=0
+phase() { # phase <n> <description>
+  echo "== K phase $1: $2"
+  KC_PHASE="$1" node sim/keychain_e2e.mjs
+  [ $? -eq 0 ] || FAILS=$((FAILS + 1))
+}
+
+restart 1 NEXUS_RECEIPT_KEY="$SEED1" || exit 2
+phase 1 "genesis key published, receipt signed"
+
+restart 0 NEXUS_RECEIPT_KEY="$SEED1" || exit 2
+phase 2 "same seed after a restart: same kid, chain unchanged, old receipt still verifies"
+
+restart 0 NEXUS_RECEIPT_KEY="$SEED2" NEXUS_RECEIPT_KEY_PREV="$SEED1" || exit 2
+phase 3 "rotation: new key attested by the old one, old key retired and still verifying"
+
+restart 0 NEXUS_RECEIPT_KEY="$SEED2" || exit 2
+phase 4 "append-only history and a forged attestation"
+
+pkill -x nexus-core 2>/dev/null
+echo "== keychain E2E: failed phases $FAILS"
+exit "$FAILS"

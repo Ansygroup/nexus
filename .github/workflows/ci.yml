@@ -152,6 +152,50 @@ jobs:
             /tmp/lifecycle_live.log
             /tmp/nexus-core.log
 
+  # ADR-039: the receipt key chain. Persistence, rotation and append-only history need process restarts and a
+  # database that survives them, so this runs as its own job instead of inside the one-process suites above.
+  keychain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    env:
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      PSQL: psql
+      PGPASSWORD: nexus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: build
+        run: cargo build --locked
+      - name: receipt key chain across restarts (K-1 persistence, K-2 rotation, K-3 append-only)
+        run: bash scripts/run_keychain_e2e.sh
+      - name: upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keychain-log
+          path: services/core/tests/keychain_e2e_*.log
+
   analyzer:
     runs-on: ubuntu-latest
     steps:
