@@ -105,6 +105,9 @@ pub async fn register_github(st: S, m: Method, uri: Uri, h: HeaderMap, body: Byt
             .fetch_one(&mut *tx).await
             .map_err(|e| match &e {
                 sqlx::Error::Database(d) if d.message().contains("duplicate") => ApiError::conflict("PROJECT_EXISTS", "this repository (or project name) is already registered in your org; use POST /v1/projects/{id}/resolve"),
+                // A constraint tells the truth about what failed; "name must be ..." for every database error hid a
+                // visibility check behind a field that was fine.
+                sqlx::Error::Database(d) if d.message().contains("projects_repo_visibility_check") => ApiError::bad("BAD_FIELD", "visibility must be public or private"),
                 sqlx::Error::Database(_) => ApiError::bad("BAD_FIELD", "name must be 2-63 chars [a-z0-9._-]"),
                 _ => e.into(),
             })?;
