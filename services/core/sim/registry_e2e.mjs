@@ -78,10 +78,12 @@ async function main() {
   const pubGpl = await call(B, 'POST', '/v1/projects/github', { provider: 'github', owner: 'brackenhill', repository: 'gpl-tools', visibility: 'public', name: `gpl-public-${sfx}` });
   const gplMan = JSON.parse(fs.readFileSync(new URL('../fixtures/capability/word_tools.json', import.meta.url)));
   gplMan.license = 'GPL-3.0';   // the manifest's own licence is what the listing gate reads, not the repository's
+  gplMan.commit_sha = '5a1c3e7b9d2f406182736455463728190abcdef0';  // a manifest describes one commit: this repository's pinned SHA
   const pubGplAn = await call(B, 'POST', `/v1/projects/${pubGpl.json?.project?.id}/analyze`, { manifest: gplMan, visibility: 'public' });
   check('T-REG-10', 'the same copyleft repo registered PUBLIC is refused a public listing (LICENSE_NOT_PUBLISHABLE) — the gate did not move',
     pubGpl.status === 201 && pubGplAn.status === 422 && pubGplAn.json?.code === 'LICENSE_NOT_PUBLISHABLE', `${pubGpl.status} ${pubGplAn.status} ${j(pubGplAn)}`);
   const unlMan = JSON.parse(fs.readFileSync(new URL('../fixtures/capability/word_tools.json', import.meta.url)));
+  unlMan.commit_sha = '{GPL}';
   const unlPub = await call(A, 'POST', `/v1/projects/${unlId}/analyze`, { manifest: unlMan, visibility: 'public' });
   check('T-REG-8', 'an unlisted project cannot produce a listed capability -> 422 PROJECT_UNLISTED (the licence gate is not bypassed by a flag)',
     unlPub.status === 422 && unlPub.json?.code === 'PROJECT_UNLISTED', `${unlPub.status} ${j(unlPub)}`);
