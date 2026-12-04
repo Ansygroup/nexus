@@ -33,12 +33,12 @@ jobs:
         run: |
           set -euo pipefail
           [ "$(git -C src rev-parse HEAD)" = "$SHA" ]
-          docker pull -q oven/bun:1.2
-          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' oven/bun:1.2)" >> "$GITHUB_ENV"
+          docker pull -q oven/bun:latest
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' oven/bun:latest)" >> "$GITHUB_ENV"
       - name: stage A, dependencies (registry only, scripts off, lockfile frozen)
         run: |
           set -euo pipefail
-          chmod -R a+rX src
+          chmod -R a+rwX src
           docker run --rm -v "$PWD/src:/work" -w /work --user 1000:1000 -e HOME=/tmp --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 3g "$IMG" bun install --frozen-lockfile --ignore-scripts 2>&1 | tail -8
       - name: synthetic corpus (no owner data)
         run: |
