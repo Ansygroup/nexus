@@ -75,12 +75,23 @@ pub fn require_root(st: &AppState, headers: &HeaderMap) -> ApiResult<()> {
 }
 
 pub async fn bearer_org(st: &AppState, headers: &HeaderMap) -> ApiResult<Uuid> {
+    bearer_key(st, headers).await.map(|(org, _)| org)
+}
+
+/// ADR-037: the same check, also returning which key was used (for `DELETE /v1/auth/keys/{id}` warnings).
+/// A revoked key and an unknown key get the identical answer on purpose: telling a caller that a key
+/// exists but was revoked leaks that it was once valid. `last_used_at` advances here, so a stale key is
+/// visible in `GET /v1/auth/keys`.
+pub async fn bearer_key(st: &AppState, headers: &HeaderMap) -> ApiResult<(Uuid, Option<Uuid>)> {
     let t = bearer(headers).ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "bearer token required"))?;
-    let row = sqlx::query("SELECT org_id FROM org_tokens WHERE token_sha256 = $1")
+    let row = sqlx::query(
+        "UPDATE org_tokens SET last_used_at = now() \
+         WHERE token_sha256 = $1 AND revoked_at IS NULL RETURNING org_id, id")
         .bind(sha256_hex(t.as_bytes()))
         .fetch_optional(&st.pool)
         .await?;
-    row.map(|r| r.get::<Uuid, _>("org_id")).ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "unknown token"))
+    row.map(|r| (r.get::<Uuid, _>("org_id"), r.get::<Option<Uuid>, _>("id")))
+        .ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "unknown token"))
 }
 
 /// Parsed `Signature-Input: sig1=("@method" "@target-uri" "content-digest");created=..;nonce="..";keyid="<agent>:<kid>";alg="ed25519"`

@@ -17,8 +17,10 @@ CREATE TABLE IF NOT EXISTS users (
   last_login_at timestamptz
 );
 
--- Case-insensitive per tenant: one person, one account, no duplicate by capitalisation.
-CREATE UNIQUE INDEX IF NOT EXISTS users_org_email_key ON users (org_id, lower(email));
+-- One person, one account: the email is unique across the whole product (case-insensitively), because
+-- login takes an email and nothing else. A per-tenant index would make the same email ambiguous.
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_key ON users (lower(email));
+CREATE INDEX IF NOT EXISTS users_org_idx ON users (org_id);
 
 ALTER TABLE org_tokens ADD COLUMN IF NOT EXISTS id           uuid;
 ALTER TABLE org_tokens ADD COLUMN IF NOT EXISTS label        text;

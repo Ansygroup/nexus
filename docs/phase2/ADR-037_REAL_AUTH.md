@@ -24,7 +24,8 @@ password, and API keys that can be seen, named, rotated and revoked.
 
 ### Accounts
 
-- A new table `users` holds a person: `org_id`, `email` (case-insensitive unique per org),
+- A new table `users` holds a person: `org_id`, `email` (case-insensitive, unique across the whole
+  product - login takes an email and nothing else, so a per-tenant index would make it ambiguous),
   `password_hash`, `salt`, `iterations`, timestamps. A user belongs to exactly one organization;
   multi-user organizations are out of scope here (the org is the tenant, the user is the owner).
 - `POST /v1/auth/signup` creates an organization and its first user in one transaction, and returns
@@ -88,7 +89,7 @@ revoked leaks that the key was once valid.
    mints nothing;
 4. a revoked key is refused, and an unknown key gets the identical response;
 5. listing keys shows `prefix`/`label`/`last_used_at` and never a plaintext key;
-6. two users with the same email in different orgs are both valid; the same email twice in one org
-   is refused;
+6. the same email twice is refused with `EMAIL_TAKEN`, and the failed attempt leaves no empty
+   organization behind (the whole signup is one transaction);
 7. `last_used_at` advances on a successful call;
 8. PBKDF2 re-hash on login when the stored iteration count is lower.

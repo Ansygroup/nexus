@@ -7,6 +7,7 @@
 //! webhook answers 503), NEXUS_DISABLE_MOCK_RUNTIME=1 (tests the runtime-unavailable path).
 //! v0.2: NEXUS_GITHUB_MODE=fake|live (default fake; live needs --features live-github), NEXUS_GITHUB_FIXTURES (fake dir).
 mod a2a;
+mod accounts; // ADR-037: signup / login / api keys
 mod approvals;
 mod auth;
 mod canon;
@@ -26,7 +27,7 @@ mod settlement;
 mod tasks;
 mod webhook;
 
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::Router;
 use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
@@ -141,6 +142,10 @@ async fn main() {
     let v1 = Router::new()
         .route("/v1/health", get(r::health))
         .route("/v1/nexus/key", get(r::nexus_key))
+        .route("/v1/auth/signup", post(accounts::signup))
+        .route("/v1/auth/login", post(accounts::login))
+        .route("/v1/auth/keys", post(accounts::mint_key).get(accounts::list_keys))
+        .route("/v1/auth/keys/{key_id}", delete(accounts::revoke_key))
         .route("/v1/sandbox/orgs", post(r::sandbox_org))
         .route("/v1/sandbox/credits", post(r::sandbox_credits))
         .route("/v1/sandbox/sweep-deadlines", post(r::sandbox_sweep))
