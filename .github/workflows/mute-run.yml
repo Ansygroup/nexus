@@ -52,7 +52,11 @@ jobs:
             run node --version
             run node_modules/.bin/oxlint
             run node scripts/check-architecture.mjs
-            run node_modules/.bin/tsx --test tests/*.test.ts
+            echo "### node_modules/.bin/tsx --test tests/*.test.ts"
+            node_modules/.bin/tsx --test tests/*.test.ts > /tmp/t.log 2>&1; echo "### exit=$?"
+            echo "### SUMMARY"; grep -E "^ℹ (tests|suites|pass|fail|cancelled|skipped|todo)" /tmp/t.log
+            echo "### FAILED TEST FILES"; grep -E "^test at tests/" /tmp/t.log | sed -E "s/:[0-9]+:[0-9]+$//" | sort | uniq -c | sort -rn | head -40
+            echo "### FIRST ERROR LINES"; grep -E "Error|EACCES|ENOENT|docker|spawn" /tmp/t.log | sort | uniq -c | sort -rn | head -12
           ' > out/run.log 2>&1; echo "container exit=$?" >> out/run.log
           python3 - <<'PY'
           cur, res = None, {}
@@ -66,7 +70,7 @@ jobs:
               m = re.findall(r'^# %s (\d+)' % k, log, flags=re.M)
               if m: print('node test', k, m[-1])
           PY
-          grep -n "^### " out/run.log | head -20
+          sed -n '/### SUMMARY/,$p' out/run.log | cut -c1-200 | head -70
       - uses: actions/upload-artifact@v4
         if: always()
         with:
