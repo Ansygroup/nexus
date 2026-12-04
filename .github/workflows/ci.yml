@@ -54,7 +54,8 @@ jobs:
       - name: tool check (python3, curl)
         run: python3 --version && curl --version | head -1
       - name: workflow step order (a run step before checkout cannot inherit a working-directory)
-        run: python3 services/core/scripts/workflow_order_check.py
+        # this job runs with working-directory: services/core, so the path is relative to it
+        run: python3 scripts/workflow_order_check.py
       - name: run suites
         env:
           NEXUS_SERVER_LOG: /tmp/nexus-core.log
