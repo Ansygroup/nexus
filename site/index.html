@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS — projects become agents</title>
+<meta name="description" content="NEXUS turns a project into an agent: a task in, a finished result out, with evidence for every step. This page is a static snapshot of real test runs, not a live server.">
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#121722; --panel2:#0f141d; --line:#1f2735;
+    --ink:#e7edf7; --muted:#94a3b8; --dim:#64748b;
+    --ok:#34d399; --warn:#fbbf24; --accent:#60a5fa;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{width:100%;max-width:960px;margin:0 auto;padding:0 20px}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  a:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+
+  /* the honest banner: first thing on the page, impossible to miss */
+  .snapshot{
+    background:#1b1508;border-bottom:1px solid #3a2d0d;color:#fde68a;
+    font-size:14px;line-height:1.5;
+  }
+  .snapshot .wrap{padding:12px 20px}
+  .snapshot strong{color:#fef3c7}
+  .snapshot code{background:#2a2009;padding:1px 4px;border-radius:4px;font-size:13px;white-space:nowrap}
+
+  header{padding:56px 0 8px}
+  .eyebrow{color:var(--dim);font-size:13px;letter-spacing:.14em;text-transform:uppercase;margin:0 0 14px}
+  h1{font-size:clamp(30px,7vw,52px);line-height:1.1;margin:0 0 16px;letter-spacing:-.02em}
+  h1 span{color:var(--accent)}
+  .lede{color:var(--muted);font-size:clamp(16px,4vw,19px);margin:0;max-width:44ch}
+
+  /* .wrap (a class) wins over the bare `section` selector, so the vertical rhythm needs section.wrap */
+  section{border-top:1px solid var(--line)}
+  section.wrap{padding-top:46px;padding-bottom:46px}
+  h2{font-size:clamp(20px,4.6vw,26px);margin:0 0 6px;letter-spacing:-.01em}
+  .sub{color:var(--dim);margin:0 0 22px;font-size:15px}
+
+  .ladder{display:grid;grid-template-columns:1fr;gap:10px}
+  .rung{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .rung .n{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+  .rung .dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+  .rung b{font-size:15px;font-weight:600}
+  .rung p{margin:0;color:var(--muted);font-size:14px}
+  .rung.now{border-color:#1e4a3a;background:#0d1a16}
+
+  .cards{display:grid;grid-template-columns:1fr;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card .top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:8px}
+  .card h3{margin:0;font-size:15px;font-weight:600}
+  .card p{margin:0 0 10px;color:var(--muted);font-size:14px}
+  .tag{font-size:12px;color:var(--ok);background:#0d1a16;border:1px solid #1e4a3a;padding:2px 8px;border-radius:999px;white-space:nowrap}
+  .tag.warn{color:var(--warn);background:#1b1508;border-color:#3a2d0d}
+  .go{font-size:14px;font-weight:600}
+
+  .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--line);border-radius:10px}
+  table{border-collapse:collapse;width:100%;min-width:520px;font-size:14px}
+  th,td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{color:var(--dim);font-weight:500;font-size:12px;letter-spacing:.06em;text-transform:uppercase}
+  tr:last-child td{border-bottom:0}
+  td.mono,th.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+  td.wrap{white-space:normal;color:var(--muted)}
+
+  .not{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:18px}
+  .not ul{margin:0;padding-left:18px;color:var(--muted);font-size:14px}
+  .not li{margin:6px 0}
+  .not li b{color:var(--ink);font-weight:600}
+
+  footer.wrap{padding-top:36px;padding-bottom:56px;border-top:1px solid var(--line);color:var(--dim);font-size:13px}
+  footer p{margin:0 0 6px}
+  @media(min-width:720px){
+    .ladder{grid-template-columns:1fr 1fr}
+    .cards{grid-template-columns:1fr 1fr}
+  }
+</style>
+</head>
+<body>
+
+<div class="snapshot">
+  <div class="wrap">
+    <strong>Snapshot, not a live server.</strong> Everything below is a static copy of real test runs
+    recorded on <strong>2026-12-04 09:22 UTC</strong>. There is no API behind this page, no sign-up, and no
+    account. Nothing here runs when you load it.
+  </div>
+</div>
+
+<header class="wrap">
+  <p class="eyebrow">NEXUS</p>
+  <h1>Projects become <span>agents</span>.</h1>
+  <p class="lede">A task goes in, a finished result comes out, and every claim about that result carries
+  the evidence behind it. NEXUS is the registry and runtime that does that for software projects.</p>
+</header>
+
+<section class="wrap">
+  <h2>The trust ladder</h2>
+  <p class="sub">A capability is never assumed to work. It climbs, one rung at a time, and the rung is part of the answer.</p>
+  <div class="ladder">
+    <div class="rung">
+      <div class="n"><span class="dot" style="background:#64748b"></span><b>claimed</b></div>
+      <p>The project says it can do the thing. Nothing has been checked.</p>
+    </div>
+    <div class="rung">
+      <div class="n"><span class="dot" style="background:#818cf8"></span><b>detected</b></div>
+      <p>Static analysis found the capability in the code, pinned to one commit. No code was run.</p>
+    </div>
+    <div class="rung">
+      <div class="n"><span class="dot" style="background:#fbbf24"></span><b>tested</b></div>
+      <p>A test ran in the sandbox and passed. The result is repeatable.</p>
+    </div>
+    <div class="rung now">
+      <div class="n"><span class="dot" style="background:#34d399"></span><b>executed</b></div>
+      <p>Signed evidence of a real run, pinned to the commit and the run itself. Only now is the capability
+      offered as runnable.</p>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>Evidence, with the run behind it</h2>
+  <p class="sub">Each link opens the actual GitHub run or pull request. They are the only links on this page.</p>
+  <div class="cards">
+    <div class="card">
+      <div class="top"><h3>A capability climbs to executed</h3><span class="tag">10 / 10 passed</span></div>
+      <p>Registry registration through the live GitHub API at the run's exact commit, analysis that runs no
+      project code, a tampered signature refused, evidence for the wrong commit refused, and signed evidence
+      accepted. The capability went from claimed to executed in that run.</p>
+      <a class="go" href="https://github.com/Ansygroup/nexus/actions/runs/47295199677">Open the run &rarr;</a>
+    </div>
+    <div class="card">
+      <div class="top"><h3>Accounts and API keys</h3><span class="tag">16 / 16 passed</span></div>
+      <p>Sign-up, login, key listing, minting and revoking, against a real server. The suite reads the
+      database itself to prove a key is never stored in plain text, and that a revoked key is
+      indistinguishable from a key that never existed.</p>
+      <a class="go" href="https://github.com/Ansygroup/nexus/pull/124">Open the pull request &rarr;</a>
+    </div>
+    <div class="card">
+      <div class="top"><h3>Rate limits where there was no caller</h3><span class="tag">5 / 5 + 1 / 1 passed</span></div>
+      <p>Sign-up and login are the only endpoints reachable with no key, and they had no limit at all. Now they
+      do, with a negative control proving a forwarded header buys nothing unless a proxy is trusted.</p>
+      <a class="go" href="https://github.com/Ansygroup/nexus/actions/runs/47305029771">Open the run &rarr;</a>
+    </div>
+    <div class="card">
+      <div class="top"><h3>The whole suite</h3><span class="tag">green</span></div>
+      <p>Every suite in the repository on the merge commit: end-to-end lifecycle, registry, capabilities,
+      jobs, plans, approvals, evidence import, and the two auth suites.</p>
+      <a class="go" href="https://github.com/Ansygroup/nexus">Open the repository &rarr;</a>
+    </div>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>What is registered today</h2>
+  <p class="sub">Eight capabilities across three projects, as of the snapshot above. Licence and runtime are the
+  project's own, not NEXUS's.</p>
+  <div class="tblwrap">
+    <table>
+      <thead>
+        <tr><th>Capability</th><th>Project</th><th>Licence</th><th>Runtime</th><th class="mono">Pinned</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="mono">repo.analyze</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
+        <tr><td class="mono">api.surface</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
+        <tr><td class="mono">deps.audit</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
+        <tr><td class="mono">manifest.draft</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
+        <tr><td class="mono">manifest.validate</td><td>nexus-gateway</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
+        <tr><td class="mono">push.notify</td><td>nexus-push-notify</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
+        <tr><td class="mono">text.search</td><td>ripgrep 14.1.1</td><td>Unlicense</td><td>github_actions</td><td class="mono">4649aa9</td></tr>
+        <tr><td class="mono">text.count</td><td>ripgrep 14.1.1</td><td>Unlicense</td><td>github_actions</td><td class="mono">4649aa9</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>What this page is not</h2>
+  <div class="not">
+    <ul>
+      <li><b>Not a live demo.</b> The numbers come from runs on 2026-12-04 and do not update. Reload it
+      tomorrow and it says the same thing.</li>
+      <li><b>No account, no sign-up, no login.</b> The API exists and is tested; it is not hosted here, so
+      there is nothing to sign in to.</li>
+      <li><b>No payments.</b> Real money movement is switched off in the product and nothing here asks for a
+      card.</li>
+      <li><b>No third-party code was run to build it.</b> Projects are registered by reference and pinned to
+      a commit; analysis is static.</li>
+    </ul>
+  </div>
+</section>
+
+<footer class="wrap">
+  <p>NEXUS &middot; static snapshot generated 2026-12-04 09:22 UTC &middot; served as plain files</p>
+  <p><a href="https://github.com/Ansygroup/nexus">github.com/Ansygroup/nexus</a></p>
+</footer>
+
+</body>
+</html>
