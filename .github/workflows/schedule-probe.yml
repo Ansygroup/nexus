@@ -1,0 +1,23 @@
+name: schedule-probe
+# DIAGNOSTIC, TEMPORARY. ADR-030 addendum 2.
+# `scout.yml` (daily) and `schedule-heartbeat.yml` (*/30) have both sat on `main` since 2026-12-02 and neither
+# has ever produced an `event=schedule` run: the repo's whole history holds zero of them. This file is a third,
+# freshly registered schedule with nothing else in it — no services, no inputs, no expressions. If it fires, the
+# platform delivers scheduled events to this repo and the fault is in the other two files. If it does not fire
+# either, scheduled delivery is not reaching this repo at all and `scout-guard.yml` is the mechanism that keeps
+# the daily search alive. Delete this file once the cause is recorded in ADR-030.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: record when this fired
+        run: |
+          echo "PROBE_FIRED_AT $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "PROBE_EVENT ${{ github.event_name }}"

@@ -1,0 +1,31 @@
+name: keepalive
+# ADR-030 addendum 2. GitHub disables scheduled workflows in a public repository after 60 days with no
+# repository activity, and this repo's work happens in bursts: a quiet stretch would silently kill every
+# schedule, including the scout. This writes one line and commits it once a week, which is real activity and
+# nothing else. It is not a heartbeat: it does not prove schedules work, only that they are not disabled for
+# inactivity.
+on:
+  schedule:
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: keepalive
+jobs:
+  touch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: append this week's line
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ) keepalive" >> .github/keepalive.txt
+      - name: commit only when the file changed
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- .github/keepalive.txt; then echo "no change"; exit 0; fi
+          git -c user.name="nexus-keepalive" -c user.email="keepalive@ansygroup.invalid" \
+            commit -q -m "keepalive: weekly activity so scheduled workflows are not auto-disabled" -- .github/keepalive.txt
+          git push -q

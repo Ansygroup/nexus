@@ -50,3 +50,28 @@ Two responses, deliberately separate:
 Confound to keep honest: landing these files is itself a push to `main`, and a push can re-register
 schedules. If `scout` starts firing tomorrow, that push is a competing explanation and the heartbeat is
 what separates the two.
+
+## Addendum 2 (2026-12-04): the control answered — scheduled delivery is not reaching this repo
+
+The heartbeat control from the previous addendum has now had two full days and has never fired. Counted at
+2026-12-04 04:45 UTC, the repo's whole run history holds **zero** `event=schedule` runs: 38 pull_request,
+26 push, 36 workflow_dispatch. `scout.yml` and `schedule-heartbeat.yml` both sit on `main`, `main` is the
+default branch, the repo is public, and every workflow shows `state: active`. The documented causes that
+remain are therefore not the explanation: not a non-default-branch file, not a disabled workflow, not the
+60-day inactivity rule (the repo was created 2026-11-30).
+
+Three changes, each with a job:
+
+1. **`schedule-probe.yml`** — a third, freshly registered schedule with nothing in it: no services, no
+   inputs, no expressions that could fail at parse time. If it fires, scheduled delivery works and the
+   fault is specific to the two older files. If it does not fire, scheduled delivery is not reaching this
+   repo at all. The file is temporary and is deleted once this ADR records the answer.
+2. **`keepalive.yml`** — one weekly commit, so a quiet stretch cannot trigger GitHub's 60-day
+   auto-disable of scheduled workflows. It guards the inactivity rule only; it does not prove schedules run.
+3. **`scout.yml` prints `SCOUT_TRIGGER <event>` as its first step**, so every report states from the log
+   itself whether the cron or a person started that run, instead of the reporter asserting it.
+
+Until a scheduled run is observed, `scout-guard.yml` (07:17 UTC, dispatches the scout when the day has no
+run) is the mechanism that keeps the daily search alive, not a stopgap, and every scout report says the run
+was a stand-in. If the probe has not fired within 24 hours of this change, that is the answer and the guard
+is promoted from control to the design.
