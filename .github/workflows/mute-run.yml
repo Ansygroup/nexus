@@ -37,7 +37,7 @@ jobs:
           echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' node:24-slim)" >> "$GITHUB_ENV"
       - name: stage A, dependencies (registry only, scripts off, lockfile frozen)
         run: |
-          set -uo pipefail
+          set +e; set -uo pipefail
           chmod -R a+rwX src
           mkdir -p out
           docker run --rm -v "$PWD/src:/work" -w /work --user 1000:1000 -e HOME=/tmp -e COREPACK_HOME=/tmp/corepack --tmpfs /tmp:rw,exec --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g "$IMG" bash -c 'node --version; corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$PATH && pnpm --version && pnpm install --frozen-lockfile --ignore-scripts' > out/install.log 2>&1
@@ -45,7 +45,7 @@ jobs:
           tail -12 out/install.log
       - name: stage B, run in the sandbox (network none)
         run: |
-          set -uo pipefail
+          set +e; set -uo pipefail
           SB="docker run --rm --network none --read-only --user 1000:1000 -e HOME=/home/run -e CI=1 --tmpfs /home/run:rw,exec,uid=1000,size=512m --tmpfs /tmp:rw,exec,size=512m --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g --cpus 2 -v $PWD/src:/work:ro -w /work $IMG"
           timeout 1200 $SB bash -c '
             run() { echo "### $*"; "$@" 2>&1 | tail -n 60; echo "### exit=${PIPESTATUS[0]}"; }
