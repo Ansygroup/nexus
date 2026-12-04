@@ -48,18 +48,34 @@ for (const site of SITES) {
     p.on('pageerror', (e) => errs.push(String(e).slice(0, 140)));
     p.on('console', (m) => { if (m.type() === 'error') errs.push('console: ' + m.text().slice(0, 140)); });
     p.on('requestfailed', (r) => failed.push(r.url().slice(0, 110) + ' ' + (r.failure() || {}).errorText));
+    const bad = [];
+    p.on('response', (r) => { if (r.status() >= 400) bad.push(r.status() + ' ' + r.url().slice(0, 120)); });
     let resp = null, navErr = null;
     try { resp = await p.goto(site.url, { waitUntil: 'networkidle', timeout: 60000 }); } catch (e) { navErr = String(e).slice(0, 120); }
     await p.waitForTimeout(2500);
     let m = {}; try { m = await p.evaluate(measure); } catch (e) { m = { measure_error: String(e).slice(0, 120) }; }
     const total = m.height || h, n = Math.min(6, Math.max(1, Math.ceil(total / h)));
+    const seen = [];
     for (let i = 0; i < n; i++) {
       await p.evaluate((y) => window.scrollTo(0, y), Math.round((total - h) * (n === 1 ? 0 : i / (n - 1))));
       await p.waitForTimeout(1400);
       await p.screenshot({ path: `${dir}/shots/${vp}-${i + 1}.jpg`, type: 'jpeg', quality: 60 });
+      const chars = await p.evaluate(() => {
+        const vh = window.innerHeight, parts = [];
+        for (const el of document.querySelectorAll('h1,h2,h3,p,li,span,a,button,td,label')) {
+          if (el.children.length) continue;
+          const t = (el.innerText || '').trim(); if (!t) continue;
+          const r = el.getBoundingClientRect();
+          if (r.bottom < 0 || r.top > vh || r.height === 0) continue;
+          const s = getComputedStyle(el); if (s.visibility === 'hidden' || s.display === 'none' || parseFloat(s.opacity) === 0) continue;
+          parts.push(t);
+        }
+        return new Set(parts).size ? [...new Set(parts)].join(' ').length : 0;
+      });
+      seen.push(chars);
     }
     await p.evaluate(() => window.scrollTo(0, 0));
-    rec.views.push({ vp, status: resp ? resp.status() : null, final_url: p.url(), nav_error: navErr, errors: errs.slice(0, 6), failed_requests: failed.slice(0, 6), shots: n, ...m });
+    rec.views.push({ vp, visible_text_chars: seen, empty_screens: seen.filter((c) => c < 40).length, bad_responses: bad.slice(0, 10), status: resp ? resp.status() : null, final_url: p.url(), nav_error: navErr, errors: errs.slice(0, 6), failed_requests: failed.slice(0, 6), shots: n, ...m });
     await ctx.close();
   }
   fs.writeFileSync(`${dir}/audit.json`, JSON.stringify(rec, null, 1));
