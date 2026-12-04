@@ -76,6 +76,20 @@
 
   footer.wrap{padding-top:36px;padding-bottom:56px;border-top:1px solid var(--line);color:var(--dim);font-size:13px}
   footer p{margin:0 0 6px}
+  /* Below 720px the table stops being a table: a horizontally clipped table reads as a broken site, so each
+     capability becomes its own block with its four facts underneath. Same markup, no duplicate content. */
+  @media(max-width:719px){
+    .tblwrap{overflow:visible;border:0;border-radius:0}
+    table{min-width:0;width:100%}
+    thead{display:none}
+    tbody tr{display:block;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:10px}
+    tbody td{display:flex;justify-content:space-between;align-items:baseline;gap:14px;padding:3px 0;border:0;white-space:normal}
+    tbody td::before{content:attr(data-label);color:var(--dim);font-size:12px;letter-spacing:.06em;text-transform:uppercase;flex:0 0 auto}
+    tbody td:first-child{font-size:15px;font-weight:600;padding:0 0 8px;justify-content:flex-start}
+    tbody td:first-child::before{content:""}
+    tbody td:not(:first-child){text-align:right;min-width:0;overflow-wrap:anywhere}
+    tbody td:last-child{padding-bottom:0}
+  }
   @media(min-width:720px){
     .ladder{grid-template-columns:1fr 1fr}
     .cards{grid-template-columns:1fr 1fr}
@@ -166,14 +180,14 @@
         <tr><th>Capability</th><th>Project</th><th>Licence</th><th>Runtime</th><th class="mono">Pinned</th></tr>
       </thead>
       <tbody>
-        <tr><td class="mono">repo.analyze</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
-        <tr><td class="mono">api.surface</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
-        <tr><td class="mono">deps.audit</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
-        <tr><td class="mono">manifest.draft</td><td>nexus-analyzer</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
-        <tr><td class="mono">manifest.validate</td><td>nexus-gateway</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
-        <tr><td class="mono">push.notify</td><td>nexus-push-notify</td><td>private</td><td>github_actions</td><td class="mono">commit</td></tr>
-        <tr><td class="mono">text.search</td><td>ripgrep 14.1.1</td><td>Unlicense</td><td>github_actions</td><td class="mono">4649aa9</td></tr>
-        <tr><td class="mono">text.count</td><td>ripgrep 14.1.1</td><td>Unlicense</td><td>github_actions</td><td class="mono">4649aa9</td></tr>
+        <tr><td class="mono" data-label="capability">repo.analyze</td><td data-label="project">nexus-analyzer</td><td data-label="licence">private</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">commit</td></tr>
+        <tr><td class="mono" data-label="capability">api.surface</td><td data-label="project">nexus-analyzer</td><td data-label="licence">private</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">commit</td></tr>
+        <tr><td class="mono" data-label="capability">deps.audit</td><td data-label="project">nexus-analyzer</td><td data-label="licence">private</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">commit</td></tr>
+        <tr><td class="mono" data-label="capability">manifest.draft</td><td data-label="project">nexus-analyzer</td><td data-label="licence">private</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">commit</td></tr>
+        <tr><td class="mono" data-label="capability">manifest.validate</td><td data-label="project">nexus-gateway</td><td data-label="licence">private</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">commit</td></tr>
+        <tr><td class="mono" data-label="capability">push.notify</td><td data-label="project">nexus-push-notify</td><td data-label="licence">private</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">commit</td></tr>
+        <tr><td class="mono" data-label="capability">text.search</td><td data-label="project">ripgrep 14.1.1</td><td data-label="licence">Unlicense</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">4649aa9</td></tr>
+        <tr><td class="mono" data-label="capability">text.count</td><td data-label="project">ripgrep 14.1.1</td><td data-label="licence">Unlicense</td><td data-label="runtime">GitHub Actions</td><td class="mono" data-label="pinned">4649aa9</td></tr>
       </tbody>
     </table>
   </div>
