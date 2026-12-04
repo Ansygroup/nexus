@@ -79,6 +79,13 @@ jobs:
             echo "### server log (forgetting lines)"; grep -iE "forget|archiv|compress|delet|dedup" /tmp/server.log | tail -n 30 | cut -c1-240
           ' > out/aged.log 2>&1; echo "container exit=$?" >> out/aged.log
           cut -c1-400 out/aged.log | head -80
+          echo "=== third container: forgetting OFF (MCP_FORGETTING_ENABLED=false, MCP_COMPRESSION_ENABLED=false) + backup before consolidation"
+          timeout 900 $SB bash -c '
+            export MCP_FORGETTING_ENABLED=false MCP_COMPRESSION_ENABLED=false MCP_ALLOW_ANONYMOUS_ACCESS=true MCP_MEMORY_STORAGE_BACKEND=sqlite_vec MCP_MEMORY_SQLITE_PATH=/home/run/m.db MCP_MEMORY_BASE_DIR=/home/run MCP_CONSOLIDATION_ENABLED=true MCP_HTTP_ENABLED=true MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000
+            (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
+            echo "### aged probe, forgetting off"; python /probe/probe_aged.py; echo "### aged probe exit=$?"
+          ' > out/aged_off.log 2>&1; echo "container exit=$?" >> out/aged_off.log
+          cut -c1-400 out/aged_off.log | head -60
       - uses: actions/upload-artifact@v4
         if: always()
         with:

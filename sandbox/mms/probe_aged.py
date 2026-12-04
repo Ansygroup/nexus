@@ -63,6 +63,9 @@ for t, g in want.items():
     vals = [ts] * len(tcols) + ([time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))] if 'created_at_iso' in cols else []) + ([time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(ts))] if 'updated_at_iso' in cols else [])
     con.execute(f'UPDATE memories SET {sets} WHERE content=?', vals + [t])
 con.commit()
+import os
+print('MODE forgetting_enabled env =', os.environ.get('MCP_FORGETTING_ENABLED'), '| compression env =', os.environ.get('MCP_COMPRESSION_ENABLED'))
+s_b, r_b = call('POST', '/api/backup/now'); print('BACKUP_NOW', s_b, str(r_b)[:300])
 before = dump(); print('BEFORE', len(before), 'of', len(want), 'stored texts present')
 for hz in ('daily', 'weekly', 'monthly', 'quarterly', 'yearly'):
     s, r = call('POST', '/api/consolidation/trigger', {'time_horizon': hz, 'immediate': True})
@@ -91,6 +94,14 @@ try:
 except Exception as e: print('SQL_FAIL', repr(e)[:150])
 import subprocess
 print('JSON_FILES_WRITTEN', subprocess.run("find /home/run /tmp -type f \\( -name '*.json' -o -name '*archive*' \\) -not -path '*/hf/*' 2>/dev/null | head -20", shell=True, capture_output=True, text=True).stdout.strip()[:800])
+bk = sorted(glob.glob('/home/run/backups/*.db'), key=os.path.getmtime)
+print('BACKUP_FILES', [os.path.basename(b) for b in bk])
+if bk:
+    try:
+        bc = sqlite3.connect('file:%s?mode=ro' % bk[-1], uri=True)
+        inb = sum(bc.execute('SELECT count(*) FROM memories WHERE content=?', (t,)).fetchone()[0] > 0 for t in want)
+        print('BACKUP_HAS_ORIGINALS', inb, 'of', len(want), '(latest backup, taken before consolidation)' )
+    except Exception as e: print('BACKUP_READ_FAIL', repr(e)[:150])
 lost = sum(n - k for k, n in res.values())
 print('RESULT', 'ALL_KEPT' if lost == 0 else f'LOST_{lost}_ORIGINAL_TEXTS')
 sys.exit(0)
