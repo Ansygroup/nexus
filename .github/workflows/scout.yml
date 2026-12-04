@@ -50,6 +50,9 @@ jobs:
       # Sandbox credits only. Real payments stay hard-locked OFF.
     steps:
       - name: record what started this run
+        # Before checkout on purpose (so the line exists even if checkout fails), which means it cannot inherit the
+        # job's working-directory: that directory does not exist yet. This failed a scheduled run once.
+        working-directory: ${{ github.workspace }}
         run: |
           echo "SCOUT_TRIGGER ${{ github.event_name }}"
           echo "SCOUT_TRIGGERED_AT $(date -u +%Y-%m-%dT%H:%M:%SZ)"
