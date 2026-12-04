@@ -1,0 +1,43 @@
+name: page-audit
+# Reusable read-only page audit (owner request 2026-12-04 13:03 via Main): screenshots at 390 and 1440 plus measured
+# facts from the live public page. Nothing is clicked, submitted or logged in. No secrets, no owner data.
+run-name: page-audit ${{ github.run_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      sites:
+        description: 'JSON array of {"name","url"} - leave empty for tools/critic/sites.json'
+        required: false
+        default: ''
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      SITES_INPUT: ${{ inputs.sites }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: playwright
+        run: |
+          mkdir -p /tmp/pw && cd /tmp/pw && npm init -y >/dev/null && npm i playwright@1 >/dev/null 2>&1 && npx playwright install --with-deps chromium 2>&1 | tail -2
+          echo "NODE_PATH=/tmp/pw/node_modules" >> "$GITHUB_ENV"
+      - name: audit
+        run: |
+          cp tools/critic/audit.mjs /tmp/pw/audit.mjs
+          cp tools/critic/sites.json /tmp/pw/sites.json
+          cd /tmp/pw
+          if [ -n "$SITES_INPUT" ]; then printf '%s' "$SITES_INPUT" > sites-in.json; else cp sites.json sites-in.json; fi
+          SITES="$(cat sites-in.json)" node audit.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: page-audit
+          path: /tmp/pw/out/
+          retention-days: 14
