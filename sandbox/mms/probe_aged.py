@@ -41,9 +41,21 @@ def dump():
         if not r.get('has_more'): break
         page += 1
     return out
+import glob
+cands = [f for f in glob.glob('/home/run/**/*.db', recursive=True) + glob.glob('/home/run/**/*.sqlite*', recursive=True) if not f.endswith(('-wal', '-shm'))]
+DB = None
+for f in cands:
+    try:
+        c = sqlite3.connect(f)
+        names = [r[0] for r in c.execute("select name from sqlite_master where type='table'")]
+        print('DBFILE', f, names[:12])
+        if 'memories' in names and DB is None: DB = f
+        c.close()
+    except Exception as e: print('DBFILE', f, repr(e)[:80])
+assert DB, 'no sqlite file with a memories table'
 con = sqlite3.connect(DB)
 cols = [r[1] for r in con.execute('PRAGMA table_info(memories)')]
-print('MEMORIES_COLUMNS', cols)
+print('DB', DB, 'MEMORIES_COLUMNS', cols)
 tcols = [c for c in cols if c in ('created_at', 'updated_at', 'last_accessed_at')]
 for t, g in want.items():
     ts = now - ages[g] * DAY

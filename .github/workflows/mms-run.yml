@@ -69,12 +69,16 @@ jobs:
             echo "### server"; (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
             echo "### probe"; python /probe/probe.py; echo "### probe exit=$?"
             echo "### server log tail"; tail -n 25 /tmp/server.log
-            echo "### aged probe (fresh server, fresh database)"; pkill -f "memory server" ; sleep 3; rm -f /home/run/m.db*
-            (python /deps/bin/memory server --http > /tmp/server2.log 2>&1 &)
-            python /probe/probe_aged.py; echo "### aged probe exit=$?"
-            echo "### server2 log (forgetting lines)"; grep -iE "forget|archiv|compress|delet|dedup" /tmp/server2.log | tail -n 30 | cut -c1-240
           ' > out/run.log 2>&1; echo "container exit=$?" >> out/run.log
-          cut -c1-330 out/run.log | sed -n '/### aged probe/,$p' | head -90
+          cut -c1-330 out/run.log | head -60
+          echo "=== second container: aged memories"
+          timeout 900 $SB bash -c '
+            export MCP_ALLOW_ANONYMOUS_ACCESS=true MCP_MEMORY_STORAGE_BACKEND=sqlite_vec MCP_MEMORY_SQLITE_PATH=/home/run/m.db MCP_MEMORY_BASE_DIR=/home/run MCP_CONSOLIDATION_ENABLED=true MCP_HTTP_ENABLED=true MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000
+            (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
+            echo "### aged probe"; python /probe/probe_aged.py; echo "### aged probe exit=$?"
+            echo "### server log (forgetting lines)"; grep -iE "forget|archiv|compress|delet|dedup" /tmp/server.log | tail -n 30 | cut -c1-240
+          ' > out/aged.log 2>&1; echo "container exit=$?" >> out/aged.log
+          cut -c1-400 out/aged.log | head -80
       - uses: actions/upload-artifact@v4
         if: always()
         with:
