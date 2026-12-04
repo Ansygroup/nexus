@@ -39,6 +39,8 @@ jobs:
           docker build -f /tmp/mf/app.Dockerfile -t mf-app /tmp/mf 2>&1 | tail -25
       - name: isolated services (internal network, no egress)
         run: |
+          mkdir -p mfout
+          df -h / | tail -1; free -g | head -2; nproc
           docker network create --internal mfnet
           docker run -d --name neo4j --network mfnet \
             -e NEO4J_AUTH=neo4j/mirofish \
@@ -47,10 +49,10 @@ jobs:
             -e NEO4J_server_memory_pagecache_size=512m \
             neo4j:5.18-community
           # models are pulled with internet first, then the server runs on the internal network only
-          docker run -d --name ollama-pull -v mfmodels:/root/.ollama ollama/ollama:latest sleep 1200
-          docker exec ollama-pull ollama pull $MODEL
-          docker exec ollama-pull ollama pull nomic-embed-text
-          docker rm -f ollama-pull
+          # pull in the foreground so failures are visible and nothing is killed mid-exec
+          docker run --rm -v mfmodels:/root/.ollama ollama/ollama:latest pull $MODEL 2>&1 | tail -3
+          docker run --rm -v mfmodels:/root/.ollama ollama/ollama:latest pull nomic-embed-text 2>&1 | tail -3
+          df -h / | tail -1
           docker run -d --name ollama --network mfnet -v mfmodels:/root/.ollama \
             -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_KEEP_ALIVE=30m -e OLLAMA_NUM_CTX=8192 ollama/ollama:latest
           for i in $(seq 1 40); do
