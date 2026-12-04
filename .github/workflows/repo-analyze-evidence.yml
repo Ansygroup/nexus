@@ -6,15 +6,10 @@ name: repo-analyze-evidence
 # commit this run checked out, so the evidence is about exactly that source.
 # No owner secrets: the per-run auto-issued GITHUB_TOKEN only raises the anonymous api.github.com rate limit.
 run-name: repo-analyze-evidence ${{ github.run_id }}
+# workflow_dispatch only until the registration blocker below is settled: a push trigger made main red on every
+# commit that touched these paths, and main red blocks everything else. See the note at the bottom of this file.
 on:
   workflow_dispatch:
-  push:
-    branches: ['main']
-    paths:
-      - 'services/analyzer/**'
-      - 'capabilities/repo-analyze/**'
-      - 'services/core/sim/repo_analyze_evidence.mjs'
-      - '.github/workflows/repo-analyze-evidence.yml'
 permissions:
   contents: read
 jobs:
@@ -102,3 +97,10 @@ jobs:
         run: |
           if [ -f /tmp/nexus-core.pid ]; then kill "$(cat /tmp/nexus-core.pid)" 2>/dev/null || true; fi
           if [ "${{ job.status }}" = "failure" ] && [ -f /tmp/nexus-core.log ]; then tail -60 /tmp/nexus-core.log; fi
+# BLOCKER (2026-12-04, run 47271025549): registering the capability's own project fails either way. The NEXUS
+# repository carries no LICENSE file, so its manifest is honestly `UNLICENSED`; a public registration is then
+# refused with LICENSE_NOT_PUBLISHABLE (only permissive licences may be listed), and a private one with
+# VISIBILITY_NOT_SUPPORTED (only public repositories can be registered in v0.2). Both are correct refusals.
+# The run therefore cannot reach the import step until one of these is decided: the owner licenses this repo
+# with a permissive licence, or v0.2 learns to register a private project whose capabilities stay unlisted.
+# Nothing here is loosened to get past it.
