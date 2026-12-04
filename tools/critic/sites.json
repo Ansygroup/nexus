@@ -1,34 +1,6 @@
 [
  {
-  "name": "quran",
+  "name": "quran-after-csp",
   "url": "https://quran.ivo.us.ci"
- },
- {
-  "name": "av-legendary",
-  "url": "https://ansygroup.github.io/previews/autovanta/legendary-motors/"
- },
- {
-  "name": "av-magiccity",
-  "url": "https://ansygroup.github.io/previews/autovanta/magic-city-motorcars/"
- },
- {
-  "name": "av-midwest",
-  "url": "https://ansygroup.github.io/previews/autovanta/midwest-muscle-cars/"
- },
- {
-  "name": "av-pastpresent",
-  "url": "https://ansygroup.github.io/previews/autovanta/past-and-present-motorcar/"
- },
- {
-  "name": "av-rte61",
-  "url": "https://ansygroup.github.io/previews/autovanta/rte-61-classics/"
- },
- {
-  "name": "av-sussex",
-  "url": "https://ansygroup.github.io/previews/autovanta/sussex-sports-cars/"
- },
- {
-  "name": "av-uksports",
-  "url": "https://ansygroup.github.io/previews/autovanta/uk-sports-cars/"
  }
 ]
