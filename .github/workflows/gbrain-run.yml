@@ -1,0 +1,90 @@
+name: gbrain-run
+# ONE approved run of garrytan/gbrain (MIT) at an exact commit, on an ephemeral GitHub-hosted runner. No secrets, read-only token.
+# Approval: the sha must be listed in sandbox/OWNER_APPROVED (owner, in writing, 2026-12-04 12:36 EET via Main).
+# Stage A (network: npm registry only, lifecycle scripts OFF): install dependencies with the lockfile frozen.
+# Stage B (container, --network none, read-only root, non-root, caps dropped, cpu/mem/pids/time limits): run the project's own
+# keyless flow on a synthetic corpus written by this workflow (no owner data): version, init --pglite --no-embedding, import, search, doctor.
+run-name: gbrain-run ${{ github.run_id }}
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      SHA: 90bd7691cefd6727fe3474ae4a9aee1dfcbce2b1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: approval gate (exact commit)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - uses: actions/checkout@v4
+        with:
+          repository: garrytan/gbrain
+          ref: 90bd7691cefd6727fe3474ae4a9aee1dfcbce2b1
+          path: src
+          persist-credentials: false
+      - name: verify pinned commit, pull the pinned bun image
+        run: |
+          set -euo pipefail
+          [ "$(git -C src rev-parse HEAD)" = "$SHA" ]
+          docker pull -q oven/bun:1.2
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' oven/bun:1.2)" >> "$GITHUB_ENV"
+      - name: stage A, dependencies (registry only, scripts off, lockfile frozen)
+        run: |
+          set -euo pipefail
+          chmod -R a+rX src
+          docker run --rm -v "$PWD/src:/work" -w /work --user 1000:1000 -e HOME=/tmp --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 3g "$IMG" bun install --frozen-lockfile --ignore-scripts 2>&1 | tail -8
+      - name: synthetic corpus (no owner data)
+        run: |
+          mkdir -p corpus
+          printf -- '---\ntitle: Nexus Notes\ntype: note\n---\n# Nexus Notes\nThe zebrafish protocol routes a job to the best scored agent.\n' > corpus/nexus-notes.md
+          printf -- '---\ntitle: Sandbox Rules\ntype: note\n---\n# Sandbox Rules\nNo network, no keys, no real payments. See [[nexus-notes]].\n' > corpus/sandbox-rules.md
+          chmod -R a+rX corpus
+      - name: stage B, run in the sandbox (network none)
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          SB="docker run --rm --network none --read-only --user 1000:1000 -e HOME=/home/run --tmpfs /home/run:rw,exec,uid=1000,size=512m --tmpfs /tmp:rw,exec,size=256m --cap-drop ALL --security-opt no-new-privileges --pids-limit 256 --memory 2g --cpus 1 -v $PWD/src:/work:ro -v $PWD/corpus:/corpus:ro -w /work $IMG"
+          # one container per step shares nothing, so the whole flow is one shell inside ONE container
+          timeout 600 $SB bash -c '
+            set -u
+            run() { echo "### $*"; "$@"; echo "### exit=$?"; }
+            run bun src/cli.ts --version
+            run bun src/cli.ts init --pglite --no-embedding
+            run bun src/cli.ts import /corpus --no-embed
+            run bun src/cli.ts search zebrafish --json
+            run bun src/cli.ts doctor --json
+          ' > out/run.log 2>&1; echo "container exit=$?" >> out/run.log
+          tail -c 6000 out/run.log
+      - name: assert from the log
+        run: |
+          set -euo pipefail
+          grep -q '^### exit=0' out/run.log
+          python3 - <<'PY'
+          import re
+          log = open('out/run.log').read()
+          secs = re.split(r'^### ', log, flags=re.M)[1:]
+          res = {}
+          for s in secs:
+              head = s.splitlines()[0]
+              if head.startswith('exit='): continue
+              m = re.search(r'^### exit=(\d+)', '### ' + s, flags=re.M)
+              res[head] = int(m.group(1)) if m else None
+          print(res)
+          assert res.get('bun src/cli.ts --version') == 0
+          assert res.get('bun src/cli.ts init --pglite --no-embedding') == 0, 'init failed'
+          assert res.get('bun src/cli.ts import /corpus --no-embed') == 0, 'import failed'
+          s = [x for x in secs if x.startswith('bun src/cli.ts search')][0]
+          assert res.get('bun src/cli.ts search zebrafish --json') == 0 and 'nexus-notes' in s, 'search did not find the page'
+          print('PASS gbrain: init, import, keyword search found the synthetic page, all in --network none')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: out/run.log
+          retention-days: 7
