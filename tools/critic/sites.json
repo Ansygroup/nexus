@@ -1,14 +1,22 @@
 [
  {
-  "name": "giando",
-  "url": "https://ansygroup.github.io/previews/giando-3d/"
+  "name": "autovanta",
+  "url": "https://ansygroup.github.io/previews/autovanta/"
  },
  {
-  "name": "aipulse",
-  "url": "https://aipulsedaily.cc.cd"
+  "name": "stashcamp",
+  "url": "https://ansygroup.github.io/previews/stashcamp-v3/"
  },
  {
-  "name": "chatora",
-  "url": "https://chatora.us.ci"
+  "name": "nexora",
+  "url": "https://nexora.ivo.us.ci"
+ },
+ {
+  "name": "pushly",
+  "url": "https://pushly.cc.cd"
+ },
+ {
+  "name": "quran",
+  "url": "https://quran.ivo.us.ci"
  }
 ]
