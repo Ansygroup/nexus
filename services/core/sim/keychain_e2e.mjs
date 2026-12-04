@@ -60,7 +60,8 @@ async function sandboxTask() {
   await a.register(o.id, o.token);
   const v = await a.verifyEndpoint(); // an unverified agent cannot open a task (AGENT_NOT_ACTIVE)
   if (v.status !== 200) throw new Error('verify ' + v.text);
-  const t = await a.call('POST', '/v1/tasks', A.taskBody('https://example.test/', { budget: 5_000_000 }));
+  // GR-5: a sandbox task may only target loopback, and this task is never delivered, only receipted.
+  const t = await a.call('POST', '/v1/tasks', A.taskBody('http://127.0.0.1:18090/', { budget: 5_000_000 }));
   if (t.status !== 201) throw new Error('task ' + t.text);
   return { org: o, agent: a, task: t.json };
 }
