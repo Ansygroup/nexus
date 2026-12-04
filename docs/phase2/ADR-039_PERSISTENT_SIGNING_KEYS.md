@@ -113,9 +113,22 @@ this section, not the option list above.
 
 ### Genesis fingerprint
 
-The first key's fingerprint is recorded here when the chain is created (first deploy with
-`NEXUS_RECEIPT_KEY` set). Until that line is filled in, the chain has no pinned root and this ADR is
-not implemented. **Placeholder: to be recorded by the implementation PR.**
+The chain root is pinned here. A verifier that does not chain back to this key is not looking at this
+deployment's chain.
+
+```
+kid: nexus-222c5c68c130
+alg: EdDSA
+jwk: {"kty":"OKP","crv":"Ed25519","x":"BYOojTcyzeaKiuCWCgOFRMaZjqXwxXz3fXY9cVTbSNA"}
+created: 2026-12-04 (the first deploy that sets NEXUS_RECEIPT_KEY)
+```
+
+The seed that produces this key was generated on 2026-12-04 by a program that wrote it to a file and
+never printed it, then stored in the vault as the login entry `nexus-receipt-key-seed` (password field;
+the vault read the file and deleted it). The value is not in this repository, not in any file on disk,
+not in any message, and not in any log. Losing the vault entry means losing the ability to sign with
+this kid; recovering from that is a rotation (below), not a re-creation, because the genesis row is
+append-only.
 
 ## What the implementation changes
 
@@ -136,19 +149,92 @@ not implemented. **Placeholder: to be recorded by the implementation PR.**
 - The seed is read into memory once, never formatted into a log line, never echoed in an error, never
   returned by any endpoint.
 
-## Test plan (each one a named check in `sim/e2e.mjs`)
+## Test plan and results
 
-- **K-1 persistence:** start with a fixed seed, settle a task, capture the receipt; restart the core with
-  the same seed; the receipt still verifies against the published active key, same kid.
-- **K-2 rotation:** restart with a new seed and the old public key in the retired list; old receipt
-  verifies against the retired entry, a new receipt carries the new kid, and `/v1/nexus/key` returns
-  only the new one.
-- **K-3 fail closed:** a receipt whose kid is in neither the active nor the retired list is rejected —
-  no "unknown kid, accept anyway" path.
-- **K-4 no leak:** the seed never appears in the server log, in any response body, or in `/v1/nexus/keys`
-  (which returns public material only). Extends the existing `T-LOG-1`.
-- **K-5 honest fallback:** with no seed set, the core starts, warns once, and K-1 fails by design — the
-  test asserts the warning rather than pretending persistence.
+Inside one process, `sim/e2e.mjs` K-0 checks that the chain is published, consistent, agrees with
+`/v1/nexus/key`, keeps the genesis key unattested, reports the 90-day date, and carries no private
+material. The rest need a restart, which one process cannot do: they live in `sim/keychain_e2e.mjs`,
+driven by `scripts/run_keychain_e2e.sh` (four server starts against one database) and run by the
+`keychain` job in `.github/workflows/ci.yml`. Signatures are verified with node's own Ed25519 over the
+canonical payload, never by trusting the server's own answer.
+
+| Check | What it proves | Result |
+| --- | --- | --- |
+| K-1.0 | a fresh database starts with exactly one key: genesis, unattested, `chain_ok`, rotation due in 90 days | PASS |
+| K-1.1 | a receipt names the published kid and verifies under the published public key | PASS |
+| K-1.2 | same seed after a restart: same kid, same chain, no second row | PASS |
+| K-1.3 | the receipt issued before the restart still verifies under the key the restarted core publishes | PASS |
+| K-2.1 | a rotation adds exactly one key, attested by its predecessor: payload rebuilds, signature verifies | PASS |
+| K-2.2 | the outgoing key is retired and stays published, the incoming key is active, `chain_ok`, 90 days out | PASS |
+| K-2.3 | a receipt signed by the retired key still verifies: rotation does not invalidate history | PASS |
+| K-3.1 | the guard trigger refuses every rewrite: `public_jwk` change, DELETE, attestation replacement, kid rename | PASS |
+| K-3.2 | an attestation forged as DB superuser is reported (`chain_ok: false`, `broken_at` names the key), and restoring it heals the chain | PASS |
+
+9/9 in CI run 47392169118 (job `keychain`), 2026-12-04.
+
+| K-5.1 | with no seed the core starts and signs with an ephemeral key that is **not** written to the chain: chain unchanged, `chain_ok` still true, and the start says so | PASS |
+| K-4.1 | neither seed appears in the server log the six starts wrote | PASS |
+
+11/11 in CI run 47392771227 (job `keychain`), 2026-12-04.
+
+K-5 found a real defect before it shipped: with no seed the core generated an ephemeral key and still wrote its
+row, unattested, into an append-only table, so `chain_ok` stayed false forever after one start without a seed.
+The chain is now synced only when the key is persistent, and the warning names the ephemeral kid and says it is
+not added to the chain. That is what K-5.1 now holds in place.
+
+## What the implementation changes
+
+- `main.rs`: read `NEXUS_RECEIPT_KEY` (base64, 32 bytes) and, during a rotation only,
+  `NEXUS_RECEIPT_KEY_PREV`; fall back to `SigningKey::generate` with a one-line warning that receipts
+  will not survive a restart (the sandbox default stays usable, and the warning is honest).
+- Migration `0014_nexus_keys.sql`: `nexus_keys(kid text primary key, alg text, public_jwk jsonb,
+  created_at timestamptz, retired_at timestamptz, attestation jsonb)`, with a guard trigger that refuses
+  DELETE and refuses any change except `retired_at` and a first attestation.
+- `auth.rs`: `ReceiptKey` (key, kid, persistent), seed parsing that accepts standard and url-safe
+  base64, the canonical attestation payload, signing it with the outgoing key, and
+  `verify_attestation`, which fails closed.
+- `registry.rs`: `GET /v1/nexus/keys` returns the active kid, the chain, `chain_ok` and `broken_at` (the
+  first key whose attestation does not rebuild and verify), and `rotation_due_epoch`. Retired keys come
+  from the table, so there is no retired-key environment variable to keep in sync. `/v1/nexus/key` is
+  unchanged.
+- `tasks.rs`: no change — the receipt already embeds `nexus_kid`.
+- The seed is read into memory once, never formatted into a log line, never echoed in an error, never
+  returned by any endpoint.
+
+## Test plan and results
+
+Inside one process, `sim/e2e.mjs` K-0 checks that the chain is published, consistent, agrees with
+`/v1/nexus/key`, keeps the genesis key unattested, reports the 90-day date, and carries no private
+material. The rest need a restart, which one process cannot do: they live in `sim/keychain_e2e.mjs`,
+driven by `scripts/run_keychain_e2e.sh` (four server starts against one database) and run by the
+`keychain` job in `.github/workflows/ci.yml`. Signatures are verified with node's own Ed25519 over the
+canonical payload, never by trusting the server's own answer.
+
+| Check | What it proves | Result |
+| --- | --- | --- |
+| K-1.0 | a fresh database starts with exactly one key: genesis, unattested, `chain_ok`, rotation due in 90 days | PASS |
+| K-1.1 | a receipt names the published kid and verifies under the published public key | PASS |
+| K-1.2 | same seed after a restart: same kid, same chain, no second row | PASS |
+| K-1.3 | the receipt issued before the restart still verifies under the key the restarted core publishes | PASS |
+| K-2.1 | a rotation adds exactly one key, attested by its predecessor: payload rebuilds, signature verifies | PASS |
+| K-2.2 | the outgoing key is retired and stays published, the incoming key is active, `chain_ok`, 90 days out | PASS |
+| K-2.3 | a receipt signed by the retired key still verifies: rotation does not invalidate history | PASS |
+| K-3.1 | the guard trigger refuses every rewrite: `public_jwk` change, DELETE, attestation replacement, kid rename | PASS |
+| K-3.2 | an attestation forged as DB superuser is reported (`chain_ok: false`, `broken_at` names the key), and restoring it heals the chain | PASS |
+
+9/9 in CI run 47392169118 (job `keychain`), 2026-12-04.
+
+Still open, and not claimed as passing:
+
+- **K-4 no leak in the server log.** K-0 asserts the seed does not appear in `/v1/nexus/keys`, but
+  nothing yet greps the server log for it. The code never formats the seed into a line; a test that
+  greps `/tmp/nexus-core.log` after each phase is the missing half.
+- **K-5 honest fallback, and a defect it exposes.** With no seed the core generates an ephemeral key and
+  warns, as designed. But `receipt_chain_sync` still inserts that key's row, and an ephemeral key has no
+  predecessor to be attested by, so one start without the seed writes an unattested row into an
+  append-only table and `chain_ok` stays false from then on. The fix is to sync the chain only when the
+  key is persistent (and to say so in the warning); until then, running the core without
+  `NEXUS_RECEIPT_KEY` against a real database damages its chain.
 
 ## Open questions for the owner
 
