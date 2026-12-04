@@ -10,7 +10,7 @@ use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::registry::{jbody, reply, s, S};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
@@ -19,6 +19,8 @@ use rand::RngCore;
 use serde_json::{json, Value};
 use sha2::Sha256;
 use sqlx::Row;
+use std::net::SocketAddr;
+use std::time::Duration;
 use uuid::Uuid;
 
 /// Current PBKDF2 cost. `NEXUS_PBKDF2_ITERATIONS` exists so tests do not spend seconds per call; the
@@ -80,6 +82,25 @@ fn check_email(email: &str) -> ApiResult<String> {
     Ok(e)
 }
 
+/// ADR-038: the caller's address. `X-Forwarded-For` is attacker-controlled, so it is read only when the
+/// deployment says a proxy sets it; otherwise one caller could present a new IP per request and turn the
+/// limiter off. If nothing can be established, everyone shares one key rather than escaping the limit.
+fn client_ip(h: &HeaderMap, addr: SocketAddr) -> String {
+    let trust = std::env::var("NEXUS_TRUST_PROXY").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    if trust {
+        if let Some(first) = h.get("x-forwarded-for").and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            return first;
+        }
+        if let Some(real) = h.get("x-real-ip").and_then(|v| v.to_str().ok()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            return real;
+        }
+    }
+    addr.ip().to_string()
+}
+
+fn limit_env(k: &str, d: usize) -> usize { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
+
 fn check_password(pw: &str) -> ApiResult<()> {
     if pw.chars().count() < 10 { return Err(ApiError::bad("WEAK_PASSWORD", "password must be at least 10 characters")); }
     if pw.chars().count() > 200 { return Err(ApiError::bad("BAD_PASSWORD", "password must be at most 200 characters")); }
@@ -98,7 +119,8 @@ async fn insert_key(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, org: Uuid, u
 }
 
 /// `POST /v1/auth/signup` {email, password, org_name?} -> one API key, once.
-pub async fn signup(State(st): S, body: Bytes) -> ApiResult<Response> {
+pub async fn signup(State(st): S, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    st.rate_key(format!("signup:{}", client_ip(&h, addr)), "signup", limit_env("NEXUS_RL_SIGNUP_PER_HOUR", 5), Duration::from_secs(3600))?;
     let b = jbody(&body)?;
     let email = check_email(&s(&b, "email")?)?;
     let password = s(&b, "password")?;
@@ -145,21 +167,37 @@ pub async fn signup(State(st): S, body: Bytes) -> ApiResult<Response> {
 }
 
 /// `POST /v1/auth/login` {email, password} -> a fresh API key. The password stays the recovery path.
-pub async fn login(State(st): S, body: Bytes) -> ApiResult<Response> {
+pub async fn login(State(st): S, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    st.rate_key(format!("login:{}", client_ip(&h, addr)), "login", limit_env("NEXUS_RL_LOGIN_PER_15M", 20), Duration::from_secs(900))?;
     let b = jbody(&body)?;
     let email = check_email(&s(&b, "email")?)?;
     let password = s(&b, "password")?;
+    // A second counter on the account, so one IP rotating addresses cannot grind a single password. It is
+    // charged only on a WRONG password: charging it up front would lock a person out of their own account
+    // for the rest of the window, which is the lockout this design refuses to build.
+    let email_key = format!("login-email:{}", email);
     let row = sqlx::query(
         "SELECT id, org_id, password_hash, salt, iterations FROM users WHERE lower(email) = $1")
         .bind(&email).fetch_optional(&st.pool).await?;
     // One message for "no such user" and "wrong password": the difference is an account oracle.
     let refused = || ApiError::unauth("UNAUTHORIZED", "email or password is incorrect");
-    let r = row.ok_or_else(refused)?;
+    let r = match row {
+        Some(r) => r,
+        None => {
+            // Charge the same counter for an address that does not exist: otherwise the limiter itself would
+            // answer "does this account exist" by refusing at different times.
+            st.rate_key(email_key.clone(), "login-account", limit_env("NEXUS_RL_LOGIN_EMAIL_PER_15M", 10), Duration::from_secs(900))?;
+            return Err(refused());
+        }
+    };
     let (user, org): (Uuid, Uuid) = (r.get("id"), r.get("org_id"));
     let (stored, salt, iters): (String, String, i32) = (r.get("password_hash"), r.get("salt"), r.get("iterations"));
 
     let candidate = hex32(&pbkdf2(password.as_bytes(), salt.as_bytes(), iters.max(100_000) as u32));
-    if !ct_eq(candidate.as_bytes(), stored.as_bytes()) { return Err(refused()); }
+    if !ct_eq(candidate.as_bytes(), stored.as_bytes()) {
+        st.rate_key(email_key.clone(), "login-account", limit_env("NEXUS_RL_LOGIN_EMAIL_PER_15M", 10), Duration::from_secs(900))?;
+        return Err(refused());
+    }
 
     let mut tx = st.pool.begin().await?;
     // Raise the cost on a successful login when the stored row predates the current setting.
@@ -173,6 +211,8 @@ pub async fn login(State(st): S, body: Bytes) -> ApiResult<Response> {
     let (key, key_id, prefix) = insert_key(&mut tx, org, Some(user), "login").await?;
     db::audit(&mut tx, Some(org), "human", &user.to_string(), "auth.login", &email, json!({"key_id": key_id})).await?;
     tx.commit().await?;
+    // A person who mistyped twice is not punished for it later: a successful login clears the account counter.
+    st.rate_key_clear(&email_key);
     Ok(reply(StatusCode::CREATED, json!({
         "org_id": org, "user_id": user, "api_key": key, "key_id": key_id, "key_prefix": prefix,
         "note": "this is the only time the key is shown; store it now"
