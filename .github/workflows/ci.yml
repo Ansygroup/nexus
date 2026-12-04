@@ -66,6 +66,9 @@ jobs:
           set +e
           set -uo pipefail
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          # ADR-039: a persistent receipt key, random per run. Without it the core signs with an ephemeral key
+          # that is deliberately kept out of the chain (K-5), and K-0 would have no published chain to check.
+          export NEXUS_RECEIPT_KEY="$(head -c 32 /dev/urandom | base64 -w0)"
           export NEXUS_GITHUB_WEBHOOK_SECRET="whsec-ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           rm -rf /tmp/nexus-gh-fixtures; cp -r fixtures/github /tmp/nexus-gh-fixtures
           export NEXUS_GITHUB_MODE=fake NEXUS_GITHUB_FIXTURES=/tmp/nexus-gh-fixtures
