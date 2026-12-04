@@ -53,6 +53,8 @@ jobs:
         run: cargo test --locked --features live-github runtime_actions 2>&1 | tee /tmp/cargo-test-live.log | tail -8
       - name: tool check (python3, curl)
         run: python3 --version && curl --version | head -1
+      - name: workflow step order (a run step before checkout cannot inherit a working-directory)
+        run: python3 services/core/scripts/workflow_order_check.py
       - name: run suites
         env:
           NEXUS_SERVER_LOG: /tmp/nexus-core.log
