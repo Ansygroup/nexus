@@ -83,7 +83,7 @@ async function main() {
   check('T-REG-10', 'the same copyleft repo registered PUBLIC is refused a public listing (LICENSE_NOT_PUBLISHABLE) — the gate did not move',
     pubGpl.status === 201 && pubGplAn.status === 422 && pubGplAn.json?.code === 'LICENSE_NOT_PUBLISHABLE', `${pubGpl.status} ${pubGplAn.status} ${j(pubGplAn)}`);
   const unlMan = JSON.parse(fs.readFileSync(new URL('../fixtures/capability/word_tools.json', import.meta.url)));
-  unlMan.commit_sha = '{GPL}';
+  unlMan.commit_sha = '5a1c3e7b9d2f406182736455463728190abcdef0';
   const unlPub = await call(A, 'POST', `/v1/projects/${unlId}/analyze`, { manifest: unlMan, visibility: 'public' });
   check('T-REG-8', 'an unlisted project cannot produce a listed capability -> 422 PROJECT_UNLISTED (the licence gate is not bypassed by a flag)',
     unlPub.status === 422 && unlPub.json?.code === 'PROJECT_UNLISTED', `${unlPub.status} ${j(unlPub)}`);
@@ -178,7 +178,8 @@ async function main() {
 
   // ---- outbox
   const jobs = await call(A, 'GET', `/v1/projects/${pid}/analysis-jobs`);
-  const nReq = count('outbox_events', `event_type='analysis.requested' AND org_id='${A.id}'`);
+  // scoped to THIS project: the org also holds the unlisted registration from T-REG-6, whose own event is correct
+  const nReq = count('outbox_events', `event_type='analysis.requested' AND org_id='${A.id}' AND payload->>'project_id'='${pid}'`);
   check('T-OUT-1', 'every analysis job is only queued; one analysis.requested outbox event per job', jobs.json.items.length === 3 && jobs.json.items.every((x) => x.status === 'queued') && nReq === 3 && count('analysis_jobs', "status <> 'queued'") === 0, `${jobs.json.items.length} ${nReq}`);
   const stats2 = await submits();
   check('T-REG-NOEXEC-2', 'runtime submits moved only by the one explicit mock execution in this suite (+1), not by any registry call', stats2.submits === stats0.submits + 1, `${stats0.submits}->${stats2.submits}`);
