@@ -5,7 +5,7 @@ name: mirofish-run
 run-name: mirofish-run ${{ github.run_id }}
 on:
   push:
-    branches: [sandbox/mirofish-run]
+    branches: [sandbox/mirofish-disabled]
 permissions:
   contents: read
 env:
