@@ -95,8 +95,9 @@ this section, not the option list above.
 ```
 
 - The attestation payload is canonical JSON:
-  `{"purpose":"nexus-key-attestation","kid":<new>,"jwk":<new>,"created_at":<new>,"previous_kid":<old>}`,
-  signed by the **previous** key. `payload_sha256` is included so a verifier can check the signature
+  `{"purpose":"nexus-key-attestation","kid":<new>,"jwk":<new>,"created_at_epoch":<new>,"previous_kid":<old>}`,
+  signed by the **previous** key. The time is epoch seconds, not a formatted string, so a verifier
+  rebuilds exactly the bytes we signed without arguing about timestamp formatting. `payload_sha256` is included so a verifier can check the signature
   against a payload it rebuilds itself rather than trusting ours.
 - The genesis key has `attestation: null` and its fingerprint is pinned below. Everything after it must
   chain back to that fingerprint.
@@ -121,11 +122,16 @@ not implemented. **Placeholder: to be recorded by the implementation PR.**
 - `main.rs`: read `NEXUS_RECEIPT_KEY` (base64, 32 bytes) and, during a rotation only,
   `NEXUS_RECEIPT_KEY_PREV`; fall back to `SigningKey::generate` with a one-line warning that receipts
   will not survive a restart (the sandbox default stays usable, and the warning is honest).
-- Migration `0012_nexus_keys.sql`: `nexus_keys(kid text primary key, alg text, public_jwk jsonb,
-  created_at timestamptz, retired_at timestamptz, attestation jsonb)`, append-only trigger in the style
-  of `audit_logs`.
-- `auth.rs`: `AppState` gains the active key, the retired public keys, and `rotation_due_at`.
-- `registry.rs`: `GET /v1/nexus/keys` (active + chain + `rotation_due_at`); `/v1/nexus/key` unchanged.
+- Migration `0014_nexus_keys.sql`: `nexus_keys(kid text primary key, alg text, public_jwk jsonb,
+  created_at timestamptz, retired_at timestamptz, attestation jsonb)`, with a guard trigger that refuses
+  DELETE and refuses any change except `retired_at` and a first attestation.
+- `auth.rs`: `ReceiptKey` (key, kid, persistent), seed parsing that accepts standard and url-safe
+  base64, the canonical attestation payload, signing it with the outgoing key, and
+  `verify_attestation`, which fails closed.
+- `registry.rs`: `GET /v1/nexus/keys` returns the active kid, the chain, `chain_ok` and `broken_at` (the
+  first key whose attestation does not rebuild and verify), and `rotation_due_epoch`. Retired keys come
+  from the table, so there is no retired-key environment variable to keep in sync. `/v1/nexus/key` is
+  unchanged.
 - `tasks.rs`: no change — the receipt already embeds `nexus_kid`.
 - The seed is read into memory once, never formatted into a log line, never echoed in an error, never
   returned by any endpoint.
