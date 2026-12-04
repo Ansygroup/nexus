@@ -103,7 +103,7 @@ async function main() {
     `${j(weak)} ${j(badMail)}`);
 
   // T-AUTH-16: a signed-up account is a real tenant: its key works on an ordinary endpoint.
-  const proj = await post('/v1/projects', { name: `p-${sfx}`, source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: 'b'.repeat(40) } }, key2);
+  const proj = await nx.orgCall(key2, 'POST', '/v1/projects', { name: `p-${sfx}`, source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: 'b'.repeat(40) } });
   check('T-AUTH-16', 'the account key works on an ordinary endpoint (POST /v1/projects 201)', proj.status === 201, j(proj));
 
   const n = results.filter((x) => !x.ok).length;
