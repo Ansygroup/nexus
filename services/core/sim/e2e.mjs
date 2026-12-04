@@ -901,6 +901,23 @@ async function main() {
     check('T-AUD-1', 'audit hash chain recomputes from row 1; editing one row (as DB superuser) breaks it at that row', ok.chain_ok && !broken.chain_ok && broken.first_broken_id === 3, `${JSON.stringify(ok)} ${JSON.stringify(broken)}`);
   }
 
+  // ---------- K-0 (ADR-039): the receipt key chain is published and consistent, with no private material ----------
+  {
+    const keys = await nx.rootCall('GET', '/v1/nexus/keys');
+    const single = await nx.rootCall('GET', '/v1/nexus/key');
+    const kj = keys.json || {};
+    const chain = Array.isArray(kj.chain) ? kj.chain : [];
+    const genesis = chain[0] || {};
+    const active = kj.active || {};
+    const body = JSON.stringify(kj);
+    const noSecret = !/"(seed|private|private_key|d)"\s*:/.test(body) && !(process.env.NEXUS_RECEIPT_KEY && body.includes(process.env.NEXUS_RECEIPT_KEY));
+    check('K-0', 'GET /v1/nexus/keys publishes the chain, agrees with /v1/nexus/key, keeps the genesis key unattested, reports chain_ok and the 90-day date, and carries no private material',
+      keys.status === 200 && single.status === 200 && kj.active_kid === single.json.kid && kj.chain_ok === true && kj.broken_at === null &&
+      chain.length >= 1 && genesis.kid === kj.active_kid && genesis.attestation === null && genesis.alg === 'EdDSA' &&
+      typeof genesis.created_at_epoch === 'number' && active.rotation_due_epoch === genesis.created_at_epoch + 90 * 86400 && noSecret,
+      `${keys.status} chain=${chain.length} ok=${kj.chain_ok} broken=${kj.broken_at} ${body.slice(0, 200)}`);
+  }
+
   const pass = results.filter((r) => r.ok).length;
   console.log(`\nRESULT ${pass}/${results.length} passed, ${results.length - pass} failed`);
   site.srv.close();
