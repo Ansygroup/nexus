@@ -55,7 +55,8 @@ export class Nexus {
     return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${token}`, 'idempotency-key': idem } });
   }
   // opts: idem, ifMatch, nonce, created, keyOverride (sign with another key), tamperBody (send a different body)
-  signed(agent, method, path, obj, opts = {}) {
+  // Signed headers for one request; shared by `signed` (buffered) and `stream` (unread body).
+  signHeaders(agent, method, path, obj, opts = {}) {
     const body = obj === undefined ? '' : JSON.stringify(obj);
     const created = opts.created ?? Math.floor(Date.now() / 1000);
     const nonce = opts.nonce ?? crypto.randomUUID();
@@ -66,7 +67,17 @@ export class Nexus {
     const headers = { 'signature-input': `sig1=${params}`, signature: `sig1=:${sig}:`, 'content-digest': cd };
     if (method === 'POST') headers['idempotency-key'] = opts.idem ?? this.idem();
     if (opts.ifMatch !== undefined) headers['if-match'] = String(opts.ifMatch);
+    return headers;
+  }
+  signed(agent, method, path, obj, opts = {}) {
+    const body = obj === undefined ? '' : JSON.stringify(obj);
+    const headers = this.signHeaders(agent, method, path, obj, opts);
     return this.raw(method, path, { body: method === 'GET' ? undefined : (opts.tamperBody ?? body), headers });
+  }
+  // Raw signed request whose body is left unread, for streaming responses (SSE). extra headers are merged last.
+  stream(agent, method, path, opts = {}, extra = {}) {
+    const headers = { ...this.signHeaders(agent, method, path, undefined, opts), ...extra };
+    return fetch(this.base + path, { method, headers });
   }
 }
 
@@ -86,4 +97,5 @@ export class SandboxAgent {
   }
   verifyEndpoint() { return this.nx.signed(this, 'POST', `/v1/agents/${this.id}/endpoints/${this.endpointId}/verify`, {}); }
   call(method, path, obj, opts) { return this.nx.signed(this, method, path, obj, opts); }
+  stream(method, path, opts, extra) { return this.nx.stream(this, method, path, opts, extra); }
 }
