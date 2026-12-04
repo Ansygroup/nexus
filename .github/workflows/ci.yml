@@ -171,6 +171,7 @@ jobs:
           echo "== analyzer io detection tests"; node services/analyzer/tests/manifest_io_test.mjs || FAILS=$((FAILS+1))
           echo "== no-manifest verdict tests (a verdict is an outcome, not a crash)"; node services/analyzer/tests/no_manifest_test.mjs || FAILS=$((FAILS+1))
           echo "== scout guard + heartbeat workflow checks (static)"; python3 tests/workflows/scout_guard_test.py || FAILS=$((FAILS+1))
+          echo "== selection score tests (offline)"; node services/analyzer/tests/score_test.mjs || FAILS=$((FAILS+1))
           echo "== analyzer engine tests (fixtures, offline)"; node services/analyzer/tests/analyze_test.mjs || FAILS=$((FAILS+1))
           echo "== ADR-024 OpenAPI schema draft tests (fixtures, offline)"; node services/analyzer/tests/openapi_schemas_test.mjs || FAILS=$((FAILS+1))
           echo "== deps.audit entry tests (fixtures, offline)"; node services/analyzer/tests/deps_entry_test.mjs || FAILS=$((FAILS+1))

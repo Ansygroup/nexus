@@ -295,7 +295,7 @@ export async function analyze(fullName, ref) {
 
   const report = {
     report_version: '0.5-ref', generated_at: new Date().toISOString(),
-    project: { full_name: meta.full_name, html_url: meta.html_url, default_branch: meta.default_branch, pinned_ref: branch, commit_sha: sha, tree_sha: c.commit.tree.sha, repo_id: meta.id, stars: meta.stargazers_count, archived: meta.archived, pushed_at: meta.pushed_at },
+    project: { full_name: meta.full_name, html_url: meta.html_url, default_branch: meta.default_branch, pinned_ref: branch, commit_sha: sha, tree_sha: c.commit.tree.sha, repo_id: meta.id, stars: meta.stargazers_count, archived: meta.archived, pushed_at: meta.pushed_at, commit_date: c.commit.committer?.date || c.commit.author?.date || null },
     tree: { files: tree.length, truncated: !!tr.truncated },
     languages: languages.slice(0, 6), dependencies: { count: deps.length, ecosystems: [...new Set(deps.map((d) => d.ecosystem))], sample: deps.slice(0, 12).map((d) => d.name) },
     frameworks, architecture: arch, capabilities: caps, entry_points: entryPoints, http_routes: httpRoutes, openapi_operations, lockfiles, readme_claims: claims, runtime, security: sec, license: lic,
