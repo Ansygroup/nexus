@@ -11,7 +11,7 @@ permissions:
 env:
   MF_REPO: nikmcfly/MiroFish-Offline
   MF_SHA: 313fe642853ff9fff05e3ecae2e439886c2d29f4
-  MODEL: qwen2.5:1.5b
+  MODEL: qwen2.5:3b
 jobs:
   run:
     runs-on: ubuntu-latest
