@@ -235,3 +235,70 @@ pub async fn revoke_key(State(st): S, h: HeaderMap, Path(key_id): Path<Uuid>) ->
     }
     Ok(reply(StatusCode::OK, out))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC 7914 / well-known PBKDF2-HMAC-SHA256 vector: P="password", S="salt", c=1, dkLen=32.
+    /// A known answer, not just determinism: it proves the construction (HMAC-SHA256, big-endian block
+    /// counter, XOR of the U chain), which a self-consistent wrong implementation would also pass.
+    #[test]
+    fn pbkdf2_known_answer() {
+        let out = pbkdf2(b"password", b"salt", 1);
+        assert_eq!(hex::encode(out), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b");
+    }
+
+    #[test]
+    fn pbkdf2_c2_known_answer() {
+        let out = pbkdf2(b"password", b"salt", 2);
+        assert_eq!(hex::encode(out), "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43");
+    }
+
+    #[test]
+    fn pbkdf2_depends_on_salt_and_password() {
+        assert_ne!(pbkdf2(b"password", b"salt", 2), pbkdf2(b"password", b"salt2", 2));
+        assert_ne!(pbkdf2(b"password", b"salt", 2), pbkdf2(b"password2", b"salt", 2));
+    }
+
+    #[test]
+    fn ct_eq_is_length_and_byte_exact() {
+        assert!(ct_eq(b"abc", b"abc"));
+        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"ab"));
+        assert!(!ct_eq(b"", b"a"));
+    }
+
+    #[test]
+    fn keys_are_46_chars_and_prefixes_are_12() {
+        let (a, pa) = new_key();
+        let (b, _) = new_key();
+        assert_eq!(a.len(), 46);
+        assert!(a.starts_with("nx_"));
+        assert_eq!(pa, a.chars().take(12).collect::<String>());
+        assert_eq!(pa.len(), 12);
+        // The prefix must satisfy the CHECK in migration 0013, or the insert fails at runtime.
+        assert!(pa[3..].chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+        assert_ne!(a, b, "two keys must never collide");
+    }
+
+    #[test]
+    fn email_and_password_rules() {
+        assert_eq!(check_email("  Owner@Example.TEST ").unwrap(), "owner@example.test");
+        assert!(check_email("no-at-sign").is_err());
+        assert!(check_email("two@@at.test").is_err());
+        assert!(check_email("spaces in@mail.test").is_err());
+        assert!(check_email("@leading.test").is_err());
+        assert!(check_password("short").is_err());
+        assert!(check_password("ten chars!").is_ok());
+        assert!(check_password(&"x".repeat(201)).is_err());
+    }
+
+    #[test]
+    fn salt_is_16_random_bytes() {
+        let a = new_salt();
+        assert_eq!(a.len(), 32);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, new_salt());
+    }
+}
