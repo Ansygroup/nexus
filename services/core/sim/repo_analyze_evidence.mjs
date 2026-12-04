@@ -39,6 +39,9 @@ const org = { id: o.json.org_id, token: o.json.dev_token };
 const p = await nx.orgCall(org.token, 'POST', '/v1/projects/github', { provider: 'github', visibility: 'private', owner: 'Ansygroup', repository: 'nexus', branch: SHA, name: 'nexus-pinned' });
 check('the NEXUS repository is registered through the live GitHub API at this run\'s exact commit',
   p.status === 201 && p.json.version?.commit_sha === SHA, j(p));
+check('it is registered UNLISTED (ADR-036): private, listed=false, published=false, and the note says so',
+  p.json?.project?.visibility === 'private' && p.json.project.listed === false && p.json.project.published === false
+  && /unlisted/.test(p.json.note || ''), j(p));
 if (p.status !== 201) process.exit(1);
 
 // The manifest in the repository is the capability's declaration; its commit_sha is set to the pin so it

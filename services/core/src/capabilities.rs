@@ -138,6 +138,12 @@ pub async fn analyze_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h
     if visibility != "private" && visibility != "public" {
         return Err(ApiError::bad("BAD_FIELD", "visibility must be private or public"));
     }
+    // An unlisted project can never produce a listed capability: that would be the licence gate bypassed by a
+    // registration flag. The project's own visibility decides, and the capability can only be as public as it.
+    let project_listed = p.get::<Option<String>, _>("repo_visibility").as_deref() != Some("private");
+    if visibility == "public" && !project_listed {
+        return Err(ApiError::unprocessable("PROJECT_UNLISTED", "this project is registered unlisted, so its capabilities cannot be listed publicly; analyse with visibility=private"));
+    }
     // Source of the manifest: a local fixture file, or a manifest the caller supplies. Never a fetch.
     let (man, source_note) = match (p.get::<String, _>("source_kind").as_str(), b.get("manifest")) {
         (_, Some(inline)) => (inline.clone(), "manifest supplied by the caller (not fetched)"),

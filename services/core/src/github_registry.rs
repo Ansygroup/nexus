@@ -74,8 +74,14 @@ pub async fn register_github(st: S, m: Method, uri: Uri, h: HeaderMap, body: Byt
     }
     let provider = s(&b, "provider")?;
     if provider != "github" { return Err(ApiError::unprocessable("PROVIDER_NOT_SUPPORTED", "provider must be `github` in v0.2")); }
+    // `visibility` is how this project is listed, not how the repository is hosted. A public repository without a
+    // permissive licence cannot be listed publicly (LICENSE_NOT_PUBLISHABLE at analysis), but it must still be
+    // registerable: its capabilities stay visible to this org only and never enter the public catalogue.
     let visibility = s(&b, "visibility")?;
-    if visibility != "public" { return Err(ApiError::unprocessable("VISIBILITY_NOT_SUPPORTED", "only public repositories can be registered in v0.2")); }
+    if visibility != "public" && visibility != "private" {
+        return Err(ApiError::bad("BAD_FIELD", "visibility must be public or private"));
+    }
+    let listed = visibility == "public";
     let owner = s(&b, "owner")?;
     let repo = s(&b, "repository")?;
     if !github::valid_owner(&owner) || !github::valid_repo(&repo) {
@@ -94,8 +100,8 @@ pub async fn register_github(st: S, m: Method, uri: Uri, h: HeaderMap, body: Byt
     let actor = match &caller { auth::Caller::Agent(a) => ("agent", a.agent_id.to_string()), auth::Caller::Org(o) => ("human", format!("org:{}", o)) };
     idem_tx!(st, org, h, uri, body, |tx| {
         let r = sqlx::query("INSERT INTO projects(org_id, name, source_kind, repo, commit_sha, provider, repo_owner, repo_name, repo_visibility, tracked_branch, default_branch) \
-                             VALUES ($1,$2,'github',$3,$4,'github',$5,$6,'public',$7,$8) RETURNING id")
-            .bind(org).bind(&name).bind(format!("{}/{}", owner, repo)).bind(&sha).bind(&owner).bind(&repo).bind(&branch).bind(&info.default_branch)
+                             VALUES ($1,$2,'github',$3,$4,'github',$5,$6,$9,$7,$8) RETURNING id")
+            .bind(org).bind(&name).bind(format!("{}/{}", owner, repo)).bind(&sha).bind(&owner).bind(&repo).bind(&branch).bind(&info.default_branch).bind(&visibility)
             .fetch_one(&mut *tx).await
             .map_err(|e| match &e {
                 sqlx::Error::Database(d) if d.message().contains("duplicate") => ApiError::conflict("PROJECT_EXISTS", "this repository (or project name) is already registered in your org; use POST /v1/projects/{id}/resolve"),
@@ -104,16 +110,18 @@ pub async fn register_github(st: S, m: Method, uri: Uri, h: HeaderMap, body: Byt
             })?;
         let pid: Uuid = r.get("id");
         let (vid, _, jid, _, jstatus) = record_version(&mut tx, org, pid, &sha, &branch, "registered").await?;
-        db::audit(&mut tx, Some(org), actor.0, &actor.1, "project.github_register", &pid.to_string(), json!({"repo": format!("{}/{}", owner, repo), "branch": branch, "commit_sha": sha, "github_mode": mode})).await?;
+        db::audit(&mut tx, Some(org), actor.0, &actor.1, "project.github_register", &pid.to_string(), json!({"repo": format!("{}/{}", owner, repo), "branch": branch, "commit_sha": sha, "github_mode": mode, "visibility": visibility})).await?;
         outbox(&mut tx, org, "project", &pid.to_string(), "project.registered", json!({"commit_sha": sha, "provider": "github"})).await?;
         (StatusCode::CREATED, json!({
-            "project": {"id": pid, "name": name, "provider": "github", "owner": owner, "repository": repo, "visibility": "public",
+            "project": {"id": pid, "name": name, "provider": "github", "owner": owner, "repository": repo, "visibility": visibility,
+                        "listed": listed, "published": listed,
                         "tracked_branch": branch, "default_branch": info.default_branch, "trust_level": "untrusted", "status": "registered",
                         "github_full_name": info.full_name, "license": info.license_spdx},
             "version": {"id": vid, "commit_sha": sha, "resolved_ref": format!("refs/heads/{}", branch), "created": true},
             "analysis_job": {"id": jid, "status": jstatus, "kind": "static_analysis"},
             "github_mode": mode,
-            "note": "metadata only: nothing was cloned, downloaded or run",
+            "note": if listed { "metadata only: nothing was cloned, downloaded or run" }
+                    else { "registered unlisted: this project's capabilities are visible to this org only and never enter the public catalogue; nothing was cloned, downloaded or run" },
         }))
     })
 }
