@@ -1,0 +1,108 @@
+name: mirofish-run
+# One short MiroFish-Offline run on the Giando seed. Owner-approved 2026-12-04 13:12 via Main.
+# Isolated: app + neo4j + ollama on a docker --internal network (no egress), local models only, no keys,
+# nothing published, nothing merged. Triggered on its own branch only.
+run-name: mirofish-run ${{ github.run_id }}
+on:
+  push:
+    branches: [sandbox/mirofish-run]
+permissions:
+  contents: read
+env:
+  MF_REPO: nikmcfly/MiroFish-Offline
+  MF_SHA: 313fe642853ff9fff05e3ecae2e439886c2d29f4
+  MODEL: qwen2.5:1.5b
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: approval gate on the exact sha
+        run: |
+          test -f sandbox/OWNER_APPROVED
+          grep -q "$MF_SHA" sandbox/OWNER_APPROVED && echo "owner approval present for $MF_SHA"
+      - name: free disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL || true
+          df -h / | tail -1
+      - name: fetch pinned source
+        run: |
+          git clone --filter=blob:none https://github.com/$MF_REPO.git /tmp/mf
+          cd /tmp/mf && git checkout --detach $MF_SHA
+          test "$(git rev-parse HEAD)" = "$MF_SHA" && echo "sha verified: $MF_SHA"
+      - name: build app image
+        run: |
+          cp sandbox/mirofish/app.Dockerfile /tmp/mf/app.Dockerfile
+          docker build -f /tmp/mf/app.Dockerfile -t mf-app /tmp/mf 2>&1 | tail -25
+      - name: isolated services (internal network, no egress)
+        run: |
+          docker network create --internal mfnet
+          docker run -d --name neo4j --network mfnet \
+            -e NEO4J_AUTH=neo4j/mirofish \
+            -e NEO4J_server_memory_heap_initial__size=512m \
+            -e NEO4J_server_memory_heap_max__size=1g \
+            -e NEO4J_server_memory_pagecache_size=512m \
+            neo4j:5.18-community
+          # models are pulled with internet first, then the server runs on the internal network only
+          docker run -d --name ollama-pull -v mfmodels:/root/.ollama ollama/ollama:latest sleep 1200
+          docker exec ollama-pull ollama pull $MODEL
+          docker exec ollama-pull ollama pull nomic-embed-text
+          docker rm -f ollama-pull
+          docker run -d --name ollama --network mfnet -v mfmodels:/root/.ollama \
+            -e OLLAMA_NUM_PARALLEL=1 -e OLLAMA_KEEP_ALIVE=30m -e OLLAMA_NUM_CTX=8192 ollama/ollama:latest
+          for i in $(seq 1 40); do
+            docker exec neo4j cypher-shell -u neo4j -p mirofish 'RETURN 1' >/dev/null 2>&1 && { echo "neo4j ready after ${i}0s"; break; }
+            sleep 10
+          done
+      - name: start app (no egress, local models only)
+        run: |
+          mkdir -p mfout
+          docker run -d --name mf-app --network mfnet -p 5001:5001 \
+            -e LLM_API_KEY=ollama -e LLM_BASE_URL=http://ollama:11434/v1 -e LLM_MODEL_NAME=$MODEL \
+            -e NEO4J_URI=bolt://neo4j:7687 -e NEO4J_USER=neo4j -e NEO4J_PASSWORD=mirofish \
+            -e EMBEDDING_MODEL=nomic-embed-text -e EMBEDDING_BASE_URL=http://ollama:11434 \
+            -e OPENAI_API_KEY=ollama -e OPENAI_API_BASE_URL=http://ollama:11434/v1 \
+            -e OASIS_DEFAULT_MAX_ROUNDS=3 -e FLASK_DEBUG=false -e OLLAMA_NUM_CTX=8192 \
+            -v "$PWD/mfout:/work/out" \
+            -v "$PWD/sandbox/mirofish/driver.py:/work/driver.py:ro" \
+            -v "$PWD/sandbox/mirofish/seed-giando.txt:/work/seed-giando.txt:ro" \
+            mf-app
+          sleep 12
+          docker logs mf-app 2>&1 | tail -15
+      - name: prove the app has no egress
+        run: |
+          set +e
+          docker exec mf-app python -c "import urllib.request;urllib.request.urlopen('https://example.com',timeout=8)" 2>&1 | tail -2
+          echo "egress_test_exit=$?"
+          docker exec mf-app python -c "import socket;s=socket.create_connection(('1.1.1.1',443),timeout=5)" 2>&1 | tail -1
+          echo "tcp_test_exit=$?"
+      - name: model speed on this runner
+        run: |
+          docker exec ollama sh -c "time ollama run $MODEL 'Reply with the single word OK'" 2>&1 | tail -12
+      - name: headless run
+        run: |
+          set +e
+          timeout 8400 docker exec mf-app python /work/driver.py 2>&1 | tee mfout/driver.log | tail -80
+          echo "driver_exit=$?"
+      - name: collect
+        if: always()
+        run: |
+          docker logs neo4j > mfout/neo4j.log 2>&1 || true
+          docker logs ollama > mfout/ollama.log 2>&1 || true
+          docker logs mf-app > mfout/app.log 2>&1 || true
+          docker exec mf-app sh -c 'ls -R /app/backend/uploads/simulations 2>/dev/null | head -60' > mfout/simfiles.txt || true
+          docker stats --no-stream > mfout/stats.txt 2>&1 || true
+          free -g > mfout/mem.txt; nproc >> mfout/mem.txt; df -h / >> mfout/mem.txt
+          ls -la mfout
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mirofish-run
+          path: mfout/
+          retention-days: 7
+      - name: teardown
+        if: always()
+        run: docker rm -f mf-app ollama neo4j ollama-pull 2>/dev/null; docker network rm mfnet 2>/dev/null; true

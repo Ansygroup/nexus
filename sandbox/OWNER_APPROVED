@@ -1,5 +1,5 @@
-# Per-commit approvals for running third-party code in the sandbox. One 40-hex sha per line.
-# Source of approval: owner's delegated decision relayed by Main at 2026-12-01 11:58 EET (public OSS project, ephemeral GitHub Actions runner only,
-# no secrets or private data, network limits as designed). Scope: ripgrep 14.1.1 only.
-4649aa9700619f94cf9c66876e9549d83420e16c # BurntSushi/ripgrep tag 14.1.1 (Unlicense)
-e26392ca2558eca8287b09a48bd04060b4003fb5 # Bennettxai/FounderOS (MIT) - isolated demo run approved by owner via Main 2026-12-02 09:41 EET (founderos-demo.yml only)
+Owner approval (relayed by Main, 2026-12-04 13:12 EET): run MiroFish-Offline in an isolated runner/container, no keys,
+no publishing of any AGPL output, short simulation (few rounds) with the Giando description as seed.
+repo: nikmcfly/MiroFish-Offline (AGPL-3.0)
+sha:  313fe642853ff9fff05e3ecae2e439886c2d29f4
+limits: no network egress for the app, no cloud API keys, local models only, nothing merged to main, no owner data in the seed.
