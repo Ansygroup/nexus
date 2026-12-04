@@ -21,7 +21,7 @@ sha2 = "0.10"
 base64 = "0.22"
 hex = "0.4"
 async-trait = "0.1"
-tokio-stream = { version = "0.1", features = ["sync"] }
+tokio-stream = { version = "=0.1.19", features = ["sync"] }
 hmac = "0.12"
 # Optional, off by default: only for the opt-in live GitHub smoke test (NEXUS_GITHUB_MODE=live). Read-only, unauthenticated.
 ureq = { version = "2.12", optional = true, default-features = false, features = ["tls", "json", "proxy-from-env"] }
