@@ -32,7 +32,7 @@ use ed25519_dalek::SigningKey;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 11] = [
+const MIGRATIONS: [(&str, &str); 12] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -43,8 +43,10 @@ const MIGRATIONS: [(&str, &str); 11] = [
     ("0008_m3_dispute_evidence", include_str!("../migrations/0008_m3_dispute_evidence.sql")),
     ("0009_m3_appeals", include_str!("../migrations/0009_m3_appeals.sql")),
     ("0010_audit_chain_order", include_str!("../migrations/0010_audit_chain_order.sql")),
-    // ADR-036: repo_visibility may be public or private (unlisted). 0011_settlement_ledger_invariant.sql exists on
-    // disk but was never listed here, so it has never run; that is reported, not silently changed.
+    // 0011 sat on disk and was never listed here, so it had never run anywhere. It is listed now and rewritten to
+    // be idempotent and NOT VALID, so a database that already holds data cannot fail to start because of it.
+    ("0011_settlement_ledger_invariant", include_str!("../migrations/0011_settlement_ledger_invariant.sql")),
+    // ADR-036: repo_visibility may be public or private (unlisted).
     ("0012_unlisted_projects", include_str!("../migrations/0012_unlisted_projects.sql")),
 ];
 
