@@ -1,0 +1,75 @@
+name: mute-run
+# ONE isolated run of Ansygroup/mute (the owner's own repo) at an exact commit, on an ephemeral GitHub-hosted runner.
+# Approval: the sha must be in sandbox/OWNER_APPROVED (owner, in writing, 2026-12-04 12:37 EET via Main). No secrets, no owner data.
+# Stage A (network: npm registry only, lifecycle scripts OFF, lockfile frozen): install dependencies.
+# Stage B (container, --network none, read-only root, non-root, caps dropped, limits): lint, architecture check, the unit tests.
+# Every exit code is recorded as it is. This workflow reports what ran and what failed; a red test is a finding, not a workflow error.
+run-name: mute-run ${{ github.run_id }}
+on:
+  workflow_dispatch:
+  push:
+    branches: [sandbox/mute-run]   # this branch only
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SHA: b764ca35fa796cfd2b20b2e6d1d5cb3020508407
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: approval gate (exact commit)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - uses: actions/checkout@v4
+        with:
+          repository: Ansygroup/mute
+          ref: b764ca35fa796cfd2b20b2e6d1d5cb3020508407
+          path: src
+          persist-credentials: false
+      - name: verify pinned commit, pull node image
+        run: |
+          set -euo pipefail
+          [ "$(git -C src rev-parse HEAD)" = "$SHA" ]
+          docker pull -q node:24-slim
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' node:24-slim)" >> "$GITHUB_ENV"
+      - name: stage A, dependencies (registry only, scripts off, lockfile frozen)
+        run: |
+          set -uo pipefail
+          chmod -R a+rwX src
+          mkdir -p out
+          docker run --rm -v "$PWD/src:/work" -w /work --user 1000:1000 -e HOME=/tmp -e COREPACK_HOME=/tmp/corepack --tmpfs /tmp:rw,exec --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g "$IMG" bash -c 'node --version; corepack enable --install-directory /tmp/bin && export PATH=/tmp/bin:$PATH && pnpm --version && pnpm install --frozen-lockfile --ignore-scripts' > out/install.log 2>&1
+          echo "install exit=$?" | tee -a out/install.log
+          tail -12 out/install.log
+      - name: stage B, run in the sandbox (network none)
+        run: |
+          set -uo pipefail
+          SB="docker run --rm --network none --read-only --user 1000:1000 -e HOME=/home/run -e CI=1 --tmpfs /home/run:rw,exec,uid=1000,size=512m --tmpfs /tmp:rw,exec,size=512m --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g --cpus 2 -v $PWD/src:/work:ro -w /work $IMG"
+          timeout 1200 $SB bash -c '
+            run() { echo "### $*"; "$@" 2>&1 | tail -n 60; echo "### exit=${PIPESTATUS[0]}"; }
+            run node --version
+            run node_modules/.bin/oxlint
+            run node scripts/check-architecture.mjs
+            run node_modules/.bin/tsx --test tests/*.test.ts
+          ' > out/run.log 2>&1; echo "container exit=$?" >> out/run.log
+          python3 - <<'PY'
+          cur, res = None, {}
+          for l in open('out/run.log').read().splitlines():
+              if l.startswith('### exit='): res[cur] = int(l[9:])
+              elif l.startswith('### '): cur = l[4:]
+          print('EXIT CODES', res)
+          log = open('out/run.log').read()
+          import re
+          for k in ('tests', 'pass', 'fail', 'cancelled', 'skipped'):
+              m = re.findall(r'^# %s (\d+)' % k, log, flags=re.M)
+              if m: print('node test', k, m[-1])
+          PY
+          grep -n "^### " out/run.log | head -20
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: out/
+          retention-days: 7
