@@ -56,6 +56,8 @@ jobs:
       - name: workflow step order (a run step before checkout cannot inherit a working-directory)
         # this job runs with working-directory: services/core, so the path is relative to it
         run: python3 scripts/workflow_order_check.py
+      - name: every migration file is listed in the array that applies it
+        run: python3 scripts/migrations_listed_test.py
       - name: run suites
         env:
           NEXUS_SERVER_LOG: /tmp/nexus-core.log

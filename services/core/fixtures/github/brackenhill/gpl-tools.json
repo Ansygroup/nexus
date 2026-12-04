@@ -1,0 +1,10 @@
+{
+ "_note": "Fake GitHub fixture (fictional repository): PUBLIC, copyleft licence. It can be registered unlisted, but a public listing must be refused (LICENSE_NOT_PUBLISHABLE).",
+ "full_name": "brackenhill/gpl-tools",
+ "private": false,
+ "default_branch": "main",
+ "license": { "spdx_id": "GPL-3.0" },
+ "branches": {
+  "main": "5a1c3e7b9d2f406182736455463728190abcdef0"
+ }
+}

@@ -55,7 +55,6 @@ async function main() {
   check('T-REG-3', 'same repo again (different case, new key) in the same org -> 409 PROJECT_EXISTS', r1c.status === 409 && r1c.json?.code === 'PROJECT_EXISTS', `${r1c.status} ${j(r1c)}`);
   const bad = [
     ['provider gitlab', await reg(A, { provider: 'gitlab' }), 422, 'PROVIDER_NOT_SUPPORTED'],
-    ['visibility private', await reg(A, { visibility: 'private' }), 422, 'VISIBILITY_NOT_SUPPORTED'],
     ['private repo', await call(A, 'POST', '/v1/projects/github', { provider: 'github', owner: 'larkspur-co', repository: 'private-notes', visibility: 'public' }), 422, 'REPO_NOT_PUBLIC'],
     ['unknown repo', await call(A, 'POST', '/v1/projects/github', { provider: 'github', owner: 'nobody-here', repository: 'nothing', visibility: 'public' }), 422, 'REPO_NOT_FOUND'],
     ['unknown branch', await reg(A, { branch: 'no-such-branch', name: `nb-${sfx}` }), 422, 'BRANCH_NOT_FOUND'],
@@ -66,8 +65,35 @@ async function main() {
     ['tenant in body', await reg(A, { tenant_id: B.id, name: `tb-${sfx}` }), 400, 'TENANT_PARAM_REJECTED'],
   ];
   const wrong = bad.filter(([, r, st, code]) => !(r.status === st && r.json?.code === code)).map(([n, r]) => `${n}:${r.status}/${r.json?.code}`);
-  check('T-REG-4', 'refusals: gitlab, private visibility, private repo, unknown repo/branch, traversal, bad branch, short SHA from provider, outage, tenant in body', wrong.length === 0, wrong.join(' '));
-  check('T-REG-5', 'refused registrations stored nothing (exactly one project for org A)', count('projects', `org_id='${A.id}'`) === 1, count('projects', `org_id='${A.id}'`));
+  check('T-REG-4', 'refusals: gitlab, private repo, unknown repo/branch, traversal, bad branch, short SHA from provider, outage, tenant in body', wrong.length === 0, wrong.join(' '));
+  // Unlisted registration (owner decision 2026-12-04): a public repository without a permissive licence can be
+  // registered, but its capabilities never enter the public catalogue and the response says so.
+  const unl = await call(A, 'POST', '/v1/projects/github', { provider: 'github', owner: 'brackenhill', repository: 'gpl-tools', visibility: 'private', name: `unlisted-${sfx}` });
+  check('T-REG-6', 'register the same public repo as UNLISTED -> 201, visibility private, listed=false, published=false, and the note says why',
+    unl.status === 201 && unl.json.project.visibility === 'private' && unl.json.project.listed === false && unl.json.project.published === false
+    && /unlisted/.test(unl.json.note || ''), `${unl.status} ${j(unl)}`);
+  const unlId = unl.json?.project?.id;
+  check('T-REG-7', 'the unlisted project is stored with repo_visibility=private', sql(`SELECT repo_visibility FROM projects WHERE id='${unlId}'`) === 'private', sql(`SELECT repo_visibility FROM projects WHERE id='${unlId}'`));
+  // The licence gate is untouched: the same copyleft repository, registered PUBLIC by another org, cannot be listed.
+  const pubGpl = await call(B, 'POST', '/v1/projects/github', { provider: 'github', owner: 'brackenhill', repository: 'gpl-tools', visibility: 'public', name: `gpl-public-${sfx}` });
+  const gplMan = JSON.parse(fs.readFileSync(new URL('../fixtures/capability/word_tools.json', import.meta.url)));
+  gplMan.license = 'GPL-3.0';   // the manifest's own licence is what the listing gate reads, not the repository's
+  gplMan.commit_sha = '5a1c3e7b9d2f406182736455463728190abcdef0';  // a manifest describes one commit: this repository's pinned SHA
+  const pubGplAn = await call(B, 'POST', `/v1/projects/${pubGpl.json?.project?.id}/analyze`, { manifest: gplMan, visibility: 'public' });
+  check('T-REG-10', 'the same copyleft repo registered PUBLIC is refused a public listing (LICENSE_NOT_PUBLISHABLE) — the gate did not move',
+    pubGpl.status === 201 && pubGplAn.status === 422 && pubGplAn.json?.code === 'LICENSE_NOT_PUBLISHABLE', `${pubGpl.status} ${pubGplAn.status} ${j(pubGplAn)}`);
+  const unlMan = JSON.parse(fs.readFileSync(new URL('../fixtures/capability/word_tools.json', import.meta.url)));
+  unlMan.commit_sha = '5a1c3e7b9d2f406182736455463728190abcdef0';
+  const unlPub = await call(A, 'POST', `/v1/projects/${unlId}/analyze`, { manifest: unlMan, visibility: 'public' });
+  check('T-REG-8', 'an unlisted project cannot produce a listed capability -> 422 PROJECT_UNLISTED (the licence gate is not bypassed by a flag)',
+    unlPub.status === 422 && unlPub.json?.code === 'PROJECT_UNLISTED', `${unlPub.status} ${j(unlPub)}`);
+  const unlPriv = await call(A, 'POST', `/v1/projects/${unlId}/analyze`, { manifest: unlMan, visibility: 'private' });
+  const unlCaps = unlPriv.json?.capabilities || [];
+  const unlCapId = unlCaps[0]?.id;
+  const bCatalogue = await call(B, 'GET', '/v1/capabilities');
+  check('T-REG-9', 'its capabilities exist for its own org and are absent from another org\'s catalogue',
+    unlPriv.status === 201 && unlCaps.length > 0 && !(bCatalogue.json?.items || []).some((c) => c.id === unlCapId), `${unlPriv.status} ${j(unlPriv)} b=${(bCatalogue.json?.items || []).length}`);
+  check('T-REG-5', 'refused registrations stored nothing (exactly the two successful projects for org A)', count('projects', `org_id='${A.id}'`) === 2, count('projects', `org_id='${A.id}'`));
 
   // ---- versions per resolved SHA
   const v1 = await call(A, 'POST', `/v1/projects/${pid}/resolve`, {});
@@ -152,7 +178,8 @@ async function main() {
 
   // ---- outbox
   const jobs = await call(A, 'GET', `/v1/projects/${pid}/analysis-jobs`);
-  const nReq = count('outbox_events', `event_type='analysis.requested' AND org_id='${A.id}'`);
+  // scoped to THIS project: the org also holds the unlisted registration from T-REG-6, whose own event is correct
+  const nReq = count('outbox_events', `event_type='analysis.requested' AND org_id='${A.id}' AND payload->>'project_id'='${pid}'`);
   check('T-OUT-1', 'every analysis job is only queued; one analysis.requested outbox event per job', jobs.json.items.length === 3 && jobs.json.items.every((x) => x.status === 'queued') && nReq === 3 && count('analysis_jobs', "status <> 'queued'") === 0, `${jobs.json.items.length} ${nReq}`);
   const stats2 = await submits();
   check('T-REG-NOEXEC-2', 'runtime submits moved only by the one explicit mock execution in this suite (+1), not by any registry call', stats2.submits === stats0.submits + 1, `${stats0.submits}->${stats2.submits}`);
