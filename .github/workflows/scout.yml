@@ -49,6 +49,10 @@ jobs:
       NEXUS_BASE: http://127.0.0.1:18080
       # Sandbox credits only. Real payments stay hard-locked OFF.
     steps:
+      - name: record what started this run
+        run: |
+          echo "SCOUT_TRIGGER ${{ github.event_name }}"
+          echo "SCOUT_TRIGGERED_AT $(date -u +%Y-%m-%dT%H:%M:%SZ)"
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
