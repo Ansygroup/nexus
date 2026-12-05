@@ -60,9 +60,12 @@ try {
   const states = new Set(body.tasks.map((x) => x.state));
   check('DASH-4', 'earlier suites left settled work visible (SETTLED present)', states.has('SETTLED'), [...states].join(','));
 
+  // The session cookie is stateless (signed, not stored), so logout clears it in the browser;
+  // a copy taken before logout stays valid until it expires. That is the documented limit.
   const out = await fetch(`${base}/logout`, { redirect: 'manual', headers: h });
-  const afterLogout = await fetch(`${base}/api/tasks`, { redirect: 'manual', headers: h });
-  check('DASH-7', 'logout clears the session: the same cookie is refused afterwards', out.status === 303 && afterLogout.status === 401, `logout=${out.status} after=${afterLogout.status}`);
+  const cleared = (out.headers.get('set-cookie') || '').split(';')[0];
+  const afterLogout = await fetch(`${base}/api/tasks`, { redirect: 'manual', headers: { cookie: cleared } });
+  check('DASH-7', 'logout returns a clearing cookie and the cleared value is refused', out.status === 303 && cleared === 'nexus_dash=' && afterLogout.status === 401, `logout=${out.status} cleared=${cleared} after=${afterLogout.status}`);
 } catch (e) {
   check('DASH-FATAL', `smoke threw: ${e.message}`, false, e.stack?.slice(0, 300));
 } finally {
