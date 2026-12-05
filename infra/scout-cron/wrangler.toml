@@ -1,0 +1,14 @@
+name = "nexus-scout-cron"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+# Cron only: there is no fetch handler, so this Worker serves no URL. Nothing on workers.dev.
+workers_dev = false
+
+[triggers]
+# 03:10 UTC = 05:10 Cairo. One dispatch a day, before the daily scout report is due.
+crons = ["10 3 * * *"]
+
+[vars]
+GH_REPO = "Ansygroup/nexus"
+GH_WORKFLOW = "scout.yml"
+GH_REF = "main"
