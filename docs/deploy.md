@@ -38,6 +38,7 @@ The dashboard holds the root token server-side; the browser only ever sees the p
 ## Notes
 
 - ADR-040: the dashboard answers nothing without a signed session cookie. Only `/login` and `/logout` are open, and ten failed logins from one address in five minutes are refused.
+- Known limit of that session: the cookie is signed, not stored server-side, so `/logout` clears it in the browser but a copy taken before logout stays valid until it expires (`DASH_SESSION_TTL_S`, 12h by default). Server-side revocation arrives with the multi-admin-token work, where a session becomes a row that can be deleted.
 - Both published ports bind to 127.0.0.1. To expose the stack beyond localhost, put a
   TLS-terminating proxy in front and re-issue `NEXUS_ROOT_TOKEN`; the token is the only
   admin credential.
