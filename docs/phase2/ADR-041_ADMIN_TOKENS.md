@@ -1,0 +1,60 @@
+# ADR-041 — Scoped admin tokens instead of one static root token
+
+Status: accepted, 2026-12-05. Sandbox only; real payments stay hard-locked (G-LEGAL).
+
+## Context
+
+`services/core/src/auth.rs` compared every admin call against one value: `NEXUS_ROOT_TOKEN`, hashed at
+startup into `root_token_sha`. One string opened the registry, settlement, the approvals queue, the
+capability layer and the dashboard's task list (`tasks.rs:130`). Three consequences:
+
+1. **No least privilege.** A script that only needs to read the task list carries a credential that can
+   also mint orgs and settle tasks.
+2. **No individual revocation.** Rotating the one token logs everyone out at once, and nothing records
+   who used it, so a leaked token cannot be traced to a caller.
+3. **No expiry.** The value lives until someone remembers to change it.
+
+## Decision
+
+Admin auth accepts two things: the env `NEXUS_ROOT_TOKEN` (unchanged, carrying every scope), and a row
+in `admin_tokens` (migration `0015_admin_tokens.sql`) that carries the scope the route needs.
+
+`auth::require_admin(&st, &h, "scope")` replaces `require_root` at every admin call site:
+
+| scope | routes |
+|---|---|
+| `registry:write` | sandbox orgs and credits, agents, policies, delegations, the GitHub registry |
+| `settlement:write` | settlement, disputes and their evidence |
+| `approvals:decide` | the human-approval queue |
+| `capabilities:write` | the capability layer's admin actions |
+| `read` | the dashboard's task list |
+| `tokens:admin` | minting, listing and revoking admin tokens |
+
+`POST /v1/admin/tokens` returns the plaintext once and stores only its sha256; `GET` lists metadata;
+`DELETE /v1/admin/tokens/{id}` revokes. A revoked, expired and unknown token all get the same 401, so the
+endpoint never confirms that a token existed. `last_used_at` advances on use.
+
+## The part this ADR does not fix, and says so
+
+**The env root token still carries every scope.** While it is set in a deployment, scoped tokens buy
+less than they look like they buy: one all-powerful credential sits beside them, and whoever holds it is
+not constrained, not individually revocable and does not expire.
+
+It stays for now because the dashboard, the compose stack, the SDK examples and the CI suites all use
+it, and removing it in the same change would mean rewriting all of them at once. The retirement order:
+
+1. Mint a `read` token for the dashboard and a `tokens:admin` token for the operator; switch the
+   dashboard to its scoped token.
+2. Switch the CI suites and the SDK examples to minted tokens.
+3. Make `NEXUS_ROOT_TOKEN` optional, and refuse to start with it set unless `NEXUS_ALLOW_ROOT_TOKEN` is
+   explicitly on (local dev only).
+4. Remove the fallback entirely, leaving only `admin_tokens`.
+
+Until step 4, a public deployment is not safe on the strength of this ADR alone.
+
+## Consequences
+
+- A leaked scoped token is revocable on its own and dies at its expiry (default 90 days, max 3650).
+- Minting needs `tokens:admin`, so a scoped token cannot widen the set.
+- The list is metadata only: a value cannot be read back, so a lost token is replaced, not recovered.
+- One extra query per admin request (`UPDATE ... RETURNING scopes`), which also records last use.

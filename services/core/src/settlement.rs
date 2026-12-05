@@ -37,7 +37,7 @@ async fn refund_via_provider(tx: &mut Tx<'_>, task: Uuid, _amount: i64, _actor: 
 // ---------- Muse review (root token = the sandbox stand-in for the Muse reviewer console) ----------
 pub async fn review(st: S, Path(id): Path<Uuid>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let b = jbody(&body)?;
     let reviewer = s(&b, "reviewer")?;
     if reviewer.is_empty() || reviewer.len() > 80 { return Err(ApiError::bad("BAD_FIELD", "reviewer 1..80 chars")); }
@@ -162,12 +162,12 @@ pub fn spawn_worker(st: Arc<AppState>, interval_ms: u64) {
 }
 
 pub async fn sandbox_run_settlements(State(st): S, h: HeaderMap) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     Ok(reply(StatusCode::OK, json!({"processed": run_settlements_once(&st).await?})))
 }
 
 pub async fn get_settlement(State(st): S, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let r = sqlx::query("SELECT id, status, amount_micro, fee_micro, attempts, external_ref, ledger_txn, provider, currency FROM payment_settlements WHERE task_id=$1")
         .bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
     Ok(reply(StatusCode::OK, json!({"id": r.get::<Uuid,_>(0), "task_id": id, "status": r.get::<String,_>(1), "amount_micro": r.get::<i64,_>(2), "fee_micro": r.get::<i64,_>(3),
@@ -229,7 +229,7 @@ pub async fn submit_dispute_evidence(st: S, Path(did): Path<Uuid>, m: Method, ur
 /// A party (signed) or root reads the dispute with its evidence trail, newest first.
 pub async fn get_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    let root = auth::require_root(&st, &h).is_ok();
+    let root = auth::require_admin(&st, &h, "settlement:write").await.is_ok();
     let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1")).bind(did).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
     if !root {
         let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
@@ -262,7 +262,7 @@ pub async fn get_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: H
 /// Root (Muse reviewer / owner stand-in): resolve with `refund` (escrow back) or `settle` (worker pays).
 pub async fn resolve_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let b = jbody(&body)?;
     let resolution = s(&b, "resolution")?;
     if !["refund", "settle"].contains(&resolution.as_str()) { return Err(ApiError::bad("BAD_FIELD", "resolution must be refund|settle")); }
@@ -343,7 +343,7 @@ pub async fn appeal_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h
 /// can never be reversed: ruling `settle` on an appealed refund is refused (409 REFUND_FINAL).
 pub async fn arbitrate_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let b = jbody(&body)?;
     let ruling = s(&b, "ruling")?;
     if !["uphold", "refund", "settle"].contains(&ruling.as_str()) { return Err(ApiError::bad("BAD_FIELD", "ruling must be uphold|refund|settle")); }
@@ -408,7 +408,7 @@ pub async fn payments_status(State(st): S) -> ApiResult<Response> { Ok(reply(Sta
 /// Root: runtime config. Any attempt to turn on real payments, raise a real-money cap or pick another provider
 /// is refused (403 REAL_PAYMENTS_LOCKED) and audited. There is no code path that changes the lock.
 pub async fn sandbox_payments_config(State(st): S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let b = jbody(&body)?;
     let wants_real = b["real_payments"].as_bool() == Some(true) || b["real_payments"]["enabled"].as_bool() == Some(true);
     let wants_provider = b["provider"].as_str().map(|p| p != "simulated").unwrap_or(false);
@@ -461,7 +461,7 @@ pub async fn provider_webhook(State(st): S, h: HeaderMap, body: Bytes) -> ApiRes
 // ---------- reconciliation ----------
 /// Root: the simulated provider's statement (what the provider says it captured), as a JSON file body.
 pub async fn sandbox_statement(State(st): S, h: HeaderMap) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let rows = sqlx::query("SELECT external_ref, task_id, amount_micro, currency FROM payment_settlements WHERE status='settled' ORDER BY settled_at").fetch_all(&st.pool).await?;
     let lines: Vec<Value> = rows.iter().map(|r| json!({"external_ref": r.get::<Option<String>,_>(0), "task_id": r.get::<Uuid,_>(1), "amount_micro": r.get::<i64,_>(2), "currency": r.get::<String,_>(3)})).collect();
     Ok(reply(StatusCode::OK, json!({"provider": "simulated", "statement": lines})))
@@ -469,7 +469,7 @@ pub async fn sandbox_statement(State(st): S, h: HeaderMap) -> ApiResult<Response
 
 /// Root: compare a provider statement with the internal settled records. Flags mismatches; NEVER writes the ledger.
 pub async fn sandbox_reconcile(State(st): S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "settlement:write").await?;
     let b = jbody(&body)?;
     let parse = |v: &Value| -> Option<StatementLine> {
         Some(StatementLine { external_ref: v["external_ref"].as_str()?.to_string(), task_id: v["task_id"].as_str()?.to_string(),

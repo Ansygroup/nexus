@@ -7,6 +7,7 @@
 //! webhook answers 503), NEXUS_DISABLE_MOCK_RUNTIME=1 (tests the runtime-unavailable path).
 //! v0.2: NEXUS_GITHUB_MODE=fake|live (default fake; live needs --features live-github), NEXUS_GITHUB_FIXTURES (fake dir).
 mod a2a;
+mod admin; // ADR-041: admin tokens
 mod accounts; // ADR-037: signup / login / api keys
 mod approvals;
 mod auth;
@@ -34,7 +35,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 14] = [
+const MIGRATIONS: [(&str, &str); 15] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -54,6 +55,8 @@ const MIGRATIONS: [(&str, &str); 14] = [
     ("0013_real_auth", include_str!("../migrations/0013_real_auth.sql")),
     // ADR-039: the receipt key chain (public material and attestations only, never a private key).
     ("0014_nexus_keys", include_str!("../migrations/0014_nexus_keys.sql")),
+    // ADR-041: several admin tokens (name / sha256 / scopes / expiry / revoke) instead of one static root token.
+    ("0015_admin_tokens", include_str!("../migrations/0015_admin_tokens.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -188,6 +191,7 @@ async fn main() {
     });
     settlement::spawn_worker(st.clone(), env("NEXUS_SETTLE_INTERVAL_MS", "500").parse().unwrap());
     use a2a;
+    use admin;
     use registry as r;
     use settlement as p;
     use tasks as t;
@@ -202,6 +206,8 @@ async fn main() {
         .route("/v1/auth/login", post(accounts::login))
         .route("/v1/auth/keys", post(accounts::mint_key).get(accounts::list_keys))
         .route("/v1/auth/keys/{key_id}", delete(accounts::revoke_key))
+        .route("/v1/admin/tokens", post(admin::create_token).get(admin::list_tokens))
+        .route("/v1/admin/tokens/{token_id}", delete(admin::revoke_token))
         .route("/v1/sandbox/orgs", post(r::sandbox_org))
         .route("/v1/sandbox/credits", post(r::sandbox_credits))
         .route("/v1/sandbox/sweep-deadlines", post(r::sandbox_sweep))

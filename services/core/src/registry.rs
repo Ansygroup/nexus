@@ -106,7 +106,7 @@ pub async fn nexus_keys(State(st): S) -> ApiResult<Json<Value>> {
 
 // ---------- sandbox bootstrap (root token; local dev stand-in for an admin console) ----------
 pub async fn sandbox_org(State(st): S, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let b = jbody(&body)?;
     let name = s(&b, "name")?;
     idem_tx!(st, NEXUS_ORG, h, uri, body, |tx| {
@@ -126,7 +126,7 @@ pub async fn sandbox_org(State(st): S, uri: Uri, h: HeaderMap, body: Bytes) -> A
 }
 
 pub async fn sandbox_credits(State(st): S, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let b = jbody(&body)?;
     let org = uid(&b, "org_id")?;
     let amt = b["amount_micro"].as_i64().filter(|a| *a >= 1 && *a <= 1_000_000_000)
@@ -142,7 +142,7 @@ pub async fn sandbox_credits(State(st): S, uri: Uri, h: HeaderMap, body: Bytes) 
 
 /// Root: expire tasks past their deadline and refund escrow (stand-in for the background worker; E2E-5).
 pub async fn sandbox_sweep(State(st): S, h: HeaderMap) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let mut tx = st.pool.begin().await?;
     let rows = sqlx::query("SELECT id, state FROM task_requests WHERE deadline < now() AND state IN ('DISCOVERING','QUOTED','AUTHORIZED','RUNNING') FOR UPDATE")
         .fetch_all(&mut *tx).await?;
@@ -424,7 +424,7 @@ pub async fn get_wallet(State(st): S, Path(id): Path<Uuid>, m: Method, uri: Uri,
 }
 
 pub async fn list_audit(State(st): S, h: HeaderMap) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let rows = sqlx::query("SELECT id, actor_type, actor_id, action, target, at::text AS at, prev_hash, row_hash FROM audit_logs ORDER BY id LIMIT 500").fetch_all(&st.pool).await?;
     Ok(reply(StatusCode::OK, json!(rows.iter().map(|r| json!({"id": r.get::<i64,_>("id"), "actor_type": r.get::<String,_>("actor_type"), "actor_id": r.get::<Option<String>,_>("actor_id"),
         "action": r.get::<String,_>("action"), "target": r.get::<Option<String>,_>("target"), "at": r.get::<String,_>("at"), "prev_hash": r.get::<Option<String>,_>("prev_hash"), "row_hash": r.get::<String,_>("row_hash")})).collect::<Vec<_>>())))
@@ -432,7 +432,7 @@ pub async fn list_audit(State(st): S, h: HeaderMap) -> ApiResult<Response> {
 
 /// T-AUD-1: recompute the hash chain from row 1.
 pub async fn verify_audit(State(st): S, h: HeaderMap) -> ApiResult<Response> {
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let r = sqlx::query(
         "SELECT count(*) AS n, count(*) FILTER (WHERE coalesce(prev_hash,'') <> coalesce(prev,'') OR row_hash <> encode(sha256(convert_to(coalesce(prev,'') || actor_type || coalesce(actor_id,'') || action || coalesce(target,'') || details::text || at::text, 'UTF8')), 'hex')) AS bad, \
                 min(id) FILTER (WHERE coalesce(prev_hash,'') <> coalesce(prev,'') OR row_hash <> encode(sha256(convert_to(coalesce(prev,'') || actor_type || coalesce(actor_id,'') || action || coalesce(target,'') || details::text || at::text, 'UTF8')), 'hex')) AS first_bad \

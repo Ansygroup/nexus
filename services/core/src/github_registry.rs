@@ -175,7 +175,7 @@ pub async fn list_analysis_jobs(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri
 /// Root only: how many times any runtime adapter's `submit` was called since start (registration must not move it).
 pub async fn runtime_stats(st: S, h: HeaderMap) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     Ok(reply(StatusCode::OK, json!({"submits": st.runtimes.submits(), "github_mode": st.github.mode()})))
 }
 
@@ -193,7 +193,7 @@ fn db_refusal(e: sqlx::Error, code: &'static str) -> ApiError {
 /// Root only (stand-in for NEXUS's own analysers, test runners and isolated runtimes): store an evidence record.
 pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let b = jbody(&body)?;
     let level = s(&b, "level")?;
     if level == "executed" {
@@ -218,7 +218,7 @@ pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes
 /// DB trigger). Nobody, including the capability's own org, can raise it by assertion.
 pub async fn set_level(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let b = jbody(&body)?;
     let level = s(&b, "level")?;
     let new_rank = rank(&level).ok_or_else(|| ApiError::bad("BAD_FIELD", "level must be claimed|detected|tested|executed"))?;
@@ -246,7 +246,7 @@ pub async fn set_level(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -
 /// refused: a level never rises on assertion.
 pub async fn import_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     if st.evidence_import_keys.is_empty() {
         return Err(ApiError::forbidden("EVIDENCE_IMPORT_DISABLED", "no trusted-runner keys configured (NEXUS_EVIDENCE_IMPORT_KEYS); imported run evidence is refused"));
     }
@@ -325,7 +325,7 @@ fn id_org_helper(org: &Uuid) -> Uuid { *org }
 /// re-pin is pending returns the same approval instead of stacking.
 pub async fn request_repin(st: S, Path(project_id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let b = jbody(&body)?;
     let new_sha = s(&b, "new_head_sha")?;
     if new_sha.len() != 40 || !new_sha.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
@@ -355,7 +355,7 @@ pub async fn request_repin(st: S, Path(project_id): Path<Uuid>, h: HeaderMap, bo
 pub async fn approve_isolated_adapter(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
     // M3 202 path: an org agent's request files a pending human approval instead of being refused outright.
-    if auth::require_root(&st, &h).is_err() {
+    if auth::require_admin(&st, &h, "registry:write").await.is_err() {
         let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
         st.rate(ctx.agent_id, "write")?;
         let b = jbody(&body)?;
@@ -378,7 +378,7 @@ pub async fn approve_isolated_adapter(st: S, m: Method, uri: Uri, h: HeaderMap, 
 /// Root only: list the approved isolated runtime adapters.
 pub async fn list_isolated_adapters(st: S, h: HeaderMap) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "registry:write").await?;
     let rows = sqlx::query("SELECT adapter, approved_by, created_at FROM isolated_adapters ORDER BY adapter").fetch_all(&st.pool).await?;
     Ok(reply(StatusCode::OK, json!({"adapters": rows.iter().map(|r| json!({"adapter": r.get::<String, _>("adapter"), "approved_by": r.get::<String, _>("approved_by"), "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339()})).collect::<Vec<_>>()})))
 }

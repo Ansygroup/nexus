@@ -56,7 +56,7 @@ fn row_json(r: &sqlx::postgres::PgRow) -> Value {
 /// Root only: list approvals, newest first (200-row cap); optional ?status=pending|approved|denied|expired.
 pub async fn list_approvals(st: S, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "approvals:decide").await?;
     let rows = match q.get("status") {
         Some(filter) => {
             if !["pending", "approved", "denied", "expired"].contains(&filter.as_str()) {
@@ -73,7 +73,7 @@ pub async fn list_approvals(st: S, h: HeaderMap, Query(q): Query<HashMap<String,
 /// only records the refusal. Expired or already-decided approvals refuse with 409.
 pub async fn decide_approval(st: S, Path(id): Path<Uuid>, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "approvals:decide").await?;
     let b = jbody(&body)?;
     let decision = s(&b, "decision")?;
     if !["approved", "denied"].contains(&decision.as_str()) {

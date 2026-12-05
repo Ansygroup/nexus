@@ -957,6 +957,28 @@ async function main() {
       `${resp.status} ${ctype} ids=${ids} end=${sawEnd} cancel=${cx.status} json=${Array.isArray(jsonEvents.json) ? jsonEvents.json.length : String(jsonEvents.text).slice(0, 80)}`);
   }
 
+  // ---------- ADM-1 (ADR-041): admin tokens carry scopes, expire and revoke ----------
+  {
+    const mint = await nx.rootCall('POST', '/v1/admin/tokens', { name: 'e2e-admin', scopes: ['read'], expires_in_days: 1 });
+    const tok = mint.json && mint.json.token ? mint.json.token : '';
+    const asTok = (method, path, obj) => nx.raw(method, path, {
+      body: obj === undefined ? undefined : JSON.stringify(obj),
+      headers: { authorization: `Bearer ${tok}`, 'idempotency-key': `adm-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` },
+    });
+    const listed = await nx.rootCall('GET', '/v1/admin/tokens');
+    const row = Array.isArray(listed.json) ? listed.json.find((t) => t.id === (mint.json && mint.json.id)) : null;
+    const allowed = await asTok('GET', '/v1/tasks');
+    const denied = await asTok('POST', '/v1/sandbox/orgs', { name: 'adm-denied-org' });
+    const badScope = await nx.rootCall('POST', '/v1/admin/tokens', { name: 'bad-scope', scopes: ['nope:write'], expires_in_days: 1 });
+    const rev = await nx.rootCall('DELETE', `/v1/admin/tokens/${mint.json.id}`);
+    const afterRevoke = await asTok('GET', '/v1/tasks');
+    const listedAfter = await nx.rootCall('GET', '/v1/admin/tokens');
+    const revokedRow = Array.isArray(listedAfter.json) ? listedAfter.json.find((t) => t.id === mint.json.id) : null;
+    check('ADM-1', 'ADR-041: a minted token carries only its scopes (read works, registry:write is 403), the list shows metadata but never a value, an unknown scope is refused, and the token dies the moment it is revoked',
+      mint.status === 201 && typeof tok === 'string' && tok.startsWith('nxs_admin_') && Boolean(row) && row.revoked_at === null && allowed.status === 200 && denied.status === 403 && badScope.status === 400 && rev.status === 200 && afterRevoke.status === 401 && Boolean(revokedRow) && typeof revokedRow.revoked_at === 'string',
+      `mint=${mint.status} listed=${listed.status} allowed=${allowed.status} denied=${denied.status} bad=${badScope.status} rev=${rev.status} after=${afterRevoke.status}`);
+  }
+
   const pass = results.filter((r) => r.ok).length;
   console.log(`\nRESULT ${pass}/${results.length} passed, ${results.length - pass} failed`);
   site.srv.close();
