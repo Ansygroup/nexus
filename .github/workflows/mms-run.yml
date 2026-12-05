@@ -1,0 +1,94 @@
+name: mms-run
+# ONE isolated run of doobidoo/mcp-memory-service (Apache-2.0) at an exact commit on an ephemeral GitHub-hosted runner.
+# Approval: sha in sandbox/OWNER_APPROVED (owner, in writing, 2026-12-04 12:48 EET via Main). No secrets, no owner data, synthetic memories.
+# Stage A (container, network allowed: PyPI + Hugging Face only, no secrets): pip install of the pinned source (its build backend runs; that is
+#   the one place project code runs with network) and a prefetch of its default local embedding model with the Hugging Face cache.
+# Stage B (container, --network none, read-only root, non-root, caps dropped, limits): the server runs and sandbox/mms/probe.py stores 30 memories,
+#   searches them, triggers consolidation for every horizon and checks nothing disappeared.
+run-name: mms-run ${{ github.run_id }}
+on:
+  workflow_dispatch:
+  push:
+    branches: [sandbox/mms-run]
+permissions:
+  contents: read
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      SHA: 0e489fb041cfe83887fb9f4229a652fe4b095d98
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: approval gate (exact commit)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - uses: actions/checkout@v4
+        with:
+          repository: doobidoo/mcp-memory-service
+          ref: 0e489fb041cfe83887fb9f4229a652fe4b095d98
+          path: src
+          persist-credentials: false
+      - name: verify pinned commit, pull python image
+        run: |
+          set -euo pipefail
+          [ "$(git -C src rev-parse HEAD)" = "$SHA" ]
+          docker pull -q python:3.12-slim
+          echo "IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)" >> "$GITHUB_ENV"
+          mkdir -p out deps hf; chmod -R a+rwX src deps hf out
+      - name: stage A, install the pinned source and prefetch the local embedding model
+        run: |
+          set +e; set -uo pipefail
+          docker run --rm -v "$PWD/src:/src" -v "$PWD/deps:/deps" -v "$PWD/hf:/hf" -w /tmp --user 1000:1000 -e HOME=/tmp -e HF_HOME=/hf --tmpfs /tmp:rw,exec --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 6g "$IMG" bash -c '
+            pip install --no-cache-dir --target /deps "/src[sqlite]" 2>&1 | tail -5; echo "pip exit=${PIPESTATUS[0]}"
+          ' > out/install.log 2>&1
+          tail -8 out/install.log
+          ls deps/bin 2>/dev/null | head; du -sh deps | tail -1
+      - name: stage A2, which embedding model does it want, and fetch it (Hugging Face only)
+        run: |
+          set +e; set -uo pipefail
+          docker run --rm -v "$PWD/src:/src:ro" -v "$PWD/deps:/deps:ro" -v "$PWD/hf:/hf" -w /tmp --user 1000:1000 -e HOME=/tmp -e HF_HOME=/hf -e PYTHONPATH=/deps --tmpfs /tmp:rw,exec --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 6g "$IMG" bash -c '
+            grep -rhoE "(all-MiniLM-L6-v2|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]*MiniLM[A-Za-z0-9_.-]*|onnx-community/[A-Za-z0-9_.-]+)" /src/src/mcp_memory_service/config.py /src/src/mcp_memory_service/storage/sqlite_vec.py 2>/dev/null | sort | uniq -c | sort -rn | head -5
+            python - <<PY
+          import os
+          from huggingface_hub import snapshot_download
+          for m in ("onnx-community/all-MiniLM-L6-v2-ONNX", "sentence-transformers/all-MiniLM-L6-v2"):
+              try: print("fetched", m, snapshot_download(m)[-40:])
+              except Exception as e: print("fetch failed", m, repr(e)[:160])
+          PY
+          ' > out/model.log 2>&1
+          cat out/model.log | cut -c1-200; du -sh hf | tail -1
+      - name: stage B, run in the sandbox (network none)
+        run: |
+          set +e; set -uo pipefail
+          chmod -R a+rwX hf
+          SB="docker run --rm --network none --read-only --user 1000:1000 -e HOME=/home/run -e HF_HOME=/hf -e HF_HUB_OFFLINE=1 -e TRANSFORMERS_OFFLINE=1 -e PYTHONPATH=/deps --tmpfs /home/run:rw,exec,uid=1000,size=1g --tmpfs /tmp:rw,exec,size=512m --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 4g --cpus 2 -v $PWD/src:/src:ro -v $PWD/deps:/deps:ro -v $PWD/hf:/hf:ro -v $PWD/sandbox/mms:/probe:ro -w /home/run $IMG"
+          timeout 900 $SB bash -c '
+            export MCP_ALLOW_ANONYMOUS_ACCESS=true MCP_MEMORY_STORAGE_BACKEND=sqlite_vec MCP_MEMORY_SQLITE_PATH=/home/run/m.db MCP_MEMORY_BASE_DIR=/home/run MCP_CONSOLIDATION_ENABLED=true MCP_HTTP_ENABLED=true MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000
+            echo "### server"; (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
+            echo "### probe"; python /probe/probe.py; echo "### probe exit=$?"
+            echo "### server log tail"; tail -n 25 /tmp/server.log
+          ' > out/run.log 2>&1; echo "container exit=$?" >> out/run.log
+          cut -c1-330 out/run.log | head -60
+          echo "=== second container: aged memories"
+          timeout 900 $SB bash -c '
+            export MCP_ALLOW_ANONYMOUS_ACCESS=true MCP_MEMORY_STORAGE_BACKEND=sqlite_vec MCP_MEMORY_SQLITE_PATH=/home/run/m.db MCP_MEMORY_BASE_DIR=/home/run MCP_CONSOLIDATION_ENABLED=true MCP_HTTP_ENABLED=true MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000
+            (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
+            echo "### aged probe"; python /probe/probe_aged.py; echo "### aged probe exit=$?"
+            echo "### server log (forgetting lines)"; grep -iE "forget|archiv|compress|delet|dedup" /tmp/server.log | tail -n 30 | cut -c1-240
+          ' > out/aged.log 2>&1; echo "container exit=$?" >> out/aged.log
+          cut -c1-400 out/aged.log | head -80
+          echo "=== third container: forgetting OFF (MCP_FORGETTING_ENABLED=false, MCP_COMPRESSION_ENABLED=false) + backup before consolidation"
+          timeout 900 $SB bash -c '
+            export MCP_FORGETTING_ENABLED=false MCP_COMPRESSION_ENABLED=false MCP_ALLOW_ANONYMOUS_ACCESS=true MCP_MEMORY_STORAGE_BACKEND=sqlite_vec MCP_MEMORY_SQLITE_PATH=/home/run/m.db MCP_MEMORY_BASE_DIR=/home/run MCP_CONSOLIDATION_ENABLED=true MCP_HTTP_ENABLED=true MCP_HTTP_HOST=127.0.0.1 MCP_HTTP_PORT=8000
+            (python /deps/bin/memory server --http > /tmp/server.log 2>&1 &)
+            echo "### aged probe, forgetting off"; python /probe/probe_aged.py; echo "### aged probe exit=$?"
+          ' > out/aged_off.log 2>&1; echo "container exit=$?" >> out/aged_off.log
+          cut -c1-400 out/aged_off.log | head -60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence
+          path: out/
+          retention-days: 7
