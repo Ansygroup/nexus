@@ -12,3 +12,7 @@ crons = ["10 3 * * *"]
 GH_REPO = "Ansygroup/nexus"
 GH_WORKFLOW = "scout.yml"
 GH_REF = "main"
+
+[observability]
+# Workers Logs: without this a cron-only Worker fails silently and cannot be verified.
+enabled = true
