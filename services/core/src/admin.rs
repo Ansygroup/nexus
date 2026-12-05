@@ -2,12 +2,12 @@
 //! A token is minted with a name, a set of scopes and an expiry; only its sha256 is stored and the
 //! plaintext is returned exactly once. The env root token keeps working with every scope, so nothing
 //! that used it breaks; a database token carries only what it was minted with.
-use crate::auth::{self, AppState};
+use crate::auth;
 use crate::canon::sha256_hex;
 use crate::error::{ApiError, ApiResult};
-use crate::registry::{jbody, reply, s};
+use crate::registry::{jbody, reply, s, S};
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::Path;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use rand::RngCore;
@@ -16,7 +16,8 @@ use sqlx::Row;
 use uuid::Uuid;
 
 /// Mint a token. Requires the `tokens:admin` scope itself, so a scoped token cannot widen the set.
-pub async fn create_token(State(st): State<AppState>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+pub async fn create_token(State(st): S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
     auth::require_admin(&st, &h, "tokens:admin").await?;
     let b = jbody(&body)?;
     let name = s(&b, "name")?;
@@ -47,7 +48,8 @@ pub async fn create_token(State(st): State<AppState>, h: HeaderMap, body: Bytes)
 }
 
 /// Metadata only, never a value: name, scopes, expiry, revocation and last use.
-pub async fn list_tokens(State(st): State<AppState>, h: HeaderMap) -> ApiResult<Response> {
+pub async fn list_tokens(State(st): S, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
     auth::require_admin(&st, &h, "tokens:admin").await?;
     let rows = sqlx::query(
         "SELECT id, name, scopes, created_at::text AS created_at, expires_at::text AS expires_at, \
@@ -66,7 +68,8 @@ pub async fn list_tokens(State(st): State<AppState>, h: HeaderMap) -> ApiResult<
 }
 
 /// Revoke. The row stays, so `list` still shows what existed and when it was killed.
-pub async fn revoke_token(State(st): State<AppState>, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
+pub async fn revoke_token(State(st): S, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
     auth::require_admin(&st, &h, "tokens:admin").await?;
     let row = sqlx::query("UPDATE admin_tokens SET revoked_at = now() WHERE id=$1 AND revoked_at IS NULL RETURNING id")
         .bind(id).fetch_optional(&st.pool).await?;
