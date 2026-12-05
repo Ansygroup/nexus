@@ -15,7 +15,8 @@ on 2026-12-05 no scheduled run appeared for six hours after the hourly guard mer
 - Workers Logs are on (`[observability] enabled = true`), so an invocation and its exception are
   visible in the dashboard instead of vanishing.
 
-**The cron is not yet proven to fire.** See Verification below before trusting it.
+**The cron is proven to fire.** See Verification below for the evidence and for the propagation
+rule that made the first eight tests look like a dead trigger.
 
 ## What the token must be
 
@@ -34,28 +35,31 @@ A classic token would need the `workflow` scope instead; the fine-grained one is
 A successful dispatch creates a `workflow_dispatch` run of `scout.yml` within seconds, so the run
 list is the proof; the Worker logs are the diagnosis when there is no run.
 
-Checked on 2026-12-05 between 09:10 and 10:35 UTC:
+Proof on 2026-12-05: the Worker logged an invocation at `11:00:06Z` with status `success`, and
+GitHub created `scout` run [47512182764](https://github.com/Ansygroup/nexus/actions/runs/47512182764)
+at `11:00:07Z` with `event=workflow_dispatch`, which finished green. That dispatch came from the
+Worker's cron, not from a person.
 
-- The trigger is registered: the API returns `10 3 * * *` for the script, the dashboard's Trigger
-  events page shows "Next Sun, 06 Dec 2026 03:10:00", and the deployed version's handlers are
+What looked like a dead trigger before that:
+
+- The trigger was registered the whole time: the API returned `10 3 * * *` for the script, the
+  dashboard's Trigger events page showed a next run, and the deployed version's handlers were
   `["scheduled"]`.
-- Six forced schedules (`09:17`, `09:22`, `09:24`, `10:07`, `10:12`, `10:17`, plus `*/2` and a
-  dashboard-created `*/30`) produced **zero** invocations: Workers analytics and Workers Logs are
-  empty for the whole window, and GitHub shows no `workflow_dispatch` run.
-- Control: `pushkit`, same account, same window, cron `*/5` logs an invocation at every five-minute
-  mark. So cron triggers work on this account; this script's trigger is the thing not firing.
+- Eight forced schedules (`09:17`, `09:22`, `09:24`, `10:07`, `10:12`, `10:17`, plus `*/2` and a
+  dashboard-created `*/30`) produced **zero** invocations: Workers analytics and Workers Logs were
+  empty for the window, and GitHub showed no `workflow_dispatch` run.
+- Control: `pushkit`, same account, same window, cron `*/5` logged an invocation at every five-minute
+  mark, so cron triggers worked on the account and this script's trigger was the thing not firing.
 
-The most likely explanation is trigger propagation: Cloudflare documents that "scheduled
-invocations can be missed until propagation completes", and every one of those tests fired within
-seconds or a couple of minutes of the trigger being created or changed. A trigger created well in
-advance (the hourly `0 * * * *` set at 10:32 UTC) is the clean test of that theory.
+The cause was **propagation**. Cloudflare documents that "scheduled invocations can be missed until
+propagation completes. The trigger starts running at the next scheduled time after propagation", and
+every one of those eight tests fired within seconds or a couple of minutes of the trigger being
+created or changed. The test that worked was an hourly `0 * * * *` created at `10:32Z` for an
+`11:00Z` fire, which gave propagation 28 minutes.
 
-The other difference from the working `pushkit` is shape: `pushkit` has a `fetch` handler and a
-route, this Worker has neither. If propagation turns out not to be the cause, that difference is
-the next thing to test.
-
-Until a real dispatch is seen, the daily scout duty does **not** depend on this Worker: the 06:40
-Cairo routine dispatches by hand when no run exists.
+Practical rule: after creating or changing a cron, do not conclude anything from a fire that is
+minutes away. Either wait for the next fire at least half an hour out, or read the dashboard's
+Trigger events page, which shows the actual next run time.
 
 ## Deploying again
 
