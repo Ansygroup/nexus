@@ -1,12 +1,15 @@
 # NEXUS sandbox stack: Postgres + core + ops dashboard. Sandbox credits only;
 # real payments are hard-locked OFF server-side (gate G-LEGAL).
-# Usage: NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) docker compose up --build
+# Usage (every secret is required; there is no default for any of them):
+#   NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
+#   DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
+#   DASH_SESSION_SECRET=$(openssl rand -hex 32) docker compose up --build
 services:
   db:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: nexus
-      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:-nexus-dev-only}
+      POSTGRES_PASSWORD: ${NEXUS_DB_PASSWORD:?set NEXUS_DB_PASSWORD first}
       POSTGRES_DB: nexus
     volumes:
       - nexus-db:/var/lib/postgresql/data
@@ -19,7 +22,7 @@ services:
   core:
     build: services/core
     environment:
-      NEXUS_DB_URL: postgres://nexus:${NEXUS_DB_PASSWORD:-nexus-dev-only}@db:5432/nexus
+      NEXUS_DB_URL: postgres://nexus:${NEXUS_DB_PASSWORD:?set NEXUS_DB_PASSWORD first}@db:5432/nexus
       NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       NEXUS_APPLY_MIGRATIONS: "1"
       NEXUS_BIND: 0.0.0.0:8080
@@ -65,6 +68,9 @@ services:
       NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       DASH_BIND: "0.0.0.0"
       NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      DASH_USER: ${DASH_USER:-ops}
+      DASH_PASSWORD_SHA256: ${DASH_PASSWORD_SHA256:?set DASH_PASSWORD_SHA256 first}
+      DASH_SESSION_SECRET: ${DASH_SESSION_SECRET:?set DASH_SESSION_SECRET first}
       PORT: "3900"
     ports:
       - "127.0.0.1:3900:3900"

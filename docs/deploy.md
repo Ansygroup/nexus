@@ -7,7 +7,9 @@ binary (gate G-LEGAL); there is no configuration that turns them on.
 ## One command
 
 ```
-NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) docker compose up --build
+NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
+DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
+DASH_SESSION_SECRET=$(openssl rand -hex 32) docker compose up --build
 ```
 
 - core API: http://127.0.0.1:18080 (health: `/v1/health`)
@@ -22,15 +24,20 @@ The dashboard holds the root token server-side; the browser only ever sees the p
 |---|---|---|---|
 | `NEXUS_ROOT_TOKEN` | core, dashboard | (required) | dev root credential; compose refuses to start without it |
 | `NEXUS_DB_URL` | core | (required) | compose wires it to the db service |
-| `NEXUS_DB_PASSWORD` | db | `nexus-dev-only` | override for anything beyond a laptop |
+| `NEXUS_DB_PASSWORD` | db, core | (required) | compose refuses to start without it; there is no default |
 | `NEXUS_BIND` | core | `0.0.0.0:8080` in the image | compose publishes on 127.0.0.1:18080 |
 | `NEXUS_ALLOW_CONTAINER_BIND` | core | off | required for any non-loopback bind (dev-grade auth; the host port stays loopback-published) |
 | `DASH_BIND` | dashboard | `127.0.0.1` | `0.0.0.0` inside a container; it holds the root token, so the host port must stay loopback-published |
+| `DASH_USER` | dashboard | `ops` | sign-in name |
+| `DASH_PASSWORD_SHA256` | dashboard | (required) | sha256 hex of the dashboard password; the plain password is never stored |
+| `DASH_SESSION_SECRET` | dashboard | (required) | 16+ random characters; signs the session cookie |
+| `DASH_SECURE_COOKIE` | dashboard | off | set to `1` behind TLS so the cookie is `Secure` |
 | `NEXUS_SETTLE_INTERVAL_MS` | core | 500 | settlement worker tick; 0 disables (use `/v1/sandbox/run-settlements`) |
 | `NEXUS_RL_WRITES` | core | 60/min/agent | write rate limit |
 
 ## Notes
 
+- ADR-040: the dashboard answers nothing without a signed session cookie. Only `/login` and `/logout` are open, and ten failed logins from one address in five minutes are refused.
 - Both published ports bind to 127.0.0.1. To expose the stack beyond localhost, put a
   TLS-terminating proxy in front and re-issue `NEXUS_ROOT_TOKEN`; the token is the only
   admin credential.

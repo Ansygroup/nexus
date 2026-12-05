@@ -254,14 +254,22 @@ jobs:
       - name: boot the compose stack and verify
         run: |
           export NEXUS_ROOT_TOKEN="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export NEXUS_DB_PASSWORD="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export DASH_USER=ops
+          export DASH_PASSWORD="ci-dash-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export DASH_PASSWORD_SHA256="$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d' ' -f1)"
+          export DASH_SESSION_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           trap 'docker compose logs; docker compose down -v' EXIT
           docker compose up -d --build --wait
           echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health
-          echo; echo "== dashboard page"; curl -sf http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
-          echo "== dashboard proxied task list"; curl -sf http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
+          echo; echo "== dashboard refuses an anonymous API caller"; test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3900/api/tasks)" = "401"
+          echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d 'user=ops&password=wrong' http://127.0.0.1:3900/login)" = "401"
+          echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
+          echo "== dashboard page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
+          echo "== dashboard proxied task list"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
           echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
-          echo "== dashboard jobs page"; curl -sf http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
-          echo "== dashboard job proxy reaches the surface"; curl -sf http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
+          echo "== dashboard jobs page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
+          echo "== dashboard job proxy reaches the surface"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
 
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
