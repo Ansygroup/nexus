@@ -17,7 +17,6 @@ use uuid::Uuid;
 
 /// Mint a token. Requires the `tokens:admin` scope itself, so a scoped token cannot widen the set.
 pub async fn create_token(State(st): S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
-    let st = st.0;
     auth::require_admin(&st, &h, "tokens:admin").await?;
     let b = jbody(&body)?;
     let name = s(&b, "name")?;
@@ -49,7 +48,6 @@ pub async fn create_token(State(st): S, h: HeaderMap, body: Bytes) -> ApiResult<
 
 /// Metadata only, never a value: name, scopes, expiry, revocation and last use.
 pub async fn list_tokens(State(st): S, h: HeaderMap) -> ApiResult<Response> {
-    let st = st.0;
     auth::require_admin(&st, &h, "tokens:admin").await?;
     let rows = sqlx::query(
         "SELECT id, name, scopes, created_at::text AS created_at, expires_at::text AS expires_at, \
@@ -69,7 +67,6 @@ pub async fn list_tokens(State(st): S, h: HeaderMap) -> ApiResult<Response> {
 
 /// Revoke. The row stays, so `list` still shows what existed and when it was killed.
 pub async fn revoke_token(State(st): S, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
-    let st = st.0;
     auth::require_admin(&st, &h, "tokens:admin").await?;
     let row = sqlx::query("UPDATE admin_tokens SET revoked_at = now() WHERE id=$1 AND revoked_at IS NULL RETURNING id")
         .bind(id).fetch_optional(&st.pool).await?;
