@@ -129,7 +129,7 @@ async fn can_read(pool: &sqlx::PgPool, task: Uuid, org: Uuid) -> ApiResult<bool>
 // Root-only task listing for the ops dashboard. Read-only; newest first, capped at 200.
 pub async fn list_tasks(st: S, h: HeaderMap) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "read").await?;
     let rows = sqlx::query("SELECT id, state, capability_key, budget_max_micro, deadline, created_at, requester_agent FROM task_requests ORDER BY created_at DESC LIMIT 200")
         .fetch_all(&st.pool).await?;
     let tasks: Vec<Value> = rows.iter().map(|r| json!({

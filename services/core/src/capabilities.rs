@@ -103,7 +103,7 @@ pub async fn get_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: He
 /// Root only: mark a project `reviewed` (stand-in for a human review step).
 pub async fn sandbox_trust(st: S, Path(id): Path<Uuid>, h: HeaderMap) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_root(&st, &h)?;
+    auth::require_admin(&st, &h, "capabilities:write").await?;
     let mut tx = st.pool.begin().await?;
     let r = sqlx::query("UPDATE projects SET trust_level='reviewed' WHERE id=$1 RETURNING org_id").bind(id).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
     db::audit(&mut tx, Some(r.get("org_id")), "system", "sandbox-root", "project.trust_reviewed", &id.to_string(), json!({})).await?;
