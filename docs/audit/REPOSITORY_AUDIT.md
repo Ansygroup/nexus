@@ -19,7 +19,7 @@ Files directly inspected for this supplement:
 - `services/core/src/runtime.rs`, `capabilities.rs`, `manifest.rs`, `payments.rs`
 - `services/analyzer/analyze.mjs`, `validate_drafts.py`
 - `sandbox/runner.py`, `sandbox/tests/policy_test.py`
-- The four existing audit reports and `docs/integration/MERGE_LEDGER.md`
+- The four existing audit reports and `docs/integrations/MERGE_LEDGER.md`
 
 The tree and history inventory was inspected, but not every source file, migration, fixture, dependency lock entry or documentation page was read line by line. No dependency advisory scan, secret scan, Docker adversarial test, deployment test or load test was executed. Phase A must not be represented as an exhaustive independent verification on the strength of this supplement alone.
 

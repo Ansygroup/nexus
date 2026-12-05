@@ -901,6 +901,7 @@ async function main() {
     check('T-AUD-1', 'audit hash chain recomputes from row 1; editing one row (as DB superuser) breaks it at that row', ok.chain_ok && !broken.chain_ok && broken.first_broken_id === 3, `${JSON.stringify(ok)} ${JSON.stringify(broken)}`);
   }
 
+HEAD
   // ---------- E2E-10: SSE on GET /v1/tasks/{id}/events (Accept: text/event-stream) ----------
   {
     const o = await org('sse-org', { mint: 20 * C1, policy: [5 * C1, 20 * C1, 40 * C1] });
@@ -938,6 +939,21 @@ async function main() {
     check('E2E-10', 'SSE: Accept: text/event-stream replays the history, tails the cancel through to the terminal state, closes itself; the plain GET still returns the JSON list',
       resp.status === 200 && ctype.includes('text/event-stream') && ids.length >= 1 && ids.every((n, i) => i === 0 || n > ids[i - 1]) && body.includes('CANCELLED') && sawEnd && cx.status === 200 && Array.isArray(jsonEvents.json) && jsonEvents.json.length >= ids.length,
       `${resp.status} ${ctype} ids=${ids} end=${sawEnd} cancel=${cx.status} json=${Array.isArray(jsonEvents.json) ? jsonEvents.json.length : String(jsonEvents.text).slice(0, 80)}`);
+  // ---------- K-0 (ADR-039): the receipt key chain is published and consistent, with no private material ----------
+  {
+    const keys = await nx.rootCall('GET', '/v1/nexus/keys');
+    const single = await nx.rootCall('GET', '/v1/nexus/key');
+    const kj = keys.json || {};
+    const chain = Array.isArray(kj.chain) ? kj.chain : [];
+    const genesis = chain[0] || {};
+    const active = kj.active || {};
+    const body = JSON.stringify(kj);
+    const noSecret = !/"(seed|private|private_key|d)"\s*:/.test(body) && !(process.env.NEXUS_RECEIPT_KEY && body.includes(process.env.NEXUS_RECEIPT_KEY));
+    check('K-0', 'GET /v1/nexus/keys publishes the chain, agrees with /v1/nexus/key, keeps the genesis key unattested, reports chain_ok and the 90-day date, and carries no private material',
+      keys.status === 200 && single.status === 200 && kj.active_kid === single.json.kid && kj.chain_ok === true && kj.broken_at === null &&
+      chain.length >= 1 && genesis.kid === kj.active_kid && genesis.attestation === null && genesis.alg === 'EdDSA' &&
+      typeof genesis.created_at_epoch === 'number' && active.rotation_due_epoch === genesis.created_at_epoch + 90 * 86400 && noSecret,
+      `${keys.status} chain=${chain.length} ok=${kj.chain_ok} broken=${kj.broken_at} ${body.slice(0, 200)}`);
   }
 
   const pass = results.filter((r) => r.ok).length;

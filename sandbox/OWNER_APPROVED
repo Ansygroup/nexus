@@ -3,3 +3,4 @@
 # no secrets or private data, network limits as designed). Scope: ripgrep 14.1.1 only.
 4649aa9700619f94cf9c66876e9549d83420e16c # BurntSushi/ripgrep tag 14.1.1 (Unlicense)
 e26392ca2558eca8287b09a48bd04060b4003fb5 # Bennettxai/FounderOS (MIT) - isolated demo run approved by owner via Main 2026-12-02 09:41 EET (founderos-demo.yml only)
+0e489fb041cfe83887fb9f4229a652fe4b095d98 # doobidoo/mcp-memory-service (Apache-2.0) - one isolated keyless run approved in writing by the owner (2026-12-04 12:48 EET, relayed by Main). mms-run.yml only: no keys, no owner data, stage B container with --network none.

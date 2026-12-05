@@ -7,9 +7,13 @@ name: scout-guard
 # opens an issue so the state is visible in the repo instead of only in a run log.
 # Nothing here runs a project's code: it dispatches the same analysis-only workflow.
 run-name: scout-guard ${{ github.event.schedule || 'manual' }}
+# Hourly, not once at 07:17: on this repo a daily slot is not dependable. 2026-12-05 the scout's own 04:23 UTC
+# cron produced no run at all while */30 workflows fired normally, and the 07:17 guard slot the day before
+# started at 15:55. A guard that runs every hour turns either case into a delay of at most an hour, and its
+# "any scout run today" check keeps it to one dispatch per day however many times it fires.
 on:
   schedule:
-    - cron: '17 7 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
 permissions:
   actions: write # list scout runs and dispatch scout.yml with the built-in token

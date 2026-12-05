@@ -30,10 +30,11 @@ mod webhook;
 use axum::routing::{delete, get, post};
 use axum::Router;
 use ed25519_dalek::SigningKey;
+use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 13] = [
+const MIGRATIONS: [(&str, &str); 14] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -51,9 +52,44 @@ const MIGRATIONS: [(&str, &str); 13] = [
     ("0012_unlisted_projects", include_str!("../migrations/0012_unlisted_projects.sql")),
     // ADR-037: users + a real api-key table (label / prefix / last use / revoke). Idempotent.
     ("0013_real_auth", include_str!("../migrations/0013_real_auth.sql")),
+    // ADR-039: the receipt key chain (public material and attestations only, never a private key).
+    ("0014_nexus_keys", include_str!("../migrations/0014_nexus_keys.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
+
+/// ADR-039: keep the chain table honest. Insert the active key once, record the attestation from the
+/// outgoing key during a rotation, retire the outgoing key, and warn once the 90-day mark has passed.
+/// Only public material is written; the seed stays in the environment.
+async fn receipt_chain_sync(pool: &sqlx::PgPool, active: &auth::ReceiptKey, prev: Option<&SigningKey>) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,'EdDSA',$2) ON CONFLICT (kid) DO NOTHING")
+        .bind(&active.kid).bind(canon::public_jwk(&active.key)).execute(pool).await?;
+    if let Some(p) = prev {
+        let prev_kid = auth::kid_for(&p.verifying_key());
+        sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,'EdDSA',$2) ON CONFLICT (kid) DO NOTHING")
+            .bind(&prev_kid).bind(canon::public_jwk(p)).execute(pool).await?;
+        let row = sqlx::query("SELECT EXTRACT(EPOCH FROM created_at)::bigint AS epoch, attestation FROM nexus_keys WHERE kid=$1")
+            .bind(&active.kid).fetch_one(pool).await?;
+        let epoch: i64 = row.get("epoch");
+        let has_att: Option<serde_json::Value> = row.get("attestation");
+        if has_att.is_none() {
+            let payload = auth::attestation_payload(&active.kid, &canon::public_jwk(&active.key), epoch, &prev_kid);
+            let att = auth::sign_attestation(p, &payload);
+            sqlx::query("UPDATE nexus_keys SET attestation=$2 WHERE kid=$1").bind(&active.kid).bind(&att).execute(pool).await?;
+            eprintln!("receipt key {} attested by {}; the old key is now retired", active.kid, prev_kid);
+        }
+        sqlx::query("UPDATE nexus_keys SET retired_at=now() WHERE kid=$1 AND retired_at IS NULL").bind(&prev_kid).execute(pool).await?;
+    }
+    let epoch: Option<i64> = sqlx::query_scalar("SELECT EXTRACT(EPOCH FROM created_at)::bigint FROM nexus_keys WHERE kid=$1")
+        .bind(&active.kid).fetch_optional(pool).await?;
+    if let Some(e) = epoch {
+        let due = e + 90 * 86_400;
+        if chrono::Utc::now().timestamp() > due {
+            eprintln!("warning: receipt key {} is past its 90-day rotation date (epoch {})", active.kid, due);
+        }
+    }
+    Ok(())
+}
 
 #[tokio::main]
 async fn main() {
@@ -108,8 +144,25 @@ async fn main() {
             Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
         }
     }
-    let nexus_key = SigningKey::generate(&mut rand::rngs::OsRng);
-    let nexus_kid = format!("nexus-{}", &canon::sha256_hex(nexus_key.verifying_key().as_bytes())[..12]);
+    // ADR-039: the receipt key comes from the vault-backed environment seed. No seed -> an ephemeral key,
+    // said out loud, because every receipt then stops verifying at the next restart.
+    let receipt = match auth::receipt_key_from_env() {
+        Ok(k) => k,
+        Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
+    };
+    let prev_receipt = match auth::prev_receipt_key_from_env() {
+        Ok(k) => k,
+        Err(e) => { eprintln!("refusing to start: {}", e); std::process::exit(4); }
+    };
+    // An ephemeral key is not part of the chain: it has no predecessor to be attested by, and nexus_keys is
+    // append-only, so writing its row would break chain_ok permanently for the sake of one start without a seed.
+    if !receipt.persistent {
+        eprintln!("warning: NEXUS_RECEIPT_KEY is not set; the receipt key {} is ephemeral, is NOT added to the key chain, and receipts will not verify after a restart", receipt.kid);
+    } else if let Err(e) = receipt_chain_sync(&pool, &receipt, prev_receipt.as_ref()).await {
+        eprintln!("refusing to start: receipt key chain: {}", e);
+        std::process::exit(4);
+    }
+    let auth::ReceiptKey { key: nexus_key, kid: nexus_kid, .. } = receipt;
     let st = Arc::new(auth::AppState {
         pool,
         root_token_sha: canon::sha256_hex(root.as_bytes()),
@@ -144,6 +197,7 @@ async fn main() {
     let v1 = Router::new()
         .route("/v1/health", get(r::health))
         .route("/v1/nexus/key", get(r::nexus_key))
+        .route("/v1/nexus/keys", get(r::nexus_keys))
         .route("/v1/auth/signup", post(accounts::signup))
         .route("/v1/auth/login", post(accounts::login))
         .route("/v1/auth/keys", post(accounts::mint_key).get(accounts::list_keys))

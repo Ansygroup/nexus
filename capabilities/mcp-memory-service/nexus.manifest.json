@@ -1,0 +1,45 @@
+{
+  "manifest_version": "1",
+  "project": "mcp-memory-service",
+  "commit_sha": "0e489fb041cfe83887fb9f4229a652fe4b095d98",
+  "license": "Apache-2.0",
+  "capabilities": [
+    {
+      "key": "memory.selftest",
+      "description": "Sandbox self-test of doobidoo/mcp-memory-service with the safe defaults (forgetting and compression off, backup before consolidation): stores synthetic memories, searches them, backs up, runs every consolidation horizon and reports whether any original text was lost. Synthetic data only, no owner data.",
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {}
+      },
+      "output_schema": {
+        "type": "object",
+        "required": ["result"],
+        "properties": {
+          "result": { "type": "string" }
+        }
+      },
+      "runtime": {
+        "kinds": ["github_actions", "container"],
+        "gpu": false,
+        "vram_mb": 0,
+        "memory_mb": 4096,
+        "region": "any"
+      },
+      "permissions": {
+        "network": "none",
+        "secrets": [],
+        "filesystem": "scratch"
+      },
+      "execution_policy": {
+        "max_timeout_seconds": 900,
+        "max_cost_micro": 0,
+        "idempotent": true
+      },
+      "entrypoint": {
+        "kind": "command",
+        "argv": ["python3", "sandbox/mms/probe_aged.py"]
+      }
+    }
+  ]
+}

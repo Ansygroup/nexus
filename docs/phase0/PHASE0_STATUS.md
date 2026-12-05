@@ -10,9 +10,9 @@
 | PRD: problem, users, scope, requirements; numbers labelled hypotheses; owner decisions recorded | `01_PRD.md` (§12) |
 | 15 architecture decisions (PROPOSED), with the owner's decisions on the verifier chain, hosting and legal | `02_ADRs.md` (ADR-009, -014, -015) |
 | Core API, OpenAPI 3.1 (28 paths, validated) | `03_CORE_API.md`, `03_openapi.yaml` |
-| PostgreSQL 16 schema: DB-enforced state machine, double-entry sandbox ledger, idempotency, audit hash chain. **29/29 PASS, re-run 2026-11-30 with the 5% placeholder fee** (B 2.85 + fee 0.15) | `04_DB_SCHEMA.sql`, `04_DB_SCHEMA.md`, `tests/schema_test.py`, log `tests/schema_test_2026-11-30_fee5.log` |
+| PostgreSQL 16 schema: DB-enforced state machine, double-entry sandbox ledger, idempotency, audit hash chain. **29/29 PASS, re-run 2026-11-30 with the 5% placeholder fee** (B 2.85 + fee 0.15) | `04_DB_SCHEMA.sql`, `04_DB_SCHEMA.md`, `tests/schema_test.py`, log `docs/evidence/logs/phase0/schema_test_2026-11-30_fee5.log` |
 | Task protocol and signing. The A2A Agent Card mapping is **checked against the normative `a2a.proto`**, with an A2A TaskState ↔ NEXUS state table | `05_CAPABILITY_TASK_PROTOCOL.md` §6 |
-| **T-A2A-1 fixture:** our own Agent Card for fictional agent "site-analysis-b", built from the proto. **31/31 PASS** | `tests/fixtures/agent_card_site-analysis-b.json`, `tests/a2a_card_test.py`, log `tests/a2a_card_test_2026-11-30.log` |
+| **T-A2A-1 fixture:** our own Agent Card for fictional agent "site-analysis-b", built from the proto. **31/31 PASS** | `tests/fixtures/agent_card_site-analysis-b.json`, `tests/a2a_card_test.py`, log `docs/evidence/logs/phase0/a2a_card_test_2026-11-30.log` |
 | x402 v2 checked against the core spec: fields, facilitator, flows, `settlement_pending`; NEXUS = the escrow flow, simulated | `05` §6 x402, `00_SOURCES.md` row 7 |
 | Third-party excerpts (Apache-2.0, fetched by Ansy, unmodified excerpts, not full files) | `third_party/A2A_a2a.proto.EXCERPT.md`, `third_party/x402_specification_v2.EXCERPT.md` |
 | Threat model: STRIDE + OWASP LLM Top 10 (2025 names checked) + settlement replay row | `06_THREAT_MODEL.md` |

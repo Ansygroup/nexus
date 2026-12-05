@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import { analyze } from './analyze.mjs';
 import { draftManifest } from './manifest.mjs';
+import { score } from './score.mjs';
 const [inp, outp] = process.argv.slice(2);
 if (!inp || !outp) { console.error('usage: capability-entry.mjs INPUT.json OUTPUT.json'); process.exit(2); }
 const input = JSON.parse(fs.readFileSync(inp, 'utf8'));
@@ -19,5 +20,8 @@ const out = {
   license: r.license.spdx_id || 'UNKNOWN',
   trust: { claimed: r.trust_summary.claimed, detected: r.trust_summary.detected, tested: 0, executed: 0 },
   code_executed: r.safety.code_executed,
+  commit_date: r.project.commit_date, archived: r.project.archived,
 };
+// evidence is the highest trust level proven by a signed run; the analyzer alone proves 'detected' at most
+out.score = score({ ...out, evidence: 'detected', wrappable: r.wrapper_suggestion.kind !== 'not_wrappable' });
 fs.writeFileSync(outp, JSON.stringify(out, null, 2));

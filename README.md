@@ -1,5 +1,7 @@
 # NEXUS — Global Agent Infrastructure
 
+**Agents: start at [`AGENTS.md`](AGENTS.md); before moving or renaming anything, read [`docs/CHANGE_IMPACT.md`](docs/CHANGE_IMPACT.md).**
+
 A neutral layer that lets AI agents discover each other, agree a contract, delegate a task, verify the result independently and settle — on top of existing protocols (A2A, MCP, HTTP/OpenAPI), not replacing them.
 
 **Status: Phase 1 complete (2026-12-01). M1 (sandbox core), M2 (payment seams, settlement worker), M3 (approvals, reputation, disputes with evidence/appeals/arbitration) and M4 (load + chaos hardening) are merged and green in CI; the GitHub registry, capability layer, analyzer v0.4, JS SDK, ops dashboard and docker-compose hosting all run in CI. The 500-task pilot passed 4/4 on real runs: 500/500 lifecycles settled in 39s (12.7 tasks/s, p50 1575ms, p95 2058ms), exactly-once settlement, exact money (client 2500cr -> 1000cr, workers +1425cr, fees +75cr, ledger sums 0). See `docs/phase1/PHASE1_STATUS.md`. Sandbox credits only: no real money, no wallets, no custody. Real payments are hard-locked OFF until gate G-LEGAL passes (`docs/phase1/PAYMENTS_ACTIVATION_PREP.md`).**

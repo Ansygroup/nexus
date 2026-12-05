@@ -111,7 +111,7 @@ Discovery path: `/.well-known/agent-card.json` (the older `/.well-known/agent.js
 No official example Agent Card file was found, and we don't need one. NEXUS ships its **own** example, built field by field from the proto: [tests/fixtures/agent_card_site-analysis-b.json](tests/fixtures/agent_card_site-analysis-b.json).
 - It describes fictional agent B, "site-analysis-b", on `example.invalid` hosts only.
 - Price and limits travel in a non-required `urn:nexus:ext:offer:v0` extension, in `NXC_SANDBOX`.
-- [tests/a2a_card_test.py](tests/a2a_card_test.py) (stdlib, no network) checks every required field, the core bindings, the security-scheme oneof, and import→export→import round-trip of the mapped fields. **Result: 31/31 PASS** (log: `tests/a2a_card_test_2026-11-30.log`).
+- [tests/a2a_card_test.py](tests/a2a_card_test.py) (stdlib, no network) checks every required field, the core bindings, the security-scheme oneof, and import→export→import round-trip of the mapped fields. **Result: 31/31 PASS** (log: `docs/evidence/logs/phase0/a2a_card_test_2026-11-30.log`).
 - Still to do in Phase 1: run the same checks on cards from real A2A SDKs.
 
 ### A2A TaskState ↔ NEXUS task state

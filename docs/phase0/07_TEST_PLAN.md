@@ -18,7 +18,7 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 ## Already run (Phase 0 evidence)
 - `04_DB_SCHEMA.sql` on PostgreSQL 16.2: **29/29 checks passed** (2026-11-30).
 - `03_openapi.yaml`: **validator OK** (2026-11-30).
-- Phase 1 M1 (2026-11-30): `services/core` (Rust/Axum + sqlx on PostgreSQL 16.2) with scripted agents A/B/C. `cargo test` 7/7; `services/core/sim/e2e.mjs` **49/49 PASS** (log `services/core/tests/e2e_2026-11-30.log`), covering E2E-1..9, T-SIG-1..6 + a shared Rust/JS signing vector, T-ID-2, T-POL-0..5, T-ISO-1..3, T-AUD-1, T-LOG-1, T-RL-1, T-A2A-2, GR-3 and GR-5. A planted fee bug (6% instead of 5%) was caught by 2 checks. Capability key is now `site-analysis` everywhere; `schema_test.py` re-run 29/29 (`tests/schema_test_2026-11-30_phase1.log`).
+- Phase 1 M1 (2026-11-30): `services/core` (Rust/Axum + sqlx on PostgreSQL 16.2) with scripted agents A/B/C. `cargo test` 7/7; `services/core/sim/e2e.mjs` **49/49 PASS** (log `docs/evidence/logs/core/e2e_2026-11-30.log`), covering E2E-1..9, T-SIG-1..6 + a shared Rust/JS signing vector, T-ID-2, T-POL-0..5, T-ISO-1..3, T-AUD-1, T-LOG-1, T-RL-1, T-A2A-2, GR-3 and GR-5. A planted fee bug (6% instead of 5%) was caught by 2 checks. Capability key is now `site-analysis` everywhere; `schema_test.py` re-run 29/29 (`docs/evidence/logs/phase0/schema_test_2026-11-30_phase1.log`).
 - Not run yet: contract fuzz, chaos (real process kill for E2E-3; M1 checks atomicity with a forced commit failure), load, `cargo audit`, T-A2A-1 DB import path, T-X402-SIM-1/2, nightly x100.
 
 ## E2E-1 — The 3-agent scenario (the first working product)
@@ -92,7 +92,7 @@ All of these run in the same E2E run as E2E-1..9 (75 checks in total). Results a
 These are reported as measured values plus sample size, never rounded up.
 
 ## Docs lint (runs today, offline)
-- **T-SKILL-LINT:** `tests/skills_lint.py` checks every `docs/skills/*/SKILL.md` for frontmatter, the required sections, the five shared guardrails GR-1..GR-5, valid example JSON (blocks tagged `schema=<Name>` validate against `03_openapi.yaml`, `ledger` blocks sum to zero), edge-case coverage and that every cited test id exists in this file. Result 2026-11-30: **182 passed, 0 failed** (`tests/skills_lint_2026-11-30.log`). A negative run with three planted errors flagged all three.
+- **T-SKILL-LINT:** `tests/skills_lint.py` checks every `docs/skills/*/SKILL.md` for frontmatter, the required sections, the five shared guardrails GR-1..GR-5, valid example JSON (blocks tagged `schema=<Name>` validate against `03_openapi.yaml`, `ledger` blocks sum to zero), edge-case coverage and that every cited test id exists in this file. Result 2026-11-30: **182 passed, 0 failed** (`docs/evidence/logs/phase0/skills_lint_2026-11-30.log`). A negative run with three planted errors flagged all three.
 
 ## Environments
 Local only (Docker or pgserver + Rust binary + mock agents). There is no staging or prod without owner approval.

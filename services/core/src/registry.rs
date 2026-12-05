@@ -66,6 +66,44 @@ pub async fn nexus_key(State(st): S) -> Json<Value> {
                 "note": "ephemeral per server start; signs receipts only"}))
 }
 
+/// GET /v1/nexus/keys — ADR-039: the active receipt key, the whole chain (retired keys stay published so
+/// old receipts keep verifying) and the 90-day rotation date. Public material only, never a private key.
+pub async fn nexus_keys(State(st): S) -> ApiResult<Json<Value>> {
+    let rows = sqlx::query("SELECT kid, alg, public_jwk, created_at::text AS created_at, \
+                            EXTRACT(EPOCH FROM created_at)::bigint AS created_epoch, \
+                            retired_at::text AS retired_at, attestation \
+                            FROM nexus_keys ORDER BY created_at, kid").fetch_all(&st.pool).await?;
+    let chain: Vec<Value> = rows.iter().map(|r| json!({
+        "kid": r.get::<String,_>("kid"),
+        "alg": r.get::<String,_>("alg"),
+        "jwk": r.get::<Value,_>("public_jwk"),
+        "created_at": r.get::<String,_>("created_at"),
+        "created_at_epoch": r.get::<i64,_>("created_epoch"),
+        "retired_at": r.get::<Option<String>,_>("retired_at"),
+        "attestation": r.get::<Option<Value>,_>("attestation"),
+    })).collect();
+    // Walk the chain: every key after the genesis one must be attested by its predecessor. A key whose
+    // attestation does not rebuild and verify is reported, never silently accepted.
+    let mut broken_at: Option<String> = None;
+    for (idx, r) in rows.iter().enumerate() {
+        let kid: String = r.get("kid");
+        let att: Option<Value> = r.get("attestation");
+        if idx == 0 { continue; } // genesis: no predecessor, pinned out of band
+        let Some(att) = att else { broken_at = Some(kid); break };
+        let prev_kid = att.get("signed_by_kid").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(prev_row) = rows.iter().find(|x| x.get::<String,_>("kid") == prev_kid) else { broken_at = Some(kid); break };
+        let Some(prev_key) = jwk_to_key(&prev_row.get::<Value,_>("public_jwk")) else { broken_at = Some(kid); break };
+        let jwk: Value = r.get("public_jwk");
+        let epoch: i64 = r.get("created_epoch");
+        if !auth::verify_attestation(&att, &kid, &jwk, epoch, prev_kid, &prev_key) { broken_at = Some(kid); break; }
+    }
+    let active = rows.iter().find(|r| r.get::<String,_>("kid") == st.nexus_kid).map(|r| {
+        let epoch: i64 = r.get("created_epoch");
+        json!({"kid": st.nexus_kid, "created_at_epoch": epoch, "rotation_due_epoch": epoch + 90 * 86_400})
+    });
+    Ok(Json(json!({"active_kid": st.nexus_kid, "active": active, "chain_ok": broken_at.is_none(), "broken_at": broken_at, "chain": chain})))
+}
+
 // ---------- sandbox bootstrap (root token; local dev stand-in for an admin console) ----------
 pub async fn sandbox_org(State(st): S, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     auth::require_root(&st, &h)?;

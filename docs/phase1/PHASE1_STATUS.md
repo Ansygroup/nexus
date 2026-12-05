@@ -27,9 +27,9 @@
 
 ### Test results (local, preliminary: VM /dev/null not a device)
 - `cargo test`: **14/14** (7 from M1 + 7 `payments::tests`).
-- `sim/e2e.mjs`: **75/75 PASS** in one run (E2E-1..9 + all M2 checks). Log: `services/core/tests/e2e_m2_2026-11-30.log`.
-- **E2E-1 ×100: 100/100** (`sim/e2e1_repeat.mjs`, 50.8 s). Log: `services/core/tests/e2e1_x100_2026-11-30.log`.
-- Negative control: two planted errors (the inconclusive-approve guard removed; the env lock check disabled) were caught: `cargo test` 13/14 and E2E 73/75 (M2-INC-1, M2-RP-2 failed). Both reverted. Log: `services/core/tests/negative_control_m2_2026-11-30.log`.
+- `sim/e2e.mjs`: **75/75 PASS** in one run (E2E-1..9 + all M2 checks). Log: `docs/evidence/logs/core/e2e_m2_2026-11-30.log`.
+- **E2E-1 ×100: 100/100** (`sim/e2e1_repeat.mjs`, 50.8 s). Log: `docs/evidence/logs/core/e2e1_x100_2026-11-30.log`.
+- Negative control: two planted errors (the inconclusive-approve guard removed; the env lock check disabled) were caught: `cargo test` 13/14 and E2E 73/75 (M2-INC-1, M2-RP-2 failed). Both reverted. Log: `docs/evidence/logs/core/negative_control_m2_2026-11-30.log`.
 - `schema_test.py` 29/29, `skills_lint.py` 182/182 (re-run, unchanged).
 - On this VM `/dev/null` is a regular file, not a device. The scripts redirect discarded output with `NULLDEV=<file>`, so every number above is **local and preliminary**.
 - Cost: $0.
@@ -49,7 +49,7 @@
 
 ## HTTP worker adapter (2026-11-30, owner add-on via main 09:03/09:05 EET)
 - **Done:** one generic adapter, `services/core/sim/http_worker.mjs`, with profiles **hermes** (Nous Research Hermes Agent, OpenAI-compatible), **agno** (AgentOS runs), **crawl4ai** (docker `/md`) and **docling** (Docling Serve `/v1/convert/source`). Each profile is its own sandbox worker agent with its own Ed25519 key. Results go submit → verifier C → Muse review → settlement worker, in test credits only. Each profile has an env base URL (local only) + key, a per-call timeout, bounded retry with backoff, an `Idempotency-Key` per attempt, a 256 KiB result cap and task-text-only bodies. Keys are never logged. Failures are clean and never pay, and the worker never verifies its own work. Details: `docs/integrations/HTTP_WORKERS.md`, credits `THIRD_PARTY.md`.
-- **Tests (local, preliminary: VM /dev/null not a device): 58/58.** hermes 14/14, agno 14/14, crawl4ai 14/14, docling 14/14, global 2/2 (REAL_PAYMENTS refused; ledger 0 and no key leaks). The full E2E suite was re-run after the adapter: 75/75. Negative control: 5 checks caught a planted extra body field and a disabled size cap, then the change was reverted. Logs: `services/core/tests/http_workers_2026-11-30.log`, `negative_control_http_workers_2026-11-30.log`.
+- **Tests (local, preliminary: VM /dev/null not a device): 58/58.** hermes 14/14, agno 14/14, crawl4ai 14/14, docling 14/14, global 2/2 (REAL_PAYMENTS refused; ledger 0 and no key leaks). The full E2E suite was re-run after the adapter: 75/75. Negative control: 5 checks caught a planted extra body field and a disabled size cap, then the change was reverted. Logs: `docs/evidence/logs/core/http_workers_2026-11-30.log`, `negative_control_http_workers_2026-11-30.log`.
 - **Mocks only. Real services were NOT run or installed, and no account or key was used.** Any real run later happens in an isolated container with NO marketplace keys. Some request/response fields come only from docs snippets and are marked **UNCONFIRMED** (list in `HTTP_WORKERS.md`). Hermes/agno LLM provider cost is unknown until the owner picks a provider. Hermes `/v1/runs` and `/v1/responses` and crawl4ai `/crawl` are not used yet.
 
 ## Done in M1
@@ -66,10 +66,10 @@
 
 ## Test results (local, 2026-11-30)
 - `cargo test`: 7/7. Covers canonical JSON, SHA-256 and RFC 8032 Ed25519 vectors, Signature-Input parsing, the request-signing vector, the private-JWK reject and the local-URL guard.
-- `sim/e2e.mjs`: **49/49 PASS** on PostgreSQL 16.2. Log: `services/core/tests/e2e_2026-11-30.log`.
+- `sim/e2e.mjs`: **49/49 PASS** on PostgreSQL 16.2. Log: `docs/evidence/logs/core/e2e_2026-11-30.log`.
 - Three more repeat runs: 49/49 each.
 - Negative control: a planted 6% fee made 2 checks fail (E2E-1.7, T-A2A-2b), then it was reverted.
-- `docs/phase0/tests/schema_test.py`: 29/29 after the rename. Log: `tests/schema_test_2026-11-30_phase1.log`.
+- `docs/phase0/tests/schema_test.py`: 29/29 after the rename. Log: `docs/evidence/logs/phase0/schema_test_2026-11-30_phase1.log`.
 - `skills_lint.py`: 182/182.
 - Cost: $0.
 

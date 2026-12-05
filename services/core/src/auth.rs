@@ -8,6 +8,7 @@ use sqlx::{PgPool, Row};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use serde_json::Value;
 use uuid::Uuid;
 
 pub struct AppState {
@@ -280,6 +281,76 @@ impl AppState {
     }
 }
 
+// ---------- ADR-039: the receipt signing key and its chain ----------
+
+/// The key the core signs receipts with. `NEXUS_RECEIPT_KEY` is base64 of a 32-byte Ed25519 seed and is
+/// kept in the vault; without it the core generates an ephemeral key and says so, because every receipt
+/// then stops verifying at the next restart.
+pub struct ReceiptKey { pub key: SigningKey, pub kid: String, pub persistent: bool }
+
+pub fn kid_for(vk: &ed25519_dalek::VerifyingKey) -> String {
+    format!("nexus-{}", &sha256_hex(vk.as_bytes())[..12])
+}
+
+fn seed32(s: &str) -> Option<[u8; 32]> {
+    // accept both encodings: the vault may hand us standard base64 or url-safe base64
+    let b = b64_dec(s.trim()).or_else(|| crate::canon::b64url_dec(s.trim()))?;
+    if b.len() != 32 { return None; }
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&b);
+    Some(out)
+}
+
+fn key_from_seed_env(var: &str) -> Result<Option<SigningKey>, String> {
+    match std::env::var(var).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
+        None => Ok(None),
+        Some(seed) => match seed32(&seed) {
+            Some(bytes) => Ok(Some(SigningKey::from_bytes(&bytes))),
+            None => Err(format!("{} must be base64 of a 32-byte Ed25519 seed", var)),
+        },
+    }
+}
+
+pub fn receipt_key_from_env() -> Result<ReceiptKey, String> {
+    match key_from_seed_env("NEXUS_RECEIPT_KEY")? {
+        Some(key) => { let kid = kid_for(&key.verifying_key()); Ok(ReceiptKey { key, kid, persistent: true }) }
+        None => {
+            let key = SigningKey::generate(&mut rand::rngs::OsRng);
+            let kid = kid_for(&key.verifying_key());
+            Ok(ReceiptKey { key, kid, persistent: false })
+        }
+    }
+}
+
+/// Set only during a rotation, for one start: the outgoing key attests the incoming one, then retires.
+pub fn prev_receipt_key_from_env() -> Result<Option<SigningKey>, String> {
+    key_from_seed_env("NEXUS_RECEIPT_KEY_PREV")
+}
+
+/// The canonical attestation payload: a new key's public half bound to the key that came before it.
+/// The time is epoch seconds so a verifier rebuilds exactly the same bytes we signed.
+pub fn attestation_payload(kid: &str, jwk: &Value, created_at_epoch: i64, previous_kid: &str) -> Value {
+    serde_json::json!({"purpose":"nexus-key-attestation","kid":kid,"jwk":jwk,"created_at_epoch":created_at_epoch,"previous_kid":previous_kid})
+}
+
+pub fn sign_attestation(prev: &SigningKey, payload: &Value) -> Value {
+    let canon = crate::canon::canonical(payload);
+    serde_json::json!({"signed_by_kid": kid_for(&prev.verifying_key()),
+                       "payload_sha256": sha256_hex(&canon),
+                       "signature": crate::canon::sign_b64url(prev, &canon)})
+}
+
+/// Fails closed: an attestation that does not rebuild to the same payload, or whose signature does not
+/// verify under the predecessor, is not part of the chain.
+pub fn verify_attestation(att: &Value, kid: &str, jwk: &Value, created_at_epoch: i64, prev_kid: &str, prev: &ed25519_dalek::VerifyingKey) -> bool {
+    if att.get("signed_by_kid").and_then(|v| v.as_str()) != Some(prev_kid) { return false; }
+    let canon = crate::canon::canonical(&attestation_payload(kid, jwk, created_at_epoch, prev_kid));
+    let want = sha256_hex(&canon);
+    if att.get("payload_sha256").and_then(|v| v.as_str()) != Some(want.as_str()) { return false; }
+    att.get("signature").and_then(|v| v.as_str()).and_then(crate::canon::b64url_dec)
+        .map(|sig| verify(prev, &canon, &sig)).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,5 +378,40 @@ mod tests {
         let tampered = signature_base("POST", "http://127.0.0.1:8080/v1/tasks", &content_digest(b"{}"), params);
         assert!(!crate::canon::verify(&k.verifying_key(), tampered.as_bytes(), &crate::canon::b64url_dec(&sig).unwrap()));
         println!("VECTOR_SIG={}", sig);
+    }
+}
+
+#[cfg(test)]
+mod receipt_key_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_same_seed_names_the_same_kid() {
+        let a = SigningKey::from_bytes(&[7u8; 32]);
+        let b = SigningKey::from_bytes(&[7u8; 32]);
+        assert_eq!(kid_for(&a.verifying_key()), kid_for(&b.verifying_key()));
+        assert!(kid_for(&a.verifying_key()).starts_with("nexus-"));
+        assert_ne!(kid_for(&a.verifying_key()), kid_for(&SigningKey::from_bytes(&[8u8; 32]).verifying_key()));
+    }
+
+    #[test]
+    fn a_seed_that_is_not_32_bytes_is_refused() {
+        assert!(seed32(&crate::canon::b64url(&[1u8; 31])).is_none());
+        assert!(seed32("not base64!!").is_none());
+        assert!(seed32(&crate::canon::b64url(&[1u8; 32])).is_some());
+    }
+
+    #[test]
+    fn an_attestation_verifies_only_for_its_own_payload() {
+        let prev = SigningKey::from_bytes(&[3u8; 32]);
+        let prev_kid = kid_for(&prev.verifying_key());
+        let kid = "nexus-abcdef123456";
+        let jwk = json!({"kty":"OKP","crv":"Ed25519","x":"AAA"});
+        let att = sign_attestation(&prev, &attestation_payload(kid, &jwk, 1_800_000_000, &prev_kid));
+        assert!(verify_attestation(&att, kid, &jwk, 1_800_000_000, &prev_kid, &prev.verifying_key()));
+        assert!(!verify_attestation(&att, kid, &jwk, 1_800_000_001, &prev_kid, &prev.verifying_key()));
+        let other = SigningKey::from_bytes(&[4u8; 32]);
+        assert!(!verify_attestation(&att, kid, &jwk, 1_800_000_000, &prev_kid, &other.verifying_key()));
     }
 }

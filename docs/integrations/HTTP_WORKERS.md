@@ -63,7 +63,7 @@ Each profile runs as its own sandbox worker agent with its own Ed25519 key: `her
 The mocks (`sim/mocks/http_worker_mocks.mjs`) implement exactly these assumed shapes. If a real service differs, only that profile's `requests()`/`parse()` needs to change.
 
 ## Tests (local, preliminary: VM /dev/null not a device)
-`E2E_SUITE=http_workers scripts/run_e2e.sh` → `sim/http_workers_e2e.mjs`. **58/58 PASS: hermes 14/14, agno 14/14, crawl4ai 14/14, docling 14/14, global 2/2.** Log: `services/core/tests/http_workers_2026-11-30.log`.
+`E2E_SUITE=http_workers scripts/run_e2e.sh` → `sim/http_workers_e2e.mjs`. **58/58 PASS: hermes 14/14, agno 14/14, crawl4ai 14/14, docling 14/14, global 2/2.** Log: `docs/evidence/logs/core/http_workers_2026-11-30.log`.
 
 Per profile:
 1. happy path → C pass → Muse review → settled (worker +2.85 test credits);
@@ -79,7 +79,7 @@ Per profile:
 
 Global: REAL_PAYMENTS still refused (status, config API, real-currency intent, `NEXUS_REAL_PAYMENTS=true` → exit 3); ledger sums to 0; no key in any log.
 
-Negative control: a planted extra body field plus a disabled size cap → 5 checks failed (HW-HERMES-2, HW-*-6), then reverted. Log: `services/core/tests/negative_control_http_workers_2026-11-30.log`.
+Negative control: a planted extra body field plus a disabled size cap → 5 checks failed (HW-HERMES-2, HW-*-6), then reverted. Log: `docs/evidence/logs/core/negative_control_http_workers_2026-11-30.log`.
 
 ## Not verified
 - Real behaviour and output format of Hermes Agent, agno AgentOS, Crawl4AI and Docling Serve. Only the documented request/response contracts were mimicked.
