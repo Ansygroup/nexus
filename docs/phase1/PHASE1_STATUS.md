@@ -97,7 +97,7 @@
 - Human-approval 202 path and `/approvals` (M3)
 - Full disputes (M3; simulated hooks exist since M2)
 - ~~SSE streaming for `/events`~~ done 2026-12-04: `GET /v1/tasks/{id}/events` with `Accept: text/event-stream` streams the transitions (resumable with `Last-Event-ID`, closes on a terminal state); the plain GET still returns the JSON list.
-- `GET` list endpoints for quotes and capabilities
+- ~~`GET` list endpoints for quotes and capabilities~~ already built, the line was stale: `GET /v1/tasks/{id}/quotes` (services/core/src/tasks.rs:230, `can_read`-checked, exercised in sim/e2e.mjs) and `GET /v1/capabilities` with `?key=` filtering (services/core/src/capabilities.rs:239, exercised in sim/capability_e2e.mjs).
 - Contract fuzzing, chaos tests, load tests, `cargo audit`, nightly ×100, CI
 - Persistent signing keys, hosting, dashboard, SDKs
 - The pilot target of 500 tasks
