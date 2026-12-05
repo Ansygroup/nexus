@@ -1,0 +1,20 @@
+// Offline. Fixtures are the three owner repos as analysed on 2026-12-04 (real analyzer output, pinned SHAs).
+import { score } from '../score.mjs';
+let n = 0, f = 0; const t = (name, ok) => { n++; if (!ok) f++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}`); };
+const NOW = new Date('2026-12-04T10:00:00Z');
+const mute = { evidence: 'detected', commit_date: '2026-12-04T08:17:51Z', stars: 0, license: 'Apache-2.0', wrappable: false };
+const pulse = { evidence: 'detected', commit_date: '2026-11-30T07:42:44Z', stars: 0, license: 'UNKNOWN', wrappable: false };
+const chat = { evidence: 'detected', commit_date: '2026-12-04T08:10:32Z', stars: 0, license: 'UNKNOWN', wrappable: false };
+const m = score(mute, NOW), p = score(pulse, NOW), c = score(chat, NOW);
+t('mute = run10 + fresh25 + stars0 + lic10 + wrap0 = 45', m.total === 45);
+t('pulse (license UNKNOWN) = 35 and warns', p.total === 35 && p.warnings.includes('license_not_permissive'));
+t('chatora-offer = 35', c.total === 35);
+t('no run yet warns for all three', [m, p, c].every((x) => x.warnings.includes('no_passing_run')));
+t('an executed run adds 35 over detected', score({ ...mute, evidence: 'executed' }, NOW).total === 80);
+t('a stale (2y) repo loses freshness', score({ ...mute, commit_date: '2024-11-01T00:00:00Z' }, NOW).components.fresh === 5);
+t('stars are log-scaled and capped at 15', score({ ...mute, stars: 1000 }, NOW).components.stars === 15 && score({ ...mute, stars: 10 ** 7 }, NOW).components.stars === 15);
+t('unknown commit date scores 0 fresh and says so', (() => { const x = score({ ...mute, commit_date: null }, NOW); return x.components.fresh === 0 && x.warnings.includes('commit_date_unknown'); })());
+t('archived repo is capped below weak threshold', score({ ...mute, evidence: 'executed', archived: true }, NOW).total === 29);
+t('a better-evidenced repo outranks a newer unproven one', score({ ...pulse, evidence: 'executed' }, NOW).total > m.total);
+t('score never refuses: weak is a warning', score({ evidence: 'claimed', stars: 0, license: 'UNKNOWN' }, NOW).warnings.includes('weak'));
+console.log(`${n - f}/${n} passed`); process.exit(f ? 1 : 0);
