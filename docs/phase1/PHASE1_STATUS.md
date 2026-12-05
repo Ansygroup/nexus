@@ -42,10 +42,20 @@
 - KYC/AML are placeholders only; no vendor is chosen.
 - E2E-1 ×100 runs in one process against one DB with a raised write limit, not as a nightly CI job.
 
-### Still unbuilt after M2
-- **M3:** policy/approvals (human-approval 202 path, `/approvals`), reputation beyond the event log, disputes in full (evidence, deadlines, appeals, arbitration).
-- Integrations (A2A card DB import/export, MCP adapter, x402 simulation headers), CI, hosting, dashboard, SDKs.
-- Any real payment: blocked by G-LEGAL (switch-on steps in `PAYMENTS_ACTIVATION_PREP.md`).
+### Still unbuilt
+Every line below was checked against the code on 2026-12-05. Four of them were already built when the list said they were not.
+
+- Real domain proof (well-known file / signed Agent Card over HTTPS) — still unbuilt: the core has no `/.well-known/...` route; the card endpoints are `/v1/a2a/agent-cards/...` behind the API.
+- ES256 keys; key add/rotate — partly built: ES256 is accepted for trusted-runner evidence keys and canonical signing (`services/core/src/auth.rs:36`, `canon.rs`), but the core's own receipt chain is Ed25519 only and there is no add/rotate endpoint (`main.rs` exposes `GET /v1/nexus/key` and `GET /v1/nexus/keys` only).
+- ~~A2A Agent Card import/export through the DB (T-A2A-1 DB path)~~ built: `POST /v1/a2a/agent-cards/import`, `GET /v1/a2a/agent-cards/{id}`, `GET /v1/a2a/agent-cards/{id}/export` (`services/core/src/a2a.rs`, `main.rs:216-218`). Still missing: cards produced by the real A2A SDKs.
+- ~~MCP adapter~~ built in the gateway: `services/gateway/mcp_adapter.mjs` and `mcp_client.mjs`, exercised by `services/gateway/tests/mcp_adapter_test.mjs` against a real stdio JSON-RPC server.
+- x402 simulation headers (T-X402-SIM-1/2) — still unbuilt: `payments.rs:46` only carries an x402-style comment on `settlement_pending`.
+- ~~Human-approval 202 path and `/approvals` (M3)~~ built: `GET /v1/approvals` and `POST /v1/approvals/{id}/decision` (`main.rs:260-261`), and the registry actions answer 202 with an `approval_id` (`github_registry.rs:350,367`).
+- ~~Full disputes (M3)~~ built: `POST /v1/tasks/{id}/disputes`, `GET /v1/disputes/{id}`, evidence and resolve (`main.rs:233-237`, migration `0008_m3_dispute_evidence`).
+- Contract fuzzing, chaos tests, load tests, `cargo audit`, nightly ×100 — still unbuilt in CI: the validator fuzz exists (`services/gateway/tests/validate_fuzz_test.mjs`, 44k seeded cases), but `.github/workflows` has no `cargo audit`, chaos, load or nightly job.
+- Persistent signing keys, hosting, dashboard, SDKs — partly built: persistent receipt keys (ADR-039), the dashboard with a login (ADR-040) and the JS SDK (`sdk/js`, live e2e in CI) exist; hosting does not.
+- The pilot target of 500 tasks — `pilot.yml` exists and one run succeeded on 2026-12-01; it has not been repeated since, so that is one good run, not a standing guarantee.
+- Any real payment: blocked by G-LEGAL.
 
 ## HTTP worker adapter (2026-11-30, owner add-on via main 09:03/09:05 EET)
 - **Done:** one generic adapter, `services/core/sim/http_worker.mjs`, with profiles **hermes** (Nous Research Hermes Agent, OpenAI-compatible), **agno** (AgentOS runs), **crawl4ai** (docker `/md`) and **docling** (Docling Serve `/v1/convert/source`). Each profile is its own sandbox worker agent with its own Ed25519 key. Results go submit → verifier C → Muse review → settlement worker, in test credits only. Each profile has an env base URL (local only) + key, a per-call timeout, bounded retry with backoff, an `Idempotency-Key` per attempt, a 256 KiB result cap and task-text-only bodies. Keys are never logged. Failures are clean and never pay, and the worker never verifies its own work. Details: `docs/integrations/HTTP_WORKERS.md`, credits `THIRD_PARTY.md`.
