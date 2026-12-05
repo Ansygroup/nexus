@@ -75,3 +75,35 @@ Until a scheduled run is observed, `scout-guard.yml` (07:17 UTC, dispatches the 
 run) is the mechanism that keeps the daily search alive, not a stopgap, and every scout report says the run
 was a stand-in. If the probe has not fired within 24 hours of this change, that is the answer and the guard
 is promoted from control to the design.
+
+## Addendum 3 (2026-12-05): scheduled delivery works, but arrives hours late and unevenly
+
+The probe fired. So did the heartbeat and the scout. Scheduled delivery does reach this repo; what it does
+not do is arrive on time. Measured on 2026-12-05 05:31 UTC:
+
+| workflow | cron | runs observed | cadence |
+| --- | --- | --- | --- |
+| `schedule-heartbeat` | `*/30 * * * *` | 2026-12-04 07:12, 16:11, 23:24; 2026-12-05 04:34 | about once every 7 hours, not every 30 minutes |
+| `schedule-probe` | (probe) | 2026-12-05 03:17 | hours apart |
+| `scout` | `23 4 * * *` | 2026-12-04 05:21 (failed, see below) | no run at all on 2026-12-05 |
+| `scout-guard` | was `17 7 * * *` | 2026-12-04 15:55 | scheduled 07:17, started 15:55 — 8.5 hours late |
+
+Two separate faults, then, and only one of them was a bug in this repo:
+
+1. **A real bug, already fixed.** The 2026-12-04 scout failure was not the schedule: its first step ran
+   before `actions/checkout` and inherited `working-directory: services/core`, which did not exist yet
+   (`/usr/bin/bash: No such file or directory`). Fixed in #121; that is why the dispatched run on 2026-12-05
+   is green.
+2. **Queue delay, not a cron problem.** A `*/30` cron lands roughly every 7 hours here, so any single daily
+   slot can miss a day outright and a daily guard can itself arrive most of a day late. Frequency of the
+   cron is not what is being honoured; the queue is.
+
+Change: `scout-guard` now runs hourly (`17 * * * *`, #135). Not because an hourly cron is honoured hourly —
+the table above says it is not — but because a workflow that is *due* at every hour is queued at whichever
+moment the scheduler does fire, and its existing "any scout run today" check collapses however many delayed
+guard runs arrive into at most one dispatch per day. A missed daily slot now costs hours, not the day.
+
+Still open: nothing in this repo can make GitHub fire on time. If the owner wants a guaranteed daily slot,
+the answer is an external timer (a Cloudflare Worker cron calling `workflow_dispatch` on `scout.yml`), which
+needs his approval because it touches his Cloudflare account. Until then the daily list depends on the guard
+and on the stand-in dispatch being reported honestly as one.
