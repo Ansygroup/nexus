@@ -160,10 +160,68 @@ pub async fn get_task(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: Heade
     Ok(reply(StatusCode::OK, out))
 }
 
+/// Terminal task states. The SSE stream closes after the transition that reaches one of them.
+fn is_terminal_state(s: &str) -> bool {
+    matches!(s, "SETTLED" | "REJECTED" | "EXPIRED" | "CANCELLED" | "FAILED" | "REFUNDED")
+}
+
+/// Tails `task_events` for one task: replays from `after`, then polls every 500ms, sends a `: ping`
+/// comment every 15s, and closes after the terminal transition. A failed query or a disconnected
+/// client ends the task instead of leaving it running.
+fn events_sse(pool: sqlx::PgPool, task: Uuid, after: i64) -> Response {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<String, std::io::Error>>(64);
+    tokio::spawn(async move {
+        let mut last = after;
+        let mut ticks: u32 = 0;
+        loop {
+            match sqlx::query("SELECT id, from_state, to_state, actor, at::text FROM task_events WHERE task_id=$1 AND id>$2 ORDER BY id LIMIT 200")
+                .bind(task).bind(last).fetch_all(&pool).await {
+                Ok(rows) => {
+                    for r in rows {
+                        let eid: i64 = r.get(0);
+                        let to: String = r.get(2);
+                        let frame = format!("id: {}\nevent: task_event\ndata: {}\n\n", eid,
+                            json!({"id": eid, "from": r.get::<String,_>(1), "to": to, "actor": r.get::<String,_>(3), "at": r.get::<String,_>(4)}));
+                        if tx.send(Ok(frame)).await.is_err() { return; }
+                        last = eid;
+                        if is_terminal_state(&to) {
+                            let _ = tx.send(Ok("event: stream_end\ndata: {\"reason\":\"terminal\"}\n\n".to_string())).await;
+                            return;
+                        }
+                    }
+                }
+                Err(_) => {
+                    let _ = tx.send(Ok("event: stream_error\ndata: {\"reason\":\"query_failed\"}\n\n".to_string())).await;
+                    return;
+                }
+            }
+            ticks += 1;
+            if ticks % 30 == 0 && tx.send(Ok(": ping\n\n".to_string())).await.is_err() { return; }
+            if ticks >= 3600 {
+                let _ = tx.send(Ok("event: stream_end\ndata: {\"reason\":\"max_duration\"}\n\n".to_string())).await;
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    });
+    let mut resp = Response::new(axum::body::Body::from_stream(tokio_stream::wrappers::ReceiverStream::new(rx)));
+    resp.headers_mut().insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("text/event-stream"));
+    resp.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-cache"));
+    resp
+}
+
+/// GET /v1/tasks/{id}/events — the transition log. `Accept: text/event-stream` returns the Server-Sent
+/// Events stream the OpenAPI contract already describes (resumable with `Last-Event-ID`); any other
+/// Accept returns the JSON array the existing clients use. Both share the same read scope (can_read).
 pub async fn events(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
     let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
     if !can_read(&st.pool, id, caller.org()).await? { return Err(ApiError::not_found()); }
+    let wants_sse = h.get(axum::http::header::ACCEPT).and_then(|v| v.to_str().ok()).map(|a| a.contains("text/event-stream")).unwrap_or(false);
+    if wants_sse {
+        let after = h.get("last-event-id").and_then(|v| v.to_str().ok()).and_then(|s| s.trim().parse::<i64>().ok()).unwrap_or(0);
+        return Ok(events_sse(st.pool.clone(), id, after));
+    }
     let rows = sqlx::query("SELECT id, from_state, to_state, actor, at::text FROM task_events WHERE task_id=$1 ORDER BY id").bind(id).fetch_all(&st.pool).await?;
     Ok(reply(StatusCode::OK, json!(rows.iter().map(|r| json!({"id": r.get::<i64,_>(0), "from": r.get::<String,_>(1), "to": r.get::<String,_>(2), "actor": r.get::<String,_>(3), "at": r.get::<String,_>(4)})).collect::<Vec<_>>())))
 }

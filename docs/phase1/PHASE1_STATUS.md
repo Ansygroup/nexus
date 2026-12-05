@@ -96,7 +96,7 @@
 - x402 simulation headers (T-X402-SIM-1/2)
 - Human-approval 202 path and `/approvals` (M3)
 - Full disputes (M3; simulated hooks exist since M2)
-- SSE streaming for `/events`
+- ~~SSE streaming for `/events`~~ done 2026-12-04: `GET /v1/tasks/{id}/events` with `Accept: text/event-stream` streams the transitions (resumable with `Last-Event-ID`, closes on a terminal state); the plain GET still returns the JSON list.
 - `GET` list endpoints for quotes and capabilities
 - Contract fuzzing, chaos tests, load tests, `cargo audit`, nightly ×100, CI
 - Persistent signing keys, hosting, dashboard, SDKs

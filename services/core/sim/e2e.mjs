@@ -918,6 +918,45 @@ async function main() {
       `${keys.status} chain=${chain.length} ok=${kj.chain_ok} broken=${kj.broken_at} ${body.slice(0, 200)}`);
   }
 
+  // ---------- E2E-10: SSE on GET /v1/tasks/{id}/events (Accept: text/event-stream) ----------
+  {
+    const o = await org('sse-org', { mint: 20 * C1, policy: [5 * C1, 20 * C1, 40 * C1] });
+    const req = await agent(o, 'sse-req', 'SSE Requester');
+    const wrk = await worker(o, 'sse-wrk', 3 * C1);
+    const ver = await agent(o, 'sse-ver', 'SSE Verifier');
+    const r = await toRunning(req, wrk, ver, target);
+    const resp = await req.stream('GET', `/v1/tasks/${r.task.id}/events`, {}, { accept: 'text/event-stream' });
+    const ctype = resp.headers.get('content-type') || '';
+    const frames = [];
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = '';
+    let sawEnd = false;
+    const pump = (async () => {
+      const deadline = Date.now() + 20000;
+      while (Date.now() < deadline) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf('\n\n')) >= 0) {
+          const frame = buf.slice(0, cut); buf = buf.slice(cut + 2); frames.push(frame);
+          if (frame.includes('event: stream_end')) { sawEnd = true; try { await reader.cancel(); } catch {} return; }
+        }
+      }
+    })();
+    await sleep(700);
+    const live = (await req.call('GET', `/v1/tasks/${r.task.id}`)).json;
+    const cx = await req.call('POST', `/v1/tasks/${r.task.id}/cancel`, {}, { ifMatch: live.state_version });
+    await pump;
+    const ids = frames.filter((f) => f.includes('event: task_event')).map((f) => Number((f.match(/^id: (\d+)/) || [])[1]));
+    const body = frames.join('\n');
+    const jsonEvents = await req.call('GET', `/v1/tasks/${r.task.id}/events`);
+    check('E2E-10', 'SSE: Accept: text/event-stream replays the history, tails the cancel through to the terminal state, closes itself; the plain GET still returns the JSON list',
+      resp.status === 200 && ctype.includes('text/event-stream') && ids.length >= 1 && ids.every((n, i) => i === 0 || n > ids[i - 1]) && body.includes('CANCELLED') && sawEnd && cx.status === 200 && Array.isArray(jsonEvents.json) && jsonEvents.json.length >= ids.length,
+      `${resp.status} ${ctype} ids=${ids} end=${sawEnd} cancel=${cx.status} json=${Array.isArray(jsonEvents.json) ? jsonEvents.json.length : String(jsonEvents.text).slice(0, 80)}`);
+  }
+
   const pass = results.filter((r) => r.ok).length;
   console.log(`\nRESULT ${pass}/${results.length} passed, ${results.length - pass} failed`);
   site.srv.close();
