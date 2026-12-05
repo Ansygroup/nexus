@@ -1,0 +1,18 @@
+{
+  "manifest_version": "1",
+  "project": "quartz",
+  "commit_sha": "b7583817fe77d09b83bc3c0bfc5a3882c1bd798a",
+  "license": "MIT",
+  "capabilities": [
+    {
+      "key": "site.build",
+      "description": "Builds a Markdown note tree into a static HTML site with Quartz at the pinned commit, inside the NEXUS sandbox (no network, non-root, scratch filesystem). Draft card from the 2026-12-05 scout run: the capability is claimed, not tested, and nothing runs until the owner approves this exact commit.",
+      "input_schema": { "type": "object", "required": ["markdown"], "additionalProperties": false, "properties": { "markdown": { "type": "string", "minLength": 1, "maxLength": 20000, "description": "one Markdown document; the wrapper writes it as content/index.md" }, "title": { "type": "string", "maxLength": 200, "description": "site title for the generated page" } } },
+      "output_schema": { "type": "object", "required": ["commit_sha", "pages", "html", "bytes"], "properties": { "commit_sha": { "type": "string", "minLength": 40, "maxLength": 40 }, "pages": { "type": "integer", "minimum": 1 }, "html": { "type": "string" }, "bytes": { "type": "integer", "minimum": 1 }, "title": { "type": "string" } } },
+      "runtime": { "kinds": ["container"], "gpu": false, "vram_mb": 0, "memory_mb": 1024, "region": "any" },
+      "permissions": { "network": "none", "secrets": [], "filesystem": "scratch" },
+      "execution_policy": { "max_timeout_seconds": 300, "max_cost_micro": 0, "idempotent": true },
+      "entrypoint": { "kind": "command", "argv": ["node", "capabilities/quartz-site/entry.mjs"] }
+    }
+  ]
+}
