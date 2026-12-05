@@ -7,7 +7,7 @@ use crate::canon::sha256_hex;
 use crate::error::{ApiError, ApiResult};
 use crate::registry::{jbody, reply, s, S};
 use axum::body::Bytes;
-use axum::extract::Path;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use rand::RngCore;
