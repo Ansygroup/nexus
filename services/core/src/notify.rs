@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
@@ -246,6 +247,43 @@ mod tests {
         assert!(t.contains(&Uuid::from_u128(11).to_string()));
         let anon = approval_report(None, "registry.source_repinn", Uuid::from_u128(12));
         assert!(anon.contains("org: -"));
+    }
+
+    /// Read one whole HTTP request: headers, then exactly Content-Length bytes of body. A single read() is
+    /// not enough - the body can arrive in a second segment, which made this test flaky once.
+    fn read_request(s: &mut std::net::TcpStream) -> String {
+        use std::io::Read;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let n = s.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        let low = l.to_ascii_lowercase();
+                        low.strip_prefix("content-length:").map(|v| v.trim().to_string())
+                    })
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut have = buf.len() - (pos + 4);
+                while have < len {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    have += n;
+                }
+                break;
+            }
+        }
+        String::from_utf8_lossy(&buf).to_string()
     }
 
     /// The real send path against a stand-in receiver on loopback: a genuine HTTP request, parsed back.
