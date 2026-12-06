@@ -15,7 +15,7 @@ scripts/first-task.sh  # runs one full sandbox task through the SDK to SETTLED
 ```
 Then open http://127.0.0.1:3900 (user `ops`, password is `DASH_PASSWORD` in `.nexus.env`). **Change that password after your first sign-in** (it is a generated string kept in a plain file).
 - The first `up.sh` builds the Rust core and two images. Measured on a GitHub runner (4-core, 16 GB): about 115 s. **Estimate, not measured:** 4-8 minutes on a 2-core laptop, more on a slow disk or connection. Later runs reuse the images.
-- Memory of the running stack is printed by the `quickstart` CI job (see its latest run).
+- Memory: on a GitHub runner the whole machine used about 280 MB more with the stack running than before it (870 MB to 1150 MB, `quickstart` run 47715870180). That is a rough upper bound taken from `free`, with the runner as the source; it is not a product figure, and a per-container breakdown is printed by the `quickstart` job.
 - Running `up.sh` again reuses `.nexus.env`. If you removed the database with `docker compose down -v`, delete `.nexus.env` too.
 
 ## Phase 1 (`services/core/`)

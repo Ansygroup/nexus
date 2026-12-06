@@ -28,14 +28,16 @@ async function org(name, mint, policy) {
   return o;
 }
 
+// A run id keeps agent handles unique, so the test can run again against the same database.
+const RUN = Date.now().toString(36);
 const site = await startFixtureSite(39711);
 try {
   const oA = await org('Org SDK-A', 10 * C1, [5 * C1, 20 * C1, 100 * C1]);
   const oB = await org('Org SDK-B', 0);
   const oC = await org('Org SDK-C', 0);
-  const a = await new Agent(nx, { handle: 'sdk-client-a', name: 'SDK Client A' }).register(oA.id, oA.token);
-  const b = await new Agent(nx, { handle: 'sdk-worker-b', name: 'SDK Worker B' }).register(oB.id, oB.token);
-  const c = await new Agent(nx, { handle: 'sdk-verifier-c', name: 'SDK Verifier C' }).register(oC.id, oC.token);
+  const a = await new Agent(nx, { handle: `sdk-client-a-${RUN}`, name: 'SDK Client A' }).register(oA.id, oA.token);
+  const b = await new Agent(nx, { handle: `sdk-worker-b-${RUN}`, name: 'SDK Worker B' }).register(oB.id, oB.token);
+  const c = await new Agent(nx, { handle: `sdk-verifier-c-${RUN}`, name: 'SDK Verifier C' }).register(oC.id, oC.token);
   for (const [n, ag] of [['a', a], ['b', b], ['c', c]]) {
     const v = await nx.signed(ag, 'POST', `/v1/agents/${ag.id}/endpoints/${ag.endpointId}/verify`, {});
     check('SDK-REG-' + n, `agent ${n} registered and endpoint verified`, v.status === 200, v.text);
