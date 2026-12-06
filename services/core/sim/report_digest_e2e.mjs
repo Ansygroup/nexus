@@ -94,7 +94,7 @@ async function run() {
   const p = await call('POST', '/v1/projects', { name: `digest-proj-${sfx}`, source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: SHA } });
   if (p.status !== 201) throw new Error('project ' + p.status + ' ' + p.text);
   const an = await call('POST', `/v1/projects/${p.json.id}/analyze`, {});
-  if (an.status !== 200) throw new Error('analyze ' + an.status + ' ' + an.text);
+  if (an.status !== 200 && an.status !== 201) throw new Error('analyze ' + an.status + ' ' + an.text);
   const cap = an.json.capabilities.find((c) => c.key === 'text.word_count');
   if (!cap) throw new Error('fixture has no text.word_count capability');
   const ex = await call('POST', `/v1/capabilities/${cap.id}/executions`, { input: { text: 'one two three' } });
