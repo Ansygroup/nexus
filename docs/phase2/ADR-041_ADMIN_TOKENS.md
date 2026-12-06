@@ -80,6 +80,22 @@ All four steps are done. A deployment holds no root credential: the core has non
 job surface and CI each hold a minted token with the scopes they need. The only way to create the first one
 is a local subcommand that already requires the database credential.
 
+## Final state (2026-12-06)
+
+All four steps are done and the CI proves each one:
+
+| Where | Credential | Evidence |
+|---|---|---|
+| core | none (root token local-dev only, behind `NEXUS_ALLOW_ROOT_TOKEN=1`) | `docker-deploy`: no service receives `NEXUS_ROOT_TOKEN` |
+| dashboard | minted `read` token; exits without it | `docker-deploy`: refuses to start without the token, no fallback line, no root token in the container |
+| job surface | minted `registry:write`+`read`+`capabilities:write` token, plus its own random bearer | `docker-deploy` boots it on both |
+| first token in a deployment | `nexus-core mint-admin-token`, a local subcommand with no HTTP route | `docker-deploy` bootstraps with it and proves a second mint is refused without `--force` |
+| CI suites | minted tokens for the admin calls; the dev root token only mints | `sim/e2e.mjs` ADM-2 plus `mintSuiteTokens()` in 18 suites |
+
+What is left on purpose: the CI core job keeps `NEXUS_ALLOW_ROOT_TOKEN=1` because it drops and recreates
+the database between suite groups, which invalidates any minted token. No deployment path resets its
+database under a live credential.
+
 ## Consequences
 
 - A leaked scoped token is revocable on its own and dies at its expiry (default 90 days, max 3650).

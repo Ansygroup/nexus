@@ -79,14 +79,8 @@ pub fn is_root(st: &AppState, headers: &HeaderMap) -> bool {
     }
 }
 
-/// Kept for callers that must specifically prove the env root token rather than any admin token.
-#[allow(dead_code)]
-pub fn require_root(st: &AppState, headers: &HeaderMap) -> ApiResult<()> {
-    if is_root(st, headers) { Ok(()) } else { Err(ApiError::unauth("UNAUTHORIZED", "sandbox root token required")) }
-}
-
-/// ADR-041: what an admin token may do. The env root token carries every scope (unchanged behaviour);
-/// a database token carries only the scopes it was minted with.
+/// ADR-041: what an admin token may do. The env root token (local dev only since step 3) carries every
+/// scope; a database token carries only the scopes it was minted with.
 pub const ADMIN_SCOPES: [&str; 6] = ["registry:write", "settlement:write", "approvals:decide", "capabilities:write", "tokens:admin", "read"];
 
 /// ADR-041: admin auth. Either the env root token (every scope) or a live row in `admin_tokens` that

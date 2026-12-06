@@ -8,14 +8,18 @@
 
 Every caller today is one of three things:
 
-1. the sandbox root token (`NEXUS_ROOT_TOKEN`), which creates organizations;
+1. the sandbox root token (`NEXUS_ROOT_TOKEN`), which created organizations; since ADR-041 step 3 it is
+   local-dev only (the core refuses to start with it unless `NEXUS_ALLOW_ROOT_TOKEN=1`) and a deployment
+   creates organizations with an admin token carrying `registry:write`;
 2. an organization bearer token minted by `POST /orgs` and returned in the response body as `dev_token`;
 3. an agent signing an RFC 9421-subset request with a registered Ed25519 key.
 
 (2) is the problem. The token is handed out in the same response that creates the tenant, it has
 no identity behind it, it cannot be listed, labelled, rotated or revoked, and its only stored form
 is `org_tokens.token_sha256` with a `created_at` and nothing else. A tenant that loses the token
-has no way back in. Anyone holding the root token can mint tenants forever.
+has no way back in. Anyone holding the root token could mint tenants forever. Since ADR-041 no deployment holds a root
+token: the first admin token comes from a local subcommand, and every token after it is scoped,
+expiring and individually revocable.
 
 Path A ("the product someone can actually use") needs a real account: a human, an email, a
 password, and API keys that can be seen, named, rotated and revoked.
