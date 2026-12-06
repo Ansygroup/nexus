@@ -20,6 +20,8 @@ mod github_registry;
 mod manifest;
 mod migrations; // ADR-042: the migration ledger
 mod mint; // ADR-041 step 3: the local admin-token bootstrap
+mod notify; // ADR-045: the core's own report channel
+use crate::notify as n;
 mod payments;
 mod registry;
 mod runtime;
@@ -288,6 +290,9 @@ async fn main() {
         .route("/v1/projects/{project_id}/workspace", get(c::get_workspace))
         .route("/v1/projects/{project_id}/workspace/reset", post(c::reset_workspace))
         .route("/v1/sandbox/workspaces/sweep", post(c::sweep_workspaces))
+        // ADR-045: the report channel (Telegram). Off unless configured; the status route never shows the token.
+        .route("/v1/sandbox/notifications/status", get(n::status))
+        .route("/v1/sandbox/notifications/test", post(n::test_channel))
         .route("/v1/capabilities/{capability_id}/executions", post(c::create_execution))
         .route("/v1/executions/{execution_id}", get(c::get_execution))
         .route("/v1/executions/{execution_id}/cancel", post(c::cancel_execution))
