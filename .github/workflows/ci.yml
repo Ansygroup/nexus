@@ -337,10 +337,12 @@ jobs:
       - name: scripts/up.sh from a clean checkout
         run: |
           trap 'docker compose logs --tail 80; docker compose down -v' EXIT
-          ( while true; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' >> /tmp/stats.txt; free -m | sed -n 2p >> /tmp/free.txt; sleep 2; done ) &
+          free -m | sed -n 2p | awk '{print $3}' > /tmp/base_used.txt
           U0=$(date +%s.%N)
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API'
           echo "up.sh seconds (cold build): $(python3 -c "import time;print(round(time.time()-$U0,1))")"
+          ( while true; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' >> /tmp/stats.txt; free -m | sed -n 2p >> /tmp/free.txt; sleep 1; done ) &
+          sleep 5
           echo "== first task"
           T0=$(date +%s.%N)
           scripts/first-task.sh | tail -15
@@ -350,8 +352,10 @@ jobs:
           curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
           curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED
           echo "== memory (host total MB used, peak) and per-container usage"
-          awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB: /'
-          sort -u /tmp/stats.txt | sort | tail -12
+          echo "host used MB before the stack: $(cat /tmp/base_used.txt)"
+          awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB with the stack running (after the build): /'
+          echo "per-container peak (MB), stack idle plus first task:"
+          awk '{n=$1; v=$2; if(v ~ /GiB/){sub(/GiB/,"",v); v=v*1024} else {sub(/MiB/,"",v)} if(v>m[n]) m[n]=v} END{t=0; for(k in m){printf "  %s %.1f\n",k,m[k]; t+=m[k]} printf "  TOTAL of peaks %.1f\n",t}' /tmp/stats.txt | sort
           echo "== secrets file mode"; stat -c '%a' .nexus.env | grep -qx 600
 
   sandbox-negative:
