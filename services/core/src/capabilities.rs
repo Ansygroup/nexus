@@ -695,7 +695,7 @@ pub async fn reset_workspace(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h
 
 /// The cleanup policy in one endpoint: a workspace unused for `ttl_days` is deleted and its row removed.
 /// Nothing sweeps on a timer; the operator calls this, and every removal is audited.
-pub async fn sweep_workspaces(st: S, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+pub async fn sweep_workspaces(st: S, _m: Method, _uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
     auth::require_admin(&st, &h, "capabilities:write").await?;
     let b = if body.is_empty() { json!({}) } else { jbody(&body)? };
