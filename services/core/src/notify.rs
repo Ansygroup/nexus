@@ -10,6 +10,7 @@ use axum::body::Bytes;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
+use sqlx::Row;
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
@@ -65,11 +66,45 @@ impl Telegram {
     }
 }
 
-/// One short line per outcome: what ran, how it ended, and the id to look up. No input, no output, no
-/// secrets - the report is a pointer, not a copy of the data.
-pub fn execution_report(org: Uuid, capability_key: &str, status: &str, execution_id: Uuid) -> String {
-    let mark = if status == "succeeded" { "[ok]" } else { "[failed]" };
-    format!("{} execution {}\ncapability: {}\norg: {}\nexecution: {}", mark, status, capability_key, org, execution_id)
+/// One reportable event, recorded instead of sent: the digest is what reaches the owner.
+pub struct DigestItem { pub kind: String, pub subject_id: String, pub status: Option<String> }
+
+pub async fn record_event(pool: &sqlx::PgPool, org: Option<Uuid>, kind: &str, subject_id: &str, status: &str) {
+    if let Err(e) = sqlx::query("INSERT INTO report_events(org_id, kind, subject_id, status) VALUES ($1,$2,$3,$4)")
+        .bind(org).bind(kind).bind(subject_id).bind(status).execute(pool).await
+    {
+        // Recording must never fail the work it describes; it only loses one line of the digest.
+        eprintln!("report channel: could not record {} {}: {}", kind, subject_id, e);
+    }
+}
+
+/// The digest is one message for everything that happened, plus the things that still need a decision.
+/// Pure so the shape is unit-tested; the counts come from the rows, never from a guess.
+pub fn digest_text(items: &[DigestItem], pending_approvals: &[String]) -> String {
+    if items.is_empty() && pending_approvals.is_empty() {
+        return String::new();
+    }
+    let count = |k: &str| items.iter().filter(|i| i.kind == k).count();
+    let failed: Vec<&DigestItem> = items.iter().filter(|i| i.kind == "execution" && i.status.as_deref() != Some("succeeded")).collect();
+    let mut out = format!("nexus digest - {} event(s)", items.len());
+    out.push_str(&format!("\nexecutions: {} ({} ok, {} not ok)", count("execution"),
+        items.iter().filter(|i| i.kind == "execution" && i.status.as_deref() == Some("succeeded")).count(), failed.len()));
+    for k in ["approval", "task", "dispute"] {
+        let n = count(k);
+        if n > 0 {
+            out.push_str(&format!("\n{}: {}", k, n));
+        }
+    }
+    for f in failed.iter().take(5) {
+        out.push_str(&format!("\nnot ok: {}", f.subject_id));
+    }
+    if !pending_approvals.is_empty() {
+        out.push_str(&format!("\nwaiting for a decision ({}):", pending_approvals.len()));
+        for a in pending_approvals.iter().take(10) {
+            out.push_str(&format!("\n - {}", a));
+        }
+    }
+    out
 }
 
 /// A pending approval is the one event that needs a human, so it is the one the owner must not miss.
@@ -84,17 +119,6 @@ pub fn report_approval(org: Option<Uuid>, kind: &str, approval_id: Uuid) {
     std::thread::spawn(move || {
         if let Err(e) = cfg.send(&text) {
             eprintln!("report channel: approval {} not reported: {}", approval_id, e);
-        }
-    });
-}
-
-/// Fire and forget on a worker thread: reporting never slows down or fails the work it reports on.
-pub fn report_execution(org: Uuid, capability_key: &str, status: &str, execution_id: Uuid) {
-    let Some(cfg) = Telegram::from_env() else { return };
-    let text = execution_report(org, capability_key, status, execution_id);
-    std::thread::spawn(move || {
-        if let Err(e) = cfg.send(&text) {
-            eprintln!("report channel: execution {} not reported: {}", execution_id, e);
         }
     });
 }
@@ -134,6 +158,41 @@ pub async fn test_channel(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Respons
     }
 }
 
+/// POST /v1/sandbox/notifications/digest - one message for everything recorded since the last digest.
+/// The caller is whoever owns the schedule (a cron, or the owner by hand); the core has no timer.
+pub async fn digest(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_admin(&st, &h, "capabilities:write").await?;
+    let cfg = Telegram::from_env().ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "TELEGRAM_NOT_CONFIGURED",
+        "the report channel is off: set NEXUS_TELEGRAM_BOT_TOKEN and NEXUS_TELEGRAM_CHAT_ID"))?;
+    let limit: i64 = if body.is_empty() { 500 } else {
+        let v: Value = serde_json::from_slice(&body).map_err(|_| ApiError::bad("BAD_FIELD", "body must be JSON"))?;
+        v["limit"].as_i64().filter(|n| (1..=2000).contains(n)).unwrap_or(500)
+    };
+    let rows = sqlx::query("SELECT id, kind, subject_id, status FROM report_events WHERE notified_at IS NULL ORDER BY id LIMIT $1")
+        .bind(limit).fetch_all(&st.pool).await?;
+    let items: Vec<DigestItem> = rows.iter().map(|r| DigestItem {
+        kind: r.get::<String, _>("kind"), subject_id: r.get::<String, _>("subject_id"), status: r.get::<Option<String>, _>("status"),
+    }).collect();
+    let pending: Vec<String> = sqlx::query("SELECT action_kind || ' ' || id::text AS label FROM approvals WHERE status='pending' ORDER BY created_at LIMIT 20")
+        .fetch_all(&st.pool).await?
+        .iter().map(|r| r.get::<String, _>("label")).collect();
+    let text = digest_text(&items, &pending);
+    if text.is_empty() {
+        return Ok(reply(StatusCode::OK, json!({"events": 0, "sent": false, "reason": "nothing to report"})));
+    }
+    let ids: Vec<i64> = rows.iter().map(|r| r.get::<i64, _>("id")).collect();
+    let for_send = text.clone();
+    let sent = tokio::task::spawn_blocking(move || cfg.send(&for_send)).await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "TELEGRAM_JOIN", format!("report thread: {}", e)))?;
+    let sent = sent.map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "TELEGRAM_SEND_FAILED", e))?;
+    // Only a delivered digest marks its events as reported.
+    if !ids.is_empty() {
+        sqlx::query("UPDATE report_events SET notified_at=now() WHERE id = ANY($1)").bind(&ids).execute(&st.pool).await?;
+    }
+    Ok(reply(StatusCode::OK, json!({"events": ids.len(), "sent": true, "text": text, "channel_response": sent})))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,11 +219,34 @@ mod tests {
     }
 
     #[test]
-    fn adr045_the_report_is_a_pointer_not_a_copy() {
-        let t = execution_report(Uuid::from_u128(5), "text.container_wc", "succeeded", Uuid::from_u128(9));
-        assert!(t.starts_with("[ok] execution succeeded"));
-        assert!(t.contains("text.container_wc"));
-        assert!(!t.contains("input"));
+    fn adr045_a_digest_is_one_message_with_the_counts() {
+        let items = vec![
+            DigestItem { kind: "execution".into(), subject_id: "e1".into(), status: Some("succeeded".into()) },
+            DigestItem { kind: "execution".into(), subject_id: "e2".into(), status: Some("failed".into()) },
+            DigestItem { kind: "approval".into(), subject_id: "a1".into(), status: None },
+        ];
+        let t = digest_text(&items, &["runtime.isolated_adapter_approve 4a".to_string()]);
+        assert!(t.starts_with("nexus digest - 3 event(s)"));
+        assert!(t.contains("executions: 2 (1 ok, 1 not ok)"));
+        assert!(t.contains("approval: 1"));
+        assert!(t.contains("not ok: e2"));
+        assert!(t.contains("waiting for a decision (1)"));
+        assert!(!t.contains("dispute: 0"));
+    }
+
+    #[test]
+    fn adr045_an_empty_digest_sends_nothing() {
+        assert_eq!(digest_text(&[], &[]), "");
+    }
+
+    #[test]
+    fn adr045_an_approval_report_says_what_is_waiting() {
+        let t = approval_report(Some(Uuid::from_u128(3)), "runtime.isolated_adapter_approve", Uuid::from_u128(11));
+        assert!(t.starts_with("[action needed] approval waiting"));
+        assert!(t.contains("runtime.isolated_adapter_approve"));
+        assert!(t.contains(&Uuid::from_u128(11).to_string()));
+        let anon = approval_report(None, "registry.source_repinn", Uuid::from_u128(12));
+        assert!(anon.contains("org: -"));
     }
 
     /// Read one whole HTTP request: headers, then exactly Content-Length bytes of body. A single read() is
@@ -202,16 +284,6 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&buf).to_string()
-    }
-
-    #[test]
-    fn adr045_an_approval_report_says_what_is_waiting() {
-        let t = approval_report(Some(Uuid::from_u128(3)), "runtime.isolated_adapter_approve", Uuid::from_u128(11));
-        assert!(t.starts_with("[action needed] approval waiting"));
-        assert!(t.contains("runtime.isolated_adapter_approve"));
-        assert!(t.contains(&Uuid::from_u128(11).to_string()));
-        let anon = approval_report(None, "registry.source_repinn", Uuid::from_u128(12));
-        assert!(anon.contains("org: -"));
     }
 
     /// The real send path against a stand-in receiver on loopback: a genuine HTTP request, parsed back.

@@ -39,7 +39,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 16] = [
+const MIGRATIONS: [(&str, &str); 17] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -62,6 +62,7 @@ const MIGRATIONS: [(&str, &str); 16] = [
     // ADR-041: several admin tokens (name / sha256 / scopes / expiry / revoke) instead of one static root token.
     ("0015_admin_tokens", include_str!("../migrations/0015_admin_tokens.sql")),
     ("0016_project_workspaces", include_str!("../migrations/0016_project_workspaces.sql")),
+    ("0017_report_events", include_str!("../migrations/0017_report_events.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -293,6 +294,7 @@ async fn main() {
         // ADR-045: the report channel (Telegram). Off unless configured; the status route never shows the token.
         .route("/v1/sandbox/notifications/status", get(n::status))
         .route("/v1/sandbox/notifications/test", post(n::test_channel))
+        .route("/v1/sandbox/notifications/digest", post(n::digest))
         .route("/v1/capabilities/{capability_id}/executions", post(c::create_execution))
         .route("/v1/executions/{execution_id}", get(c::get_execution))
         .route("/v1/executions/{execution_id}/cancel", post(c::cancel_execution))
