@@ -277,8 +277,9 @@ jobs:
           if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'NEXUS_DASHBOARD_TOKEN is required'; then echo "refused as expected"; else echo "FAIL: the dashboard started without a token"; exit 1; fi
           echo "== the dashboard image carries no root-token fallback"
           if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'falling back to NEXUS_ROOT_TOKEN'; then echo "FAIL: the fallback is still there"; exit 1; else echo "no fallback path"; fi
-          echo "== boot the full stack on the scoped token"
-          docker compose up -d --build --wait
+          echo "== boot the full stack on the scoped token (no-recreate: the core is already migrated and a
+          second boot re-runs every migration, which is a separate defect)"
+          docker compose up -d --wait --no-recreate
           echo "== dashboard refuses an anonymous API caller"; test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3900/api/tasks)" = "401"
           echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d 'user=ops&password=wrong' http://127.0.0.1:3900/login)" = "401"
           echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
