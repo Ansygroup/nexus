@@ -4,13 +4,11 @@ The whole stack is three containers: Postgres, the Rust core, and the ops dashbo
 All money is `NXC_SANDBOX` test credit. Real payments are hard-locked OFF in the core
 binary (gate G-LEGAL); there is no configuration that turns them on.
 
-## One command
+## Bring it up
 
-```
-NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
-DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
-DASH_SESSION_SECRET=$(openssl rand -hex 32) docker compose up --build
-```
+There is no single command any more: ADR-041 step 3 removed the root token, so the first admin token is
+minted before the core and dashboard start. The exact steps are the usage header of `docker-compose.yml`
+(db up, `mint-admin-token`, core up, mint the dashboard and jobs tokens, then `docker compose up -d --build --wait`).
 
 - core API: http://127.0.0.1:18080 (health: `/v1/health`)
 - dashboard: http://127.0.0.1:3900
@@ -72,7 +70,7 @@ refuses to mint while a live admin token exists unless `--force` is passed.
 - ADR-040: the dashboard answers nothing without a signed session cookie. Only `/login` and `/logout` are open, and ten failed logins from one address in five minutes are refused.
 - Known limit of that session: the cookie is signed, not stored server-side, so `/logout` clears it in the browser but a copy taken before logout stays valid until it expires (`DASH_SESSION_TTL_S`, 12h by default). Server-side revocation arrives with the multi-admin-token work, where a session becomes a row that can be deleted.
 - Both published ports bind to 127.0.0.1. To expose the stack beyond localhost, put a
-  TLS-terminating proxy in front and re-issue `NEXUS_ROOT_TOKEN`; the token is the only
-  admin credential.
+  TLS-terminating proxy in front. There is no root token (ADR-041 step 3): mint scoped admin tokens
+  with `mint-admin-token` and `POST /v1/admin/tokens`, and revoke them when done.
 - The SDK (`sdk/js`) speaks to any reachable core: `new NexusClient(baseUrl, { rootToken })`.
 - Data persists in the `nexus-db` volume. `docker compose down -v` wipes everything.
