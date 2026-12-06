@@ -19,6 +19,7 @@ mod github;
 mod github_registry;
 mod manifest;
 mod migrations; // ADR-042: the migration ledger
+mod mint; // ADR-041 step 3: the local admin-token bootstrap
 mod payments;
 mod registry;
 mod runtime;
@@ -105,7 +106,18 @@ async fn main() {
     let pay_cfg = payments::load_config(&cfg_text, &cfg_src, std::env::var("NEXUS_REAL_PAYMENTS").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("REAL_PAYMENTS_LOCKED: {}", e); std::process::exit(3) });
     let url = std::env::var("NEXUS_DB_URL").expect("NEXUS_DB_URL");
-    let root = std::env::var("NEXUS_ROOT_TOKEN").expect("NEXUS_ROOT_TOKEN (local dev only)");
+    // ADR-041 step 3: `nexus-core mint-admin-token ...` is the local bootstrap that replaces the root
+    // token. It is a subcommand, not a route: nothing in the HTTP surface can reach it.
+    if std::env::args().nth(1).as_deref() == Some("mint-admin-token") {
+        let code = mint::mint_admin_token(&url, std::env::args().skip(2).collect()).await;
+        std::process::exit(code);
+    }
+    // ADR-041 step 3: the root token is local-dev only and optional. Setting it without the explicit
+    // allow flag is a startup error, not a silent fallback.
+    let root = std::env::var("NEXUS_ROOT_TOKEN").ok();
+    if root.is_some() && env("NEXUS_ALLOW_ROOT_TOKEN", "0") != "1" {
+        panic!("NEXUS_ROOT_TOKEN is set but NEXUS_ALLOW_ROOT_TOKEN is not 1: the root token is local-dev only (ADR-041 step 3). Bootstrap with `nexus-core mint-admin-token` and unset NEXUS_ROOT_TOKEN.");
+    }
     let bind = env("NEXUS_BIND", "127.0.0.1:8080");
     // Loopback-only by default (dev-grade auth). A container may bind 0.0.0.0 ONLY with an explicit
     // opt-in, and the compose file still publishes the port on the host's 127.0.0.1.
@@ -167,7 +179,7 @@ async fn main() {
     let auth::ReceiptKey { key: nexus_key, kid: nexus_kid, .. } = receipt;
     let st = Arc::new(auth::AppState {
         pool,
-        root_token_sha: canon::sha256_hex(root.as_bytes()),
+        root_token_sha: root.as_deref().map(|r| canon::sha256_hex(r.as_bytes())),
         nexus_key,
         nexus_kid,
         fee_bps: 500, // placeholder flat 5% in sandbox credits (owner decision 2026-11-30, hypothesis)

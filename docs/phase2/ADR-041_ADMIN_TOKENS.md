@@ -58,16 +58,23 @@ it, and removing it in the same change would mean rewriting all of them at once.
    root token still passes), and the audit row records `human` for the root token and `system` for a
    minted one. The other `sim/*` suites still read `NEXUS_ROOT_TOKEN` and move next.
 3. Make `NEXUS_ROOT_TOKEN` optional, and refuse to start with it set unless `NEXUS_ALLOW_ROOT_TOKEN` is
-   explicitly on (local dev only). **Open.**
+   explicitly on (local dev only). **Done 2026-12-06.** `root_token_sha` is `Option<String>` and `is_root`
+   is false without it; the core panics at startup if the root token is set without the allow flag. The
+   first admin token in a deployment comes from `nexus-core mint-admin-token`, a subcommand with no HTTP
+   route that writes to `admin_tokens` over `NEXUS_DB_URL`, applies the migration ledger first, prints the
+   value once, and refuses to mint while a live admin token exists unless `--force` (which is logged and
+   recorded in `created_by`). The job surface takes `NEXUS_CORE_TOKEN` (minted: `registry:write`, `read`,
+   `capabilities:write`) plus its own `NEXUS_JOBS_TOKEN`, and compose no longer passes a root token to any
+   service.
 4. Remove the fallback entirely, leaving only `admin_tokens`. **Done 2026-12-06.** The dashboard reads
    `NEXUS_DASHBOARD_TOKEN` and nothing else; without it the process exits with an error, the compose
    service no longer receives `NEXUS_ROOT_TOKEN`, and the `docker-deploy` job proves both: the image
    refuses to start without the token, it contains no fallback line, the dashboard container has no
    root token in its environment, and the full stack boots and serves on the minted `read` token.
 
-Steps 1, 2 (e2e + SDK) and 4 are done. Step 3 is open: the core still accepts `NEXUS_ROOT_TOKEN` and
-compose still requires it for the core and job surface, so the root credential exists in a deployment
-even though the dashboard no longer holds it.
+All four steps are done. A deployment holds no root credential: the core has none, and the dashboard, the
+job surface and CI each hold a minted token with the scopes they need. The only way to create the first one
+is a local subcommand that already requires the database credential.
 
 ## Consequences
 

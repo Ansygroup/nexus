@@ -36,7 +36,7 @@ const words = await register('word_tools.json', 'word-tools', '4f2c9a1e0b7d3c5a8
 check('word fixture registered', words.status === 201 && (words.json?.capabilities?.length ?? 0) >= 3, j(words));
 
 const server = spawn(process.execPath, [new URL('../../gateway/server.mjs', import.meta.url).pathname], {
-  env: { ...process.env, NEXUS_BASE: BASE, NEXUS_JOBS_PORT: String(PORT), NEXUS_JOBS_TOKEN: TOKEN, NEXUS_JOBS_ORG_TOKEN: orgToken },
+  env: { ...process.env, NEXUS_BASE: BASE, NEXUS_JOBS_PORT: String(PORT), NEXUS_JOBS_TOKEN: TOKEN, NEXUS_CORE_TOKEN: process.env.NEXUS_ROOT_TOKEN, NEXUS_JOBS_ORG_TOKEN: orgToken },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';

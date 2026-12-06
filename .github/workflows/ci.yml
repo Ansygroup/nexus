@@ -66,6 +66,7 @@ jobs:
           set +e
           set -uo pipefail
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export NEXUS_ALLOW_ROOT_TOKEN=1   # ADR-041 step 3: the suites still use the dev root token
           # ADR-039: a persistent receipt key, random per run. Without it the core signs with an ephemeral key
           # that is deliberately kept out of the chain (K-5), and K-0 would have no published chain to check.
           export NEXUS_RECEIPT_KEY="$(head -c 32 /dev/urandom | base64 -w0)"
@@ -253,22 +254,33 @@ jobs:
       - uses: actions/checkout@v4
       - name: boot the compose stack and verify
         run: |
-          export NEXUS_ROOT_TOKEN="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           export NEXUS_DB_PASSWORD="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          export NEXUS_JOBS_TOKEN="ci-jobs-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           export DASH_USER=ops
           export DASH_PASSWORD="ci-dash-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           export DASH_PASSWORD_SHA256="$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d' ' -f1)"
           export DASH_SESSION_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           trap 'docker compose logs; docker compose down -v' EXIT
-          echo "== ADR-041 step 4: core and job surface first, because the dashboard needs a minted token to start"
-          docker compose up -d --build --wait db core jobs
+          echo "== ADR-041 step 3: the stack has no root token; bootstrap the first admin token with the CLI"
+          docker compose up -d --build --wait db
+          ADMIN_TOKEN=$(docker compose run --rm -T --no-deps core mint-admin-token --name ci-bootstrap \
+            --scopes tokens:admin,read,registry:write,settlement:write,approvals:decide,capabilities:write --days 1 | tail -1)
+          case "$ADMIN_TOKEN" in nxs_admin_*) echo "bootstrap token minted (value not printed)";; *) echo "FAIL: no bootstrap token"; exit 1;; esac
+          echo "== a second mint is refused without --force"
+          if docker compose run --rm -T --no-deps core mint-admin-token --name ci-second --scopes read 2>&1 | grep -q 'refusing to mint'; then echo "refused as expected"; else echo "FAIL: a second mint was allowed"; exit 1; fi
+          echo "== core up on the bootstrapped token"
+          docker compose up -d --build --wait core
           echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health
-          echo; echo "== ADR-041 step 4: mint a read-scoped token for the dashboard"
-          DASH_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $NEXUS_ROOT_TOKEN" -H 'content-type: application/json' \
+          echo; echo "== mint the dashboard read token and the job surface's core token"
+          DASH_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -d '{"name":"ci-dashboard-read","scopes":["read"],"expires_in_days":1}' \
             http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           test -n "$DASH_TOKEN"
           export NEXUS_DASHBOARD_TOKEN="$DASH_TOKEN"
+          export NEXUS_CORE_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+            -d '{"name":"ci-jobs-core","scopes":["registry:write","read","capabilities:write"],"expires_in_days":1}' \
+            http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          test -n "$NEXUS_CORE_TOKEN"
           echo "== the scoped token is refused on a write route (403, not 401)"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $DASH_TOKEN" \
             -H 'content-type: application/json' -d '{"name":"ci-scope-check"}' http://127.0.0.1:18080/v1/sandbox/orgs)" = "403"
