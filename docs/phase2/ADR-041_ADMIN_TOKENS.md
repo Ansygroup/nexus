@@ -50,10 +50,16 @@ it, and removing it in the same change would mean rewriting all of them at once.
    recreates the dashboard on it, and checks the task list still answers.
 2. Switch the CI suites and the SDK examples to minted tokens.
 3. Make `NEXUS_ROOT_TOKEN` optional, and refuse to start with it set unless `NEXUS_ALLOW_ROOT_TOKEN` is
-   explicitly on (local dev only).
-4. Remove the fallback entirely, leaving only `admin_tokens`.
+   explicitly on (local dev only). **Open.**
+4. Remove the fallback entirely, leaving only `admin_tokens`. **Done 2026-12-06.** The dashboard reads
+   `NEXUS_DASHBOARD_TOKEN` and nothing else; without it the process exits with an error, the compose
+   service no longer receives `NEXUS_ROOT_TOKEN`, and the `docker-deploy` job proves both: the image
+   refuses to start without the token, it contains no fallback line, the dashboard container has no
+   root token in its environment, and the full stack boots and serves on the minted `read` token.
 
-Until step 4, a public deployment is not safe on the strength of this ADR alone.
+Steps 1, 2 (e2e + SDK) and 4 are done. Step 3 is open: the core still accepts `NEXUS_ROOT_TOKEN` and
+compose still requires it for the core and job surface, so the root credential exists in a deployment
+even though the dashboard no longer holds it.
 
 ## Consequences
 

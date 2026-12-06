@@ -1,9 +1,15 @@
 # NEXUS sandbox stack: Postgres + core + ops dashboard. Sandbox credits only;
 # real payments are hard-locked OFF server-side (gate G-LEGAL).
-# Usage (every secret is required; there is no default for any of them):
-#   NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
-#   DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
-#   DASH_SESSION_SECRET=$(openssl rand -hex 32) docker compose up --build
+# Usage (every secret is required; there is no default for any of them). The dashboard needs a minted
+# read-scoped token (ADR-041 step 4), so the stack starts in two steps:
+#   export NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
+#     DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
+#     DASH_SESSION_SECRET=$(openssl rand -hex 32)
+#   docker compose up -d --build --wait db core jobs
+#   export NEXUS_DASHBOARD_TOKEN=$(curl -s -X POST -H "authorization: Bearer $NEXUS_ROOT_TOKEN" \
+#     -H 'content-type: application/json' -d '{"name":"dashboard-read","scopes":["read"],"expires_in_days":90}' \
+#     http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+#   docker compose up -d --build --wait
 services:
   db:
     image: postgres:16-alpine
@@ -67,10 +73,9 @@ services:
       NEXUS_JOBS_BASE: http://jobs:18090
       NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       DASH_BIND: "0.0.0.0"
-      # ADR-041 step 1: a minted read-scoped admin token. Optional so an existing stack keeps
-      # starting on the root-token fallback; step 4 makes this the only option.
-      NEXUS_DASHBOARD_TOKEN: ${NEXUS_DASHBOARD_TOKEN:-}
-      NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      # ADR-041 step 4: a minted read-scoped admin token, required. The dashboard no longer gets the
+      # root token and refuses to start without this one.
+      NEXUS_DASHBOARD_TOKEN: ${NEXUS_DASHBOARD_TOKEN:?set NEXUS_DASHBOARD_TOKEN first (POST /v1/admin/tokens with scopes ["read"])}
       DASH_USER: ${DASH_USER:-ops}
       DASH_PASSWORD_SHA256: ${DASH_PASSWORD_SHA256:?set DASH_PASSWORD_SHA256 first}
       DASH_SESSION_SECRET: ${DASH_SESSION_SECRET:?set DASH_SESSION_SECRET first}
