@@ -338,9 +338,13 @@ jobs:
         run: |
           trap 'docker compose logs --tail 80; docker compose down -v' EXIT
           ( while true; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' >> /tmp/stats.txt; free -m | sed -n 2p >> /tmp/free.txt; sleep 2; done ) &
-          /usr/bin/time -v scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API|Elapsed' 
+          U0=$(date +%s.%N)
+          scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API'
+          echo "up.sh seconds (cold build): $(python3 -c "import time;print(round(time.time()-$U0,1))")"
           echo "== first task"
+          T0=$(date +%s.%N)
           scripts/first-task.sh | tail -15
+          echo "first-task seconds: $(python3 -c "import time;print(round(time.time()-$T0,1))")"
           echo "== the settled task shows on the dashboard"
           set -a; . ./.nexus.env; set +a
           curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
