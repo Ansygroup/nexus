@@ -1,0 +1,64 @@
+name: scout-boot-check
+# The scout workflow has no PR trigger, so a change that stops the core from booting used to surface only
+# on the next scheduled run - which is exactly how ADR-041 step 3 broke the 2026-12-06 run and nobody saw
+# it. This boots the core the same way the scout does and proves the minted token works. It does no GitHub
+# search and dispatches nothing.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/scout.yml'
+      - '.github/workflows/scout-boot-check.yml'
+      - 'services/core/sim/scout.mjs'
+      - 'services/core/src/**'
+      - 'services/core/migrations/**'
+permissions:
+  contents: read
+concurrency:
+  group: scout-boot-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: nexus
+          POSTGRES_PASSWORD: nexus
+          POSTGRES_DB: nexus
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nexus" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    env:
+      NEXUS_DB_URL: postgres://nexus:nexus@127.0.0.1:5432/nexus
+      NEXUS_BIND: 127.0.0.1:18080
+      NEXUS_APPLY_MIGRATIONS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core
+      - name: build the core (live-github, same features as scout)
+        run: cargo build --locked --features live-github
+      - name: boot with a minted admin token and no root token
+        run: |
+          set -euo pipefail
+          ADMIN_TOKEN="$(./target/debug/nexus-core mint-admin-token --name boot-check 2>/dev/null | tail -1)"
+          case "$ADMIN_TOKEN" in nxs_admin_*) echo "bootstrap admin token minted (value not printed)";; *) echo "FAIL: mint-admin-token printed no token"; exit 1;; esac
+          ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 &
+          for i in $(seq 1 100); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && break; sleep 0.3; done
+          if ! curl -sf http://127.0.0.1:18080/v1/health | grep -q '"status":"ok"'; then echo "FAIL: the core did not come up"; tail -30 /tmp/nexus-core.log; exit 1; fi
+          code_admin="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $ADMIN_TOKEN" http://127.0.0.1:18080/v1/admin/tokens)"
+          code_anon="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/v1/admin/tokens)"
+          echo "admin route with the minted token: $code_admin, anonymous: $code_anon"
+          test "$code_admin" = "200" || { echo "FAIL: the minted token was refused"; exit 1; }
+          test "$code_anon" = "401" || { echo "FAIL: the admin route answered an anonymous caller"; exit 1; }
+          if grep -q 'NEXUS_ROOT_TOKEN is set' /tmp/nexus-core.log; then echo "FAIL: the core complained about a root token"; exit 1; fi
+          echo "PASS: the core boots on a minted admin token"

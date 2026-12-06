@@ -2,7 +2,8 @@
 // Searches public repos for a topic, keeps only commercially safe licenses (no GPL/AGPL/SSPL/unknown),
 // registers the top candidates (metadata + pinned SHA), dispatches the static analyzer for each,
 // and prints a short list of draft agent cards. The target's code is never installed, built or run.
-// Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, GITHUB_TOKEN. Args: <topic> [limit]
+// Env: NEXUS_BASE, NEXUS_SCOUT_TOKEN (a minted admin token; NEXUS_ROOT_TOKEN is only a local fallback),
+// GITHUB_TOKEN. Args: <topic> [limit]
 import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const ALLOWED = new Set(['mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause', 'isc', 'mpl-2.0', 'unlicense', '0bsd']);
@@ -11,7 +12,7 @@ if (!topic) { console.error('usage: node scout.mjs <topic> [limit]'); process.ex
 const LIMIT = Math.min(Math.max(parseInt(limitArg || '3', 10) || 3, 1), 5);
 const GH = process.env.GITHUB_TOKEN;
 if (!GH) { console.error('GITHUB_TOKEN required (search + analysis dispatch)'); process.exit(2); }
-const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_ROOT_TOKEN);
+const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_SCOUT_TOKEN || process.env.NEXUS_ROOT_TOKEN);
 // ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
 await mintSuiteTokens(nx, 'scout');
 
