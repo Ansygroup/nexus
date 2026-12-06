@@ -517,8 +517,14 @@ pub async fn verify(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
 /// Requester cancel (or sandbox-root admin refund, E2E-9). Escrow, if any, goes back to the requester.
 pub async fn cancel(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
-    let admin = auth::is_root(&st, &h);
-    let (org, actor) = if admin { (auth::NEXUS_ORG, "admin:sandbox-root".to_string()) } else {
+    // ADR-041: cancelling someone else's task is an admin action that refunds escrow, so it takes the
+    // `settlement:write` scope. The env root token still passes (it carries every scope); a minted admin
+    // token can now do this too, which is what lets the suites run without the root token.
+    let root = auth::is_root(&st, &h);
+    let admin = root || auth::require_admin(&st, &h, "settlement:write").await.is_ok();
+    let (org, actor) = if admin {
+        (auth::NEXUS_ORG, if root { "admin:sandbox-root".to_string() } else { "admin:scoped-token".to_string() })
+    } else {
         let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
         st.rate(ctx.agent_id, "write")?;
         (ctx.org_id, format!("agent:{}", ctx.agent_id))
@@ -533,7 +539,8 @@ pub async fn cancel(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderM
         let mut v = db::transition(&mut tx, id, "CANCELLED", &actor).await?;
         let refund = refund_escrow(&mut tx, id).await?;
         if refund.is_some() { v = db::transition(&mut tx, id, "REFUNDED", &actor).await?; }
-        db::audit(&mut tx, Some(t.requester_org), if admin { "human" } else { "agent" }, &actor, "task.cancel", &id.to_string(), json!({"refund_txn": refund})).await?;
+        let actor_type = if root { "human" } else if admin { "system" } else { "agent" };
+        db::audit(&mut tx, Some(t.requester_org), actor_type, &actor, "task.cancel", &id.to_string(), json!({"refund_txn": refund})).await?;
         (StatusCode::OK, json!({"task_id": id, "state": if refund.is_some() { "REFUNDED" } else { "CANCELLED" }, "state_version": v, "refund_transaction_id": refund}))
     })
 }
