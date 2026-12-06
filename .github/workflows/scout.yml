@@ -3,6 +3,7 @@ name: scout
 # it searches one rotating topic, keeps only commercially safe licenses (GPL/AGPL/SSPL/unknown are
 # excluded), registers the top candidates (metadata + pinned SHA only) and runs the static analyzer.
 # ANALYSIS ONLY: nothing is installed, built or run; execution needs owner approval per project.
+# The core boots with a minted admin token, never a root token (ADR-041 step 3).
 # `inputs` exists only for workflow_dispatch; a run-name that reads it is invalid for schedule events.
 # github.event.inputs is empty on a schedule, so this stays valid for every trigger.
 run-name: scout ${{ github.event.inputs.topic || github.event_name }}
@@ -77,13 +78,18 @@ jobs:
           echo "limit=${{ inputs.limit || '3' }}" >> "$GITHUB_OUTPUT"
       - name: build the core (live-github for public-repo metadata reads)
         run: cargo build --locked --features live-github
-      - name: start the sandbox core (live metadata + analysis dispatch; throwaway root token)
+      - name: start the sandbox core (live metadata + analysis dispatch; minted admin token)
         env:
           NEXUS_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
+          # ADR-041 step 3: a run has no root token, and the core refuses to boot with one. mint-admin-token
+          # applies the migrations itself and prints one bootstrap token; scout.mjs then mints its own scoped
+          # tokens from it (ADR-041 step 2). This step used to export NEXUS_ROOT_TOKEN, which the core now
+          # refuses - that is what failed the 2026-12-06 scheduled run.
+          ADMIN_TOKEN="$(./target/debug/nexus-core mint-admin-token --name scout-ci 2>/dev/null | tail -1)"
+          case "$ADMIN_TOKEN" in nxs_admin_*) echo "bootstrap admin token minted (value not printed)";; *) echo "FAIL: mint-admin-token printed no token"; tail -20 /tmp/nexus-core.log 2>/dev/null || true; exit 1;; esac
+          echo "NEXUS_SCOUT_TOKEN=$ADMIN_TOKEN" >> "$GITHUB_ENV"
           NEXUS_GITHUB_MODE=live NEXUS_ACTIONS_DISPATCH=1 \
           NEXUS_ACTIONS_REPO=Ansygroup/nexus NEXUS_ACTIONS_WORKFLOW=analysis-dispatch.yml NEXUS_ACTIONS_REF=main \
             ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 &
