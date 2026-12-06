@@ -74,6 +74,52 @@ try:
 except runner.PolicyError: okr = True
 log.append(f"{'PASS' if okr else 'FAIL'} org_A_cannot_mount_org_B_dir")
 if not okr: fails.append("org_A_cannot_mount_org_B_dir")
+# ADR-044: the persistent per-project workspace, proved with real containers.
+PA, PB, P2 = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000b1", "00000000-0000-0000-0000-0000000000a2"
+WROOT = pathlib.Path(tempfile.mkdtemp(prefix="nexus-ws-")); os.environ["NEXUS_SANDBOX_WORKSPACES"] = str(WROOT)
+def ws_dir(org, proj, mode=0o777):
+    w = WROOT / org / proj; w.mkdir(parents=True, exist_ok=True)
+    os.chmod(WROOT / org, 0o755); os.chmod(w, mode); return w
+WA, WB, W2 = ws_dir(OA, PA), ws_dir(OB, PB), ws_dir(OA, P2)
+def ws_run(code, w, proj, org, quota=None):
+    od = os.path.join(STG, org); os.makedirs(od, exist_ok=True); os.chmod(od, 0o755)
+    d = tempfile.mkdtemp(dir=od); pathlib.Path(d, "t.py").write_text(code)
+    os.chmod(d, 0o755); os.chmod(pathlib.Path(d, "t.py"), 0o644)
+    cmd, name, t = runner.build_command(image, d, ["python3", "t.py"], org=org, workspace=str(w), project=proj)
+    out = runner._run_capped(cmd, t + 25, workspace=str(w), max_mb=quota)
+    subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+    return out
+def note(name, ok, detail=""):
+    log.append(("PASS " if ok else "FAIL ") + name + " " + detail)
+    if not ok: fails.append(name)
+o1 = ws_run("open('/workspace/keep.txt','w').write('KEEP-A');print('WROTE')", WA, PA, OA)
+note("workspace_write", o1.get("exit") == 0 and "WROTE" in o1.get("stdout", ""), "exit=%s out=%r" % (o1.get("exit"), o1.get("stdout", "").strip()[-60:]))
+o2 = ws_run("import os;p='/workspace/keep.txt';print('PERSISTED' if os.path.exists(p) and open(p).read()=='KEEP-A' else 'LOST')", WA, PA, OA)
+note("workspace_survives_a_new_container", o2.get("exit") == 0 and "PERSISTED" in o2.get("stdout", ""), "exit=%s out=%r" % (o2.get("exit"), o2.get("stdout", "").strip()[-60:]))
+pathlib.Path(WB, "secret.txt").write_text("SECRET-OF-PROJECT-B"); os.chmod(pathlib.Path(WB, "secret.txt"), 0o644)
+scan = ("import os\n"
+        "found=[]\n"
+        "for r,ds,fs in os.walk('/'):\n"
+        "    if r.startswith(('/proc','/sys','/dev')):\n"
+        "        ds[:]=[]; continue\n"
+        "    for x in fs:\n"
+        "        try:\n"
+        "            t=open(os.path.join(r,x),errors='ignore').read(4096)\n"
+        "        except Exception: continue\n"
+        "        if 'SECRET-OF-PROJECT-'+'B' in t: found.append(os.path.join(r,x))\n"
+        "print('LEAK',found) if found else print('CLEAN-A', open('/workspace/keep.txt').read())\n")
+o3 = ws_run(scan, WA, PA, OA)
+note("project_A_cannot_read_project_B_workspace", o3.get("exit") == 0 and "LEAK" not in o3.get("stdout", "") and "CLEAN-A KEEP-A" in o3.get("stdout", ""), "exit=%s out=%r" % (o3.get("exit"), o3.get("stdout", "").strip()[-90:]))
+oq = ws_run("open('/workspace/big.bin','wb').write(b'x'*(8*1024*1024));import time;time.sleep(4);print('WROTE-BIG')", W2, P2, OA, quota=2)
+note("workspace_quota_kills_the_run", oq.get("workspace_quota_exceeded") is True, "exit=%s quota=%s" % (oq.get("exit"), oq.get("workspace_quota_exceeded")))
+note("quota_kill_leaves_the_data_on_disk", (W2 / "big.bin").exists(), "big.bin exists=%s" % (W2 / "big.bin").exists())
+od = os.path.join(STG, OB); os.makedirs(od, exist_ok=True); os.chmod(od, 0o755)
+d_b = tempfile.mkdtemp(dir=od); os.chmod(d_b, 0o755)
+try:
+    runner.build_command(image, d_b, ["python3", "t.py"], org=OB, workspace=str(WA), project=PA)
+    note("org_B_cannot_mount_org_A_workspace", False, "build_command accepted it")
+except runner.PolicyError:
+    note("org_B_cannot_mount_org_A_workspace", True)
 log.append("ALL NEGATIVE TESTS PASSED" if not fails else f"FAILED: {fails}")
 print("\n".join(log))
 logs = pathlib.Path(__file__).parent / "logs"; logs.mkdir(exist_ok=True)

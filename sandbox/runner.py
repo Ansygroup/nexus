@@ -3,10 +3,16 @@ Default is dry-run. Real execution is gated (see _check_gates)."""
 import os, re, sys, json, subprocess, uuid, pathlib
 
 HERE = pathlib.Path(__file__).resolve().parent
+UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 LIMITS = {"cpus": (0.5, 1.0), "memory_mb": (128, 512), "timeout_s": (10, 60)}
 MAX_OUT = 64 * 1024
 ALLOWLIST = HERE / "images.allowlist"   # lines: name@sha256:digest
 STAGING = pathlib.Path(os.environ.get("NEXUS_SANDBOX_STAGING", str(HERE / "staging"))).resolve()  # only dirs under here may be mounted
+
+
+def workspaces_root():
+    """ADR-044: the persistent per-project tree. Read per call so a test can point it elsewhere."""
+    return pathlib.Path(os.environ.get("NEXUS_SANDBOX_WORKSPACES", str(HERE / "workspaces"))).resolve()
 
 
 class PolicyError(Exception):
@@ -28,7 +34,8 @@ def allowed_images():
 
 
 def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb=None,
-                  timeout_s=None, name=None, extra_mounts=(), privileged=False, env=None, org=None):
+                  timeout_s=None, name=None, extra_mounts=(), privileged=False, env=None, org=None,
+                  workspace=None, project=None):
     if network != "none":
         raise PolicyError("network must be 'none' in this phase")
     if privileged or extra_mounts or env:
@@ -49,6 +56,36 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
             raise PolicyError("org must be a lowercase uuid")
         if real.parent != STAGING / org:
             raise PolicyError("code_dir must be STAGING/<org>/<execution> for this org")
+    # ADR-044: a project workspace is a separate tree from staging; the container gets it rw at /workspace.
+    # Only <workspaces>/<org>/<project> is ever accepted, and the two roots may never overlap.
+    ws = None
+    if workspace is not None:
+        if org is None:
+            raise PolicyError("a workspace needs an org")
+        if not isinstance(project, str) or not re.fullmatch(UUID_RE, project):
+            raise PolicyError("project must be a lowercase uuid")
+        wroot = workspaces_root()
+        if wroot == STAGING or wroot in STAGING.parents or STAGING in wroot.parents:
+            raise PolicyError("the workspace root and the staging root may not overlap")
+        wp = pathlib.Path(workspace)
+        if wp.is_symlink():
+            raise PolicyError("workspace must not be a symlink")
+        if not wp.is_dir():
+            raise PolicyError("workspace must be an existing directory")
+        wreal = wp.resolve()
+        if wreal != wp.absolute():
+            raise PolicyError("workspace path must not contain symlinks")
+        if wreal.parent != wroot / org:
+            raise PolicyError("workspace must be <workspaces>/<org>/<project> for this org")
+        if wreal.name != project:
+            raise PolicyError("workspace directory must be named after the project")
+        # The container runs as 65534:65534, so the host directory must be writable by "other" or every
+        # write inside /workspace fails. Refuse early with a clear reason instead of a confusing exit.
+        if not (wreal.stat().st_mode & 0o002):
+            raise PolicyError("workspace must be writable by the non-root container user (chmod 0777 the project dir)")
+        ws = str(wreal)
+    elif project is not None:
+        raise PolicyError("project given without a workspace")
     code_dir = str(real)
     if ":" in code_dir or "," in code_dir:
         raise PolicyError("bad code_dir")
@@ -60,15 +97,19 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
     if name is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
         raise PolicyError("container name must be 1-63 chars of [a-z0-9-], not starting with a dash")
     name = name or f"nexus-sbx-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--rm", "--name", name] + (["--label", f"nexus.org={org}"] if org else []) + [
+    labels = ["--label", f"nexus.org={org}"] if org else []
+    if ws:
+        labels += ["--label", f"nexus.project={project}"]
+    cmd = ["docker", "run", "--rm", "--name", name] + labels + [
            "--network", "none",
            "--cpus", str(cpus), "--memory", f"{mem}m", "--memory-swap", f"{mem}m",
            "--pids-limit", "64",
            "--read-only", "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
            "--user", "65534:65534", "--cap-drop", "ALL",
            "--security-opt", "no-new-privileges",
-           "-v", f"{code_dir}:/work:ro", "-w", "/work",
-           image, "timeout", "-s", "KILL", str(t)] + list(argv)
+           "-v", f"{code_dir}:/work:ro", "-w", "/work"] + \
+          (["-v", f"{ws}:/workspace:rw"] if ws else []) + \
+          [image, "timeout", "-s", "KILL", str(t)] + list(argv)
     return cmd, name, t
 
 
@@ -104,7 +145,19 @@ def _check_gates(commit_sha=None, require_approval="commit"):
         raise PolicyError("negative-test log older than runner.py; rerun it")
 
 
-def _run_capped(cmd, timeout):
+def dir_mb(path):
+    """Size of a tree in MiB, rounded up. Used by the workspace quota watchdog."""
+    total = 0
+    for root, _dirs, files in os.walk(path):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return (total + 1024 * 1024 - 1) // (1024 * 1024)
+
+
+def _run_capped(cmd, timeout, workspace=None, max_mb=None):
     """Run cmd, reading at most MAX_OUT bytes per stream WHILE it runs; kill the process when a stream exceeds the cap or time is up."""
     import threading, time
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -118,25 +171,32 @@ def _run_capped(cmd, timeout):
             if len(chunk) > room: over.set(); return
     ts = [threading.Thread(target=pump, args=(n, getattr(p, n)), daemon=True) for n in bufs]
     [t.start() for t in ts]
-    end = time.time() + timeout; timed_out = False
+    end = time.time() + timeout; timed_out = False; quota = False
+    next_q = time.time() + 1.0   # ADR-044: the quota is measured once a second, not on every tick
     while p.poll() is None:
-        if over.is_set() or time.time() > end:
+        now = time.time()
+        if workspace and max_mb and now >= next_q:
+            next_q = now + 1.0
+            if dir_mb(workspace) > max_mb:
+                quota = True; p.kill(); break
+        if over.is_set() or now > end:
             timed_out = not over.is_set(); p.kill(); break
         time.sleep(0.05)
     p.wait()
     [t.join(1) for t in ts]
     out = {"exit": p.returncode, "stdout": bytes(bufs["stdout"]).decode("utf8", "replace"), "stderr": bytes(bufs["stderr"]).decode("utf8", "replace")}
     if over.is_set(): out["output_truncated"] = True
-    if timed_out: out = {"exit": -9, "timeout": True}
+    if quota: out = {"exit": -9, "workspace_quota_exceeded": True, "workspace_max_mb": max_mb}
+    elif timed_out: out = {"exit": -9, "timeout": True}
     return out
 
 
-def run(image, code_dir, argv, dry_run=True, commit_sha=None, require_approval="commit", **kw):
+def run(image, code_dir, argv, dry_run=True, commit_sha=None, require_approval="commit", workspace_max_mb=None, **kw):
     cmd, name, t = build_command(image, code_dir, argv, **kw)
     if dry_run:
         return {"dry_run": True, "command": cmd}
     _check_gates(commit_sha, require_approval)
-    out = _run_capped(cmd, t + 5)
+    out = _run_capped(cmd, t + 5, workspace=kw.get("workspace"), max_mb=workspace_max_mb)
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     return out
 
@@ -147,11 +207,14 @@ if __name__ == "__main__":
     a.add_argument("image"); a.add_argument("code_dir"); a.add_argument("argv", nargs="+")
     a.add_argument("--execute", action="store_true", help="real run (still gated)"); a.add_argument("--commit-sha", help="exact commit of the code in code_dir; must be listed in sandbox/OWNER_APPROVED")
     a.add_argument("--require-approval", choices=["commit", "image"], default="commit", help="approval surface: exact commit sha (third-party code) or the digest-pinned allowlisted image (ADR-025 container runtime)")
+    a.add_argument("--workspace", default=None, help="ADR-044 persistent project workspace, mounted rw at /workspace; must be <workspaces>/<org>/<project>")
+    a.add_argument("--project", default=None, help="project uuid that owns --workspace")
+    a.add_argument("--workspace-max-mb", type=int, default=None, help="quota in MiB: the run is killed when the workspace grows past it")
     a.add_argument("--org", default=None, help="owning org uuid (ADR-043): code_dir must be STAGING/<org>/<execution>")
     a.add_argument("--timeout-s", type=int, default=None, help="wall clock seconds (policy clamps to <=60)")
     a.add_argument("--name", default=None, help="pin the docker container name ([a-z0-9-]; ADR-026: the core cancels a run by this name)")
     ns = a.parse_args()
     try:
-        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s, name=ns.name, org=ns.org), indent=2))
+        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s, name=ns.name, org=ns.org, workspace=ns.workspace, project=ns.project, workspace_max_mb=ns.workspace_max_mb), indent=2))
     except PolicyError as e:
         print(f"REFUSED: {e}", file=sys.stderr); sys.exit(2)

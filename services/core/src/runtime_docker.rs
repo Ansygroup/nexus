@@ -36,6 +36,9 @@ pub struct DockerRuntime {
     /// ADR-043: running jobs per org; one org cannot starve the host or the other orgs.
     org_running: Arc<Mutex<HashMap<Uuid, usize>>>,
     org_max: usize,
+    /// ADR-044: the persistent per-project tree (<workspaces>/<org>/<project>), never under staging.
+    workspaces: PathBuf,
+    workspace_quota_mb: u64,
 }
 
 /// Reserves one running slot for an org; released on drop, so every exit path frees it.
@@ -49,6 +52,29 @@ impl Drop for OrgSlot {
 }
 
 impl DockerRuntime {
+    /// ADR-044: <workspaces>/<org>/<project> - the only path a project's runs ever mount writable.
+    fn workspace_path(root: &std::path::Path, org: Uuid, project: Uuid) -> PathBuf {
+        root.join(org.to_string()).join(project.to_string())
+    }
+
+    /// Bytes used by a tree, for the quota check before a run starts.
+    fn dir_bytes(path: &std::path::Path) -> u64 {
+        let mut total = 0u64;
+        let mut stack = vec![path.to_path_buf()];
+        while let Some(p) = stack.pop() {
+            if let Ok(rd) = std::fs::read_dir(&p) {
+                for e in rd.flatten() {
+                    match e.file_type() {
+                        Ok(t) if t.is_dir() => stack.push(e.path()),
+                        Ok(_) => { if let Ok(m) = e.metadata() { total = total.saturating_add(m.len()); } }
+                        Err(_) => {}
+                    }
+                }
+            }
+        }
+        total
+    }
+
     fn reserve(&self, org: Uuid) -> RtResult<OrgSlot> {
         let mut m = self.org_running.lock().unwrap();
         let n = m.entry(org).or_insert(0);
@@ -102,8 +128,20 @@ impl DockerRuntime {
             .map(PathBuf::from)
             .unwrap_or_else(|_| sandbox_dir.join("staging"));
         std::fs::create_dir_all(&staging).map_err(|e| format!("staging dir {}: {}", staging.display(), e))?;
+        // ADR-044: a project workspace outlives the run, so it lives in its own tree - and the two trees
+        // must never nest, or a workspace could contain another run's staged input.
+        let workspaces = std::env::var("NEXUS_SANDBOX_WORKSPACES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| sandbox_dir.join("workspaces"));
+        std::fs::create_dir_all(&workspaces).map_err(|e| format!("workspaces dir {}: {}", workspaces.display(), e))?;
+        let ws_c = workspaces.canonicalize().map_err(|e| format!("workspaces dir: {}", e))?;
+        let st_c = staging.canonicalize().map_err(|e| format!("staging dir: {}", e))?;
+        if ws_c == st_c || ws_c.starts_with(&st_c) || st_c.starts_with(&ws_c) {
+            return Err(format!("the workspace root {} and the staging root {} may not overlap (ADR-044)", ws_c.display(), st_c.display()));
+        }
+        let workspace_quota_mb = std::env::var("NEXUS_WORKSPACE_QUOTA_MB").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| (1..=10240).contains(n)).unwrap_or(256);
         let org_max = std::env::var("NEXUS_SANDBOX_ORG_MAX").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| (1..=16).contains(n)).unwrap_or(2);
-        Ok(DockerRuntime { runner, staging, jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max })
+        Ok(DockerRuntime { runner, staging, workspaces, workspace_quota_mb, jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max })
     }
 
     pub fn runner_display(&self) -> String {
@@ -125,6 +163,10 @@ impl DockerRuntime {
             Ok(v) => v,
             Err(e) => return RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "SANDBOX_RUNNER_ERROR", "message": format!("runner output is not JSON: {}", e)})) , usage: usage(Value::Null) },
         };
+        if parsed["workspace_quota_exceeded"] == Value::Bool(true) {
+            let max = parsed["workspace_max_mb"].as_u64().unwrap_or(0);
+            return RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "WORKSPACE_QUOTA_EXCEEDED", "message": format!("the project workspace grew past its {} MiB quota; the run was killed", max)})), usage: usage(json!({"exit": -9})) };
+        }
         if parsed["timeout"] == Value::Bool(true) {
             return RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "RUN_TIMEOUT", "message": "container exceeded the sandbox wall clock"})) , usage: usage(json!({"exit": -9})) };
         }
@@ -183,6 +225,24 @@ impl RuntimeAdapter for DockerRuntime {
         let id = format!("docker-{}", job.execution_id);
         let org = job.org_id.unwrap(); // validate() refused None
         let slot = self.reserve(org)?;
+        // ADR-044: a project run gets its persistent workspace; a run with no project gets no writable mount.
+        let ws = match job.project_id {
+            Some(pid) => {
+                let path = DockerRuntime::workspace_path(&self.workspaces, org, pid);
+                std::fs::create_dir_all(&path).map_err(|e| RuntimeError::Invalid(format!("workspace dir: {}", e)))?;
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    // The container runs as 65534:65534; the runner refuses a workspace it could not write.
+                    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o777));
+                }
+                let used = DockerRuntime::dir_bytes(&path);
+                if used > self.workspace_quota_mb * 1024 * 1024 {
+                    return Err(RuntimeError::Invalid(format!("WORKSPACE_QUOTA_EXCEEDED: this project workspace holds {} MiB and its quota is {} MiB; nothing was run", used / (1024 * 1024), self.workspace_quota_mb)));
+                }
+                Some((path, pid))
+            }
+            None => None,
+        };
         // ADR-043: staging/<org>/<execution>; the org dir is the only thing an org's job is ever mounted from.
         let org_dir = self.staging.join(org.to_string());
         let dir = org_dir.join(job.execution_id.to_string());
@@ -206,22 +266,27 @@ impl RuntimeAdapter for DockerRuntime {
         let jobs = Arc::clone(&self.jobs);
         let jid = id.clone();
         let org_s = org.to_string();
+        let ws_s = ws.clone();
+        let quota_s = self.workspace_quota_mb.to_string();
         // tokio's `process` feature is not enabled in this crate; the runner is a bounded blocking call
         // on its own OS thread (the sandbox wall clock caps it at <=60s + grace).
         std::thread::spawn(move || {
             let _slot = slot; // freed when the thread ends, however it ends
-            let out = std::process::Command::new("python3")
-                .arg(&runner)
+            let mut cmd = std::process::Command::new("python3");
+            cmd.arg(&runner)
                 .arg("--execute")
                 .arg("--require-approval").arg("image")
                 .arg("--timeout-s").arg(&timeout_s)
                 .arg("--name").arg(&name)
-                .arg("--org").arg(&org_s)
-                .arg(&image)
+                .arg("--org").arg(&org_s);
+            if let Some((path, pid)) = &ws_s {
+                cmd.arg("--workspace").arg(path).arg("--project").arg(pid.to_string()).arg("--workspace-max-mb").arg(&quota_s);
+            }
+            cmd.arg(&image)
                 .arg(&dir)
                 .arg("--") // argparse: everything after is the entrypoint argv, even dash-leading args like `-c`
-                .args(&argv)
-                .output();
+                .args(&argv);
+            let out = cmd.output();
             let result = match out {
                 Ok(o) => DockerRuntime::interpret(&job, o.status.code().unwrap_or(-1), &o.stdout, &o.stderr, started),
                 Err(e) => RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "SANDBOX_REFUSED_OR_FAILED", "message": format!("sandbox runner failed to start: {}", e)})), usage: json!({"duration_ms": started.elapsed().as_millis() as u64, "runtime": "container"}) },
@@ -270,7 +335,7 @@ mod tests {
     use uuid::Uuid;
 
     fn rt() -> DockerRuntime {
-        DockerRuntime { runner: PathBuf::from("/nonexistent/runner.py"), staging: PathBuf::from("/tmp"), jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max: 2 }
+        DockerRuntime { runner: PathBuf::from("/nonexistent/runner.py"), staging: PathBuf::from("/tmp"), jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max: 2, workspaces: PathBuf::from("/tmp/ws"), workspace_quota_mb: 256 }
     }
     fn job(entrypoint: Value) -> JobSpec {
         JobSpec {
@@ -281,6 +346,7 @@ mod tests {
             output_schema: json!({"type": "object", "required": ["words", "chars"], "properties": {"words": {"type": "integer"}, "chars": {"type": "integer"}}}),
             timeout_seconds: 30,
             org_id: Some(Uuid::from_u128(1)),
+            project_id: None,
         }
     }
     fn cmd_ep(image: Option<&str>) -> Value {
@@ -361,6 +427,32 @@ mod tests {
         let _b1 = rt.reserve(b).unwrap(); // org B is unaffected by A's load
         drop(a1);
         assert!(rt.reserve(a).is_ok()); // slot came back
+    }
+
+    #[test]
+    fn adr044_workspace_paths_are_per_org_and_project() {
+        let root = std::path::Path::new("/srv/ws");
+        let (o, p) = (Uuid::from_u128(7), Uuid::from_u128(9));
+        let a = DockerRuntime::workspace_path(root, o, p);
+        assert_eq!(a, root.join(o.to_string()).join(p.to_string()));
+        assert_ne!(a, DockerRuntime::workspace_path(root, Uuid::from_u128(8), p)); // another org
+        assert_ne!(a, DockerRuntime::workspace_path(root, o, Uuid::from_u128(8))); // another project
+    }
+    #[tokio::test]
+    async fn adr044_workspace_quota_failure_is_reported() {
+        let runner_json = json!({"exit": -9, "workspace_quota_exceeded": true, "workspace_max_mb": 256}).to_string();
+        let r = DockerRuntime::interpret(&job(cmd_ep(None)), 0, runner_json.as_bytes(), b"", Instant::now());
+        assert_eq!(r.status, RunStatus::Failed);
+        assert_eq!(r.error.unwrap()["code"], json!("WORKSPACE_QUOTA_EXCEEDED"));
+    }
+    #[test]
+    fn adr044_dir_bytes_counts_the_whole_tree() {
+        let d = std::env::temp_dir().join(format!("nexus-dirbytes-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        std::fs::write(d.join("a.bin"), vec![0u8; 1024]).unwrap();
+        std::fs::write(d.join("sub").join("b.bin"), vec![0u8; 2048]).unwrap();
+        assert_eq!(DockerRuntime::dir_bytes(&d), 3072);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

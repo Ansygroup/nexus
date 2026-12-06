@@ -345,18 +345,25 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     if chosen.profile.adapter == "github_actions" && cap.get::<String, _>("evidence_level") != "executed" {
         return Err(ApiError::conflict("EVIDENCE_REQUIRED", "dispatch on GitHub Actions requires `executed` evidence at the current pin; import trusted-runner evidence first"));
     }
+    // ADR-044: the run gets its project's persistent workspace. The project comes from the capability's
+    // own version row, never from the request body.
+    let pid: Uuid = sqlx::query("SELECT pv.project_id FROM capabilities c JOIN project_versions pv ON pv.id=c.project_version_id WHERE c.id=$1")
+        .bind(cap_id).fetch_one(&st.pool).await?.get(0);
     let eid = Uuid::new_v4();
     sqlx::query("INSERT INTO executions(id, org_id, capability_id, runtime_profile_id, adapter, idempotency_key, request_hash, input, timeout_seconds, status, estimated_cost_micro, routing) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)")
         .bind(eid).bind(org).bind(cap_id).bind(chosen.profile.id).bind(&chosen.profile.adapter).bind(&key).bind(crate::canon::sha256_hex(&body))
         .bind(&input).bind(timeout as i32).bind(chosen.estimated_cost_micro).bind(decision.to_json()).execute(&mut *tx).await?;
     let adapter = reg.get(&chosen.profile.adapter).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE", "adapter missing"))?;
-    let job = JobSpec { execution_id: eid, capability_key: cap.get("key"), entrypoint: cap.get("entrypoint"), input: input.clone(), output_schema: cap.get("output_schema"), timeout_seconds: timeout, org_id: Some(org) };
+    let job = JobSpec { execution_id: eid, capability_key: cap.get("key"), entrypoint: cap.get("entrypoint"), input: input.clone(), output_schema: cap.get("output_schema"), timeout_seconds: timeout, org_id: Some(org), project_id: Some(pid) };
     adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
     st.runtimes.count_submit();
     let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
     let res = schema_checked(&cap.get::<Value, _>("output_schema"), adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?);
     let row = sqlx::query("UPDATE executions SET provider_execution_id=$2, status=$3, result=$4, error=$5, usage=$6 WHERE id=$1 RETURNING *")
         .bind(eid).bind(&receipt.provider_execution_id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&mut *tx).await?;
+    // ADR-044: record the workspace this run used (row created on the first run, bumped on every run).
+    sqlx::query("INSERT INTO project_workspaces(project_id, org_id) VALUES ($1,$2) ON CONFLICT (project_id) DO UPDATE SET last_used_at=now(), run_count=project_workspaces.run_count+1")
+        .bind(pid).bind(org).execute(&mut *tx).await?;
     db::audit(&mut tx, Some(org), atype, &aid, "execution.create", &eid.to_string(), json!({"capability_id": cap_id, "runtime": chosen.profile.name, "adapter": adapter.name(), "fallback_used": decision.fallback_used, "submit_status": receipt.status.as_str(), "status": res.status.as_str()})).await?;
     outbox(&mut tx, Some(org), "execution", &eid.to_string(), "execution.created", json!({"status": res.status.as_str()})).await?;
     let out = exec_json(&row);
@@ -409,7 +416,7 @@ pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, 
             Some((s, p)) if *s == sha => p.clone(),
             _ => {
                 let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
-                    input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300, org_id: None };
+                    input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300, org_id: None, project_id: None };
                 adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
                 st.runtimes.count_submit();
                 let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
@@ -425,7 +432,7 @@ pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, 
             // Stale in-flight entry: the adapter no longer knows this job. Drop it and dispatch fresh.
             st.analysis_inflight.lock().await.remove(&id);
             let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
-                input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300, org_id: None };
+                input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300, org_id: None, project_id: None };
             adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
             st.runtimes.count_submit();
             let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
@@ -603,4 +610,121 @@ mod no_manifest_tests {
         assert_eq!(no_manifest_reason(&json!({"no_manifest": false, "reason": "x"})), None);
         assert_eq!(no_manifest_reason(&Value::Null), None);
     }
+}
+
+// ---------------------------------------------------------------- ADR-044: project workspaces
+
+/// The persistent per-project tree. Same env var as the container runtime (ADR-044); the two roots are
+/// checked against each other at boot by the runtime, and the runner re-checks the exact path per run.
+fn workspaces_root() -> std::path::PathBuf {
+    std::env::var("NEXUS_SANDBOX_WORKSPACES").map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../sandbox/workspaces"))
+}
+
+fn workspace_quota_mb() -> i64 {
+    std::env::var("NEXUS_WORKSPACE_QUOTA_MB").ok().and_then(|v| v.parse::<i64>().ok()).filter(|n| (1..=10240).contains(n)).unwrap_or(256)
+}
+
+fn dir_bytes(path: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(p) = stack.pop() {
+        if let Ok(rd) = std::fs::read_dir(&p) {
+            for e in rd.flatten() {
+                match e.file_type() {
+                    Ok(t) if t.is_dir() => stack.push(e.path()),
+                    Ok(_) => { if let Ok(m) = e.metadata() { total = total.saturating_add(m.len()); } }
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    total
+}
+
+async fn owned_project(st: &AppState, id: Uuid, org: Uuid) -> ApiResult<()> {
+    sqlx::query("SELECT 1 FROM projects WHERE id=$1 AND org_id=$2").bind(id).bind(org).fetch_optional(&st.pool).await?
+        .map(|_| ()).ok_or_else(ApiError::not_found)
+}
+
+/// Metadata only: the size on disk, the quota and when the workspace was last used. No file contents.
+pub async fn get_workspace(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
+    owned_project(&st, id, org).await?;
+    let row = sqlx::query("SELECT quota_mb, created_at, last_used_at, run_count, reset_at FROM project_workspaces WHERE project_id=$1 AND org_id=$2")
+        .bind(id).bind(org).fetch_optional(&st.pool).await?;
+    let path = workspaces_root().join(org.to_string()).join(id.to_string());
+    let used = dir_bytes(&path);
+    let quota = row.as_ref().map(|r| r.get::<i32, _>("quota_mb")).unwrap_or(workspace_quota_mb() as i32);
+    Ok(reply(StatusCode::OK, json!({
+        "project_id": id,
+        "path": path.display().to_string(),
+        "exists": path.is_dir(),
+        "bytes": used,
+        "quota_mb": quota,
+        "over_quota": used > (quota as u64) * 1024 * 1024,
+        "run_count": row.as_ref().map(|r| r.get::<i64, _>("run_count")).unwrap_or(0),
+        "created_at": row.as_ref().map(|r| r.get::<chrono::DateTime<chrono::Utc>, _>("created_at")),
+        "last_used_at": row.as_ref().map(|r| r.get::<chrono::DateTime<chrono::Utc>, _>("last_used_at")),
+        "reset_at": row.as_ref().and_then(|r| r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("reset_at")),
+    })))
+}
+
+/// Destructive and explicit: the project's workspace is deleted and its row marked reset. The path is
+/// recomputed from the caller's org and the project id, never taken from the request.
+pub async fn reset_workspace(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    owned_project(&st, id, org).await?;
+    let path = workspaces_root().join(org.to_string()).join(id.to_string());
+    let before = dir_bytes(&path);
+    if path.is_dir() {
+        std::fs::remove_dir_all(&path).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "WORKSPACE_RESET_FAILED", format!("could not delete {}: {}", path.display(), e)))?;
+    }
+    let (atype, aid) = caller_actor(&caller);
+    let mut tx = st.pool.begin().await?;
+    sqlx::query("INSERT INTO project_workspaces(project_id, org_id, reset_at) VALUES ($1,$2,now()) ON CONFLICT (project_id) DO UPDATE SET reset_at=now()")
+        .bind(id).bind(org).execute(&mut *tx).await?;
+    db::audit(&mut tx, Some(org), atype, &aid, "workspace.reset", &id.to_string(), json!({"bytes_freed": before})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::OK, json!({"project_id": id, "reset": true, "bytes_freed": before})))
+}
+
+/// The cleanup policy in one endpoint: a workspace unused for `ttl_days` is deleted and its row removed.
+/// Nothing sweeps on a timer; the operator calls this, and every removal is audited.
+pub async fn sweep_workspaces(st: S, _m: Method, _uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    auth::require_admin(&st, &h, "capabilities:write").await?;
+    let b = if body.is_empty() { json!({}) } else { jbody(&body)? };
+    let ttl = b.get("ttl_days").and_then(|v| v.as_i64()).unwrap_or(30);
+    if !(1..=3650).contains(&ttl) {
+        return Err(ApiError::bad("BAD_FIELD", "ttl_days must be between 1 and 3650"));
+    }
+    let rows = sqlx::query("SELECT project_id, org_id FROM project_workspaces WHERE last_used_at < now() - make_interval(days => $1::int)")
+        .bind(ttl as i32).fetch_all(&st.pool).await?;
+    let mut removed: Vec<(Uuid, Uuid, u64)> = Vec::new();
+    for r in &rows {
+        let pid: Uuid = r.get("project_id");
+        let org: Uuid = r.get("org_id");
+        let path = workspaces_root().join(org.to_string()).join(pid.to_string());
+        let sz = dir_bytes(&path);
+        if path.is_dir() && std::fs::remove_dir_all(&path).is_ok() {
+            removed.push((pid, org, sz));
+        }
+    }
+    let mut tx = st.pool.begin().await?;
+    for (pid, org, sz) in &removed {
+        sqlx::query("DELETE FROM project_workspaces WHERE project_id=$1").bind(pid).execute(&mut *tx).await?;
+        db::audit(&mut tx, Some(*org), "system", "sandbox-root", "workspace.swept", &pid.to_string(), json!({"bytes": sz, "ttl_days": ttl})).await?;
+    }
+    tx.commit().await?;
+    let freed: u64 = removed.iter().map(|(_, _, s)| *s).sum();
+    Ok(reply(StatusCode::OK, json!({
+        "ttl_days": ttl,
+        "removed": removed.iter().map(|(p, o, s)| json!({"project_id": p, "org_id": o, "bytes": s})).collect::<Vec<_>>(),
+        "bytes_freed": freed,
+    })))
 }
