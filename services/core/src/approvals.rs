@@ -31,7 +31,9 @@ pub async fn request_approval(st: &AppState, org: Option<Uuid>, kind: &str, payl
     let audit_type = if by_type == "root" { "system" } else { by_type };
     db::audit(&mut tx, org, audit_type, by, "approval.request", &id.to_string(), json!({"action_kind": kind, "payload": payload})).await?;
     tx.commit().await?;
-    // ADR-045: an approval waiting is the event that needs a human; it goes out on the report channel.
+    // ADR-045: an approval waiting is the event that needs a human, so it goes out immediately; it is also
+    // recorded so the digest keeps showing it until it is decided.
+    crate::notify::record_event(&st.pool, org, "approval", &id.to_string(), "pending").await;
     crate::notify::report_approval(org, kind, id);
     Ok(id)
 }

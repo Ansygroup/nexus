@@ -28,3 +28,16 @@ and the text, parsed back from a real response body.
 ## Not done
 No inbound commands, no per-event routing, no Slack or Discord transports, no retry queue. The owner has to
 provide the bot token and the chat id (a BotFather step) before a live message can be sent.
+
+## Amendment (2026-12-06): one digest instead of one message per event
+The owner's rule: noise kills the signal, and a message per event means nobody reads any of them.
+- Every reportable event is now **recorded** in `report_events` (kind, subject, status) instead of being
+  pushed. `POST /v1/sandbox/notifications/digest` builds **one** message from everything not yet reported:
+  counts per kind, the executions that did not succeed, and every approval still waiting for a decision.
+- Only a delivered digest marks its events reported (`notified_at`); a failed send loses nothing and the
+  next digest carries those events again. An empty digest sends nothing at all.
+- The core has no timer, so the digest is triggered by whoever owns the schedule. That is deliberate: the
+  same endpoint is what a cron calls once a day.
+- **Exception:** a pending approval still goes out immediately (`report_approval`) and is also recorded, so
+  the digest keeps showing it until it is decided. An approval is the one event where waiting a day is
+  worse than one extra message.
