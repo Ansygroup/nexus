@@ -67,6 +67,9 @@ services:
       NEXUS_JOBS_BASE: http://jobs:18090
       NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       DASH_BIND: "0.0.0.0"
+      # ADR-041 step 1: a minted read-scoped admin token. Optional so an existing stack keeps
+      # starting on the root-token fallback; step 4 makes this the only option.
+      NEXUS_DASHBOARD_TOKEN: ${NEXUS_DASHBOARD_TOKEN:-}
       NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       DASH_USER: ${DASH_USER:-ops}
       DASH_PASSWORD_SHA256: ${DASH_PASSWORD_SHA256:?set DASH_PASSWORD_SHA256 first}

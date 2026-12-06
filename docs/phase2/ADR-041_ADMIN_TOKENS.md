@@ -43,8 +43,11 @@ not constrained, not individually revocable and does not expire.
 It stays for now because the dashboard, the compose stack, the SDK examples and the CI suites all use
 it, and removing it in the same change would mean rewriting all of them at once. The retirement order:
 
-1. Mint a `read` token for the dashboard and a `tokens:admin` token for the operator; switch the
-   dashboard to its scoped token.
+1. ~~Mint a `read` token for the dashboard and a `tokens:admin` token for the operator; switch the
+   dashboard to its scoped token.~~ **Done 2026-12-06.** The dashboard reads `NEXUS_DASHBOARD_TOKEN`
+   (a minted `read` token) and falls back to the root token with a log line until step 4. The
+   `docker-deploy` CI job mints a `read` token, proves it is refused (403) on a write route,
+   recreates the dashboard on it, and checks the task list still answers.
 2. Switch the CI suites and the SDK examples to minted tokens.
 3. Make `NEXUS_ROOT_TOKEN` optional, and refuse to start with it set unless `NEXUS_ALLOW_ROOT_TOKEN` is
    explicitly on (local dev only).
