@@ -72,6 +72,22 @@ pub fn execution_report(org: Uuid, capability_key: &str, status: &str, execution
     format!("{} execution {}\ncapability: {}\norg: {}\nexecution: {}", mark, status, capability_key, org, execution_id)
 }
 
+/// A pending approval is the one event that needs a human, so it is the one the owner must not miss.
+pub fn approval_report(org: Option<Uuid>, kind: &str, approval_id: Uuid) -> String {
+    format!("[action needed] approval waiting\nkind: {}\norg: {}\napproval: {}",
+        kind, org.map(|o| o.to_string()).unwrap_or_else(|| "-".to_string()), approval_id)
+}
+
+pub fn report_approval(org: Option<Uuid>, kind: &str, approval_id: Uuid) {
+    let Some(cfg) = Telegram::from_env() else { return };
+    let text = approval_report(org, kind, approval_id);
+    std::thread::spawn(move || {
+        if let Err(e) = cfg.send(&text) {
+            eprintln!("report channel: approval {} not reported: {}", approval_id, e);
+        }
+    });
+}
+
 /// Fire and forget on a worker thread: reporting never slows down or fails the work it reports on.
 pub fn report_execution(org: Uuid, capability_key: &str, status: &str, execution_id: Uuid) {
     let Some(cfg) = Telegram::from_env() else { return };
@@ -186,6 +202,16 @@ mod tests {
             }
         }
         String::from_utf8_lossy(&buf).to_string()
+    }
+
+    #[test]
+    fn adr045_an_approval_report_says_what_is_waiting() {
+        let t = approval_report(Some(Uuid::from_u128(3)), "runtime.isolated_adapter_approve", Uuid::from_u128(11));
+        assert!(t.starts_with("[action needed] approval waiting"));
+        assert!(t.contains("runtime.isolated_adapter_approve"));
+        assert!(t.contains(&Uuid::from_u128(11).to_string()));
+        let anon = approval_report(None, "registry.source_repinn", Uuid::from_u128(12));
+        assert!(anon.contains("org: -"));
     }
 
     /// The real send path against a stand-in receiver on loopback: a genuine HTTP request, parsed back.
