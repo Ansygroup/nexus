@@ -1,6 +1,7 @@
 // Dashboard smoke test: boots the dashboard against a running core and asserts the login
 // gate, the page and the proxied task list actually work.
-// Needs: nexus-core on NEXUS_BASE with NEXUS_ROOT_TOKEN. Sets the dashboard's own auth env itself.
+// Needs: nexus-core on NEXUS_BASE with NEXUS_ROOT_TOKEN (used only to mint the dashboard's token).
+// Sets the dashboard's own auth env itself.
 import crypto from 'node:crypto';
 
 const PORT = 39713;
@@ -8,6 +9,19 @@ const PASSWORD = 'smoke-pass-' + crypto.randomBytes(6).toString('hex');
 process.env.DASH_USER = process.env.DASH_USER || 'ops';
 process.env.DASH_PASSWORD_SHA256 = crypto.createHash('sha256').update(PASSWORD).digest('hex');
 process.env.DASH_SESSION_SECRET = 'smoke-session-secret-0123456789';
+
+// ADR-041 step 4: the dashboard runs on a minted `read` token, so this test mints one and then removes
+// NEXUS_ROOT_TOKEN from the environment before the dashboard is imported. If the dashboard still had a
+// root-token fallback, that would be invisible here - which is why the token is minted, not borrowed.
+const CORE = (process.env.NEXUS_BASE || 'http://127.0.0.1:18080').replace(/\/$/, '');
+const mintRes = await fetch(`${CORE}/v1/admin/tokens`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.NEXUS_ROOT_TOKEN}` },
+  body: JSON.stringify({ name: `smoke-read-${Date.now()}`, scopes: ['read'], expires_in_days: 1 }),
+});
+if (mintRes.status !== 201) { console.error(`FATAL: could not mint a read token for the dashboard: ${mintRes.status} ${await mintRes.text()}`); process.exit(2); }
+process.env.NEXUS_DASHBOARD_TOKEN = (await mintRes.json()).token;
+delete process.env.NEXUS_ROOT_TOKEN;
 
 const { createDashboard } = await import('./server.mjs');
 
