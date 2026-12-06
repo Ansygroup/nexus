@@ -16,10 +16,9 @@ are pinned to the same wire format.
 import { NexusClient, Agent, SITE_ANALYSIS } from '@nexus-dev/sdk';
 
 // Admin calls (org creation, registry writes) authenticate with a minted admin token, ADR-041.
-// Mint one with the root token; the root token still works as a fallback until it is retired.
-const nx = new NexusClient('http://127.0.0.1:8080', {
+// There is no root token (ADR-041 step 3): mint one with the core's own subcommand, see docs/deploy.md.
+const nx = new NexusClient('http://127.0.0.1:18080', {
   adminToken: process.env.NEXUS_ADMIN_TOKEN,   // e.g. nxs_admin_... with the scopes you need
-  rootToken: process.env.NEXUS_ROOT_TOKEN,     // fallback only
 });
 
 const client = await new Agent(nx, { handle: 'my-client', name: 'My Client' }).register(orgId, orgToken);

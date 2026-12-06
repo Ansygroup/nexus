@@ -6,6 +6,8 @@ binary (gate G-LEGAL); there is no configuration that turns them on.
 
 ## Bring it up
 
+`scripts/up.sh` does all of the steps below and writes the generated secrets to `.nexus.env` (mode 600, git-ignored); `scripts/first-task.sh` then runs one full sandbox task through the SDK. Both are proven from a clean checkout by the `quickstart` CI job.
+
 There is no single command any more: ADR-041 step 3 removed the root token, so the first admin token is
 minted before the core and dashboard start. The exact steps are the usage header of `docker-compose.yml`
 (db up, `mint-admin-token`, core up, mint the dashboard and jobs tokens, then `docker compose up -d --build --wait`).
