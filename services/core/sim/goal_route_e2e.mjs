@@ -28,7 +28,7 @@ const an = await orgCall('POST', `/v1/projects/${proj.json.id}/analyze`, { manif
 check('fixture capabilities registered for the routing org', an.status === 201 && (an.json?.capabilities?.length ?? 0) >= 3, j(an));
 
 const server = spawn(process.execPath, [new URL('../../gateway/server.mjs', import.meta.url).pathname], {
-  env: { ...process.env, NEXUS_BASE: BASE, NEXUS_JOBS_PORT: String(PORT), NEXUS_JOBS_TOKEN: TOKEN, NEXUS_JOBS_ORG_TOKEN: orgToken },
+  env: { ...process.env, NEXUS_BASE: BASE, NEXUS_JOBS_PORT: String(PORT), NEXUS_JOBS_TOKEN: TOKEN, NEXUS_CORE_TOKEN: process.env.NEXUS_ROOT_TOKEN, NEXUS_JOBS_ORG_TOKEN: orgToken },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';

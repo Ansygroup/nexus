@@ -13,7 +13,8 @@ use uuid::Uuid;
 
 pub struct AppState {
     pub pool: PgPool,
-    pub root_token_sha: String,
+    /// ADR-041 step 3: `None` when no root token is configured (the deployment case).
+    pub root_token_sha: Option<String>,
     pub nexus_key: SigningKey,
     pub nexus_kid: String,
     pub fee_bps: i64,
@@ -72,7 +73,10 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 pub fn is_root(st: &AppState, headers: &HeaderMap) -> bool {
-    bearer(headers).map(|t| sha256_hex(t.as_bytes()) == st.root_token_sha).unwrap_or(false)
+    match (&st.root_token_sha, bearer(headers)) {
+        (Some(sha), Some(t)) => sha256_hex(t.as_bytes()) == *sha,
+        _ => false,
+    }
 }
 
 /// Kept for callers that must specifically prove the env root token rather than any admin token.

@@ -30,7 +30,7 @@ check('fixture capability registered for the job org', an.status === 201 && !!ca
 
 // --- boot the surface
 const server = spawn(process.execPath, [new URL('../../gateway/server.mjs', import.meta.url).pathname], {
-  env: { ...process.env, NEXUS_BASE: BASE, NEXUS_JOBS_PORT: String(PORT), NEXUS_JOBS_TOKEN: TOKEN, NEXUS_JOBS_ORG_TOKEN: orgToken },
+  env: { ...process.env, NEXUS_BASE: BASE, NEXUS_JOBS_PORT: String(PORT), NEXUS_JOBS_TOKEN: TOKEN, NEXUS_CORE_TOKEN: process.env.NEXUS_ROOT_TOKEN, NEXUS_JOBS_ORG_TOKEN: orgToken },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';

@@ -1,13 +1,19 @@
-# NEXUS sandbox stack: Postgres + core + ops dashboard. Sandbox credits only;
+# NEXUS sandbox stack: Postgres + core + jobs + ops dashboard. Sandbox credits only;
 # real payments are hard-locked OFF server-side (gate G-LEGAL).
-# Usage (every secret is required; there is no default for any of them). The dashboard needs a minted
-# read-scoped token (ADR-041 step 4), so the stack starts in two steps:
-#   export NEXUS_ROOT_TOKEN=$(openssl rand -hex 16) NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
+# Usage (every secret is required; there is no default for any of them). ADR-041 step 3: there is no root
+# token. The first admin token is minted locally by the core's own subcommand, then the stack boots:
+#   export NEXUS_DB_PASSWORD=$(openssl rand -hex 16) \
 #     DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
-#     DASH_SESSION_SECRET=$(openssl rand -hex 32)
-#   docker compose up -d --build --wait db core jobs
-#   export NEXUS_DASHBOARD_TOKEN=$(curl -s -X POST -H "authorization: Bearer $NEXUS_ROOT_TOKEN" \
-#     -H 'content-type: application/json' -d '{"name":"dashboard-read","scopes":["read"],"expires_in_days":90}' \
+#     DASH_SESSION_SECRET=$(openssl rand -hex 32) NEXUS_JOBS_TOKEN=$(openssl rand -hex 32)
+#   docker compose up -d --build --wait db
+#   ADMIN=$(docker compose run --rm -T --no-deps --entrypoint nexus-core core mint-admin-token --name bootstrap \
+#     --scopes tokens:admin,read,registry:write,settlement:write,approvals:decide,capabilities:write | tail -1)
+#   docker compose up -d --build --wait core
+#   export NEXUS_DASHBOARD_TOKEN=$(curl -s -X POST -H "authorization: Bearer $ADMIN" -H 'content-type: application/json' \
+#     -d '{"name":"dashboard-read","scopes":["read"],"expires_in_days":90}' http://127.0.0.1:18080/v1/admin/tokens \
+#     | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+#   export NEXUS_CORE_TOKEN=$(curl -s -X POST -H "authorization: Bearer $ADMIN" -H 'content-type: application/json' \
+#     -d '{"name":"jobs-surface","scopes":["registry:write","read","capabilities:write"],"expires_in_days":90}' \
 #     http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 #   docker compose up -d --build --wait
 services:
@@ -29,7 +35,6 @@ services:
     build: services/core
     environment:
       NEXUS_DB_URL: postgres://nexus:${NEXUS_DB_PASSWORD:?set NEXUS_DB_PASSWORD first}@db:5432/nexus
-      NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
       NEXUS_APPLY_MIGRATIONS: "1"
       NEXUS_BIND: 0.0.0.0:8080
       # Explicit opt-in for the in-container bind; the host port below stays on 127.0.0.1.
@@ -50,9 +55,10 @@ services:
     build: services/gateway
     environment:
       NEXUS_BASE: http://core:8080
-      NEXUS_ROOT_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      # ADR-041 step 3: a minted admin token with registry:write, read, capabilities:write.
+      NEXUS_CORE_TOKEN: ${NEXUS_CORE_TOKEN:-}
       # One tenant per surface process for now; per-customer keys arrive with the paid-service work.
-      NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:-}
       NEXUS_JOBS_HOST: "0.0.0.0"
       NEXUS_JOBS_PORT: "18090"
     ports:
@@ -71,7 +77,7 @@ services:
     environment:
       NEXUS_BASE: http://core:8080
       NEXUS_JOBS_BASE: http://jobs:18090
-      NEXUS_JOBS_TOKEN: ${NEXUS_ROOT_TOKEN:?set NEXUS_ROOT_TOKEN first}
+      NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:-}
       DASH_BIND: "0.0.0.0"
       # ADR-041 step 4: a minted read-scoped admin token. The dashboard no longer gets the root token and
       # exits with an error without this one, so compose leaves it optional (an empty value must still let

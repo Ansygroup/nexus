@@ -17,7 +17,7 @@ OWNER="${LIVE_OWNER:-octocat}"; REPO="${LIVE_REPO:-Hello-World}"
   cargo build --offline --quiet 2>&1 | grep -E "^error"   # restore the default (fake-only) binary
   DB_URL=$(scripts/pg_start.sh | tail -1) || { echo "postgres failed"; exit 2; }
   TOKEN="smoke-root-$(date +%s%N)"
-  NEXUS_DB_URL="$DB_URL" NEXUS_BIND=127.0.0.1:18081 NEXUS_APPLY_MIGRATIONS=1 NEXUS_ROOT_TOKEN="$TOKEN" NEXUS_GITHUB_MODE=live \
+  NEXUS_DB_URL="$DB_URL" NEXUS_BIND=127.0.0.1:18081 NEXUS_APPLY_MIGRATIONS=1 NEXUS_ROOT_TOKEN="$TOKEN" NEXUS_ALLOW_ROOT_TOKEN=1 NEXUS_GITHUB_MODE=live \
     /tmp/nexus-core-live > /tmp/nexus-core-live.log 2>&1 &
   SRV=$!
   for i in $(seq 1 50); do curl -sf http://127.0.0.1:18081/v1/health >"${NULLDEV:-/dev/null}" && break; sleep 0.2; done

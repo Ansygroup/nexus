@@ -8,7 +8,8 @@
 //   GET  /v1/jobs/{id}       the stored job record (status, result, execution id, trust)
 //   GET  /v1/jobs?limit=N    recent jobs, newest first
 //   GET  /v1/health           liveness + which core it talks to
-// Auth: Authorization: Bearer $NEXUS_JOBS_TOKEN (falls back to the root token in local use).
+// Auth: Authorization: Bearer $NEXUS_JOBS_TOKEN (required; no fallback).
+// Core credential: $NEXUS_CORE_TOKEN, a minted admin token (ADR-041 step 3).
 // The service never runs project code itself: it drives the core's own execution path, so policy, trust
 // checks and evidence are the same as any other execution. No mock: a refusal from the core is returned
 // as the task's failure with the core's code.
@@ -16,19 +17,20 @@ import http from 'node:http';
 import { JobService } from './jobs.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
-const ROOT = process.env.NEXUS_ROOT_TOKEN;
-const TOKEN = process.env.NEXUS_JOBS_TOKEN || ROOT;
+const CORE = process.env.NEXUS_CORE_TOKEN;
+const TOKEN = process.env.NEXUS_JOBS_TOKEN;
 const PORT = Number(process.env.NEXUS_JOBS_PORT || 18090);
 const HOST = process.env.NEXUS_JOBS_HOST || '127.0.0.1';
 const ORG_NAME = process.env.NEXUS_JOBS_ORG || `jobs-${Date.now()}`;
 const DATA_DIR = process.env.NEXUS_JOBS_DATA_DIR || null;
-if (!ROOT) { console.error('NEXUS_ROOT_TOKEN required'); process.exit(2); }
+if (!CORE) { console.error('NEXUS_CORE_TOKEN required: mint one with registry:write,read,capabilities:write (nexus-core mint-admin-token)'); process.exit(2); }
+if (!TOKEN) { console.error('NEXUS_JOBS_TOKEN required: the bearer this surface accepts'); process.exit(2); }
 
 const call = async (method, p, body, idem) => {
   const r = await fetch(`${BASE}${p}`, {
     method,
     // The core requires an Idempotency-Key on writes (16-128 chars); a boot-time org create must carry one.
-    headers: { authorization: `Bearer ${ROOT}`, 'content-type': 'application/json', ...(idem ? { 'idempotency-key': idem } : {}) },
+    headers: { authorization: `Bearer ${CORE}`, 'content-type': 'application/json', ...(idem ? { 'idempotency-key': idem } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await r.text();

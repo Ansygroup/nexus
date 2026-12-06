@@ -21,6 +21,7 @@ mkdir -p "$(dirname "$LOG")"
   cargo build --quiet 2>&1 | grep -E "^error" && exit 2
   export NEXUS_DB_URL="$DB_URL" NEXUS_BIND=127.0.0.1:18080 NEXUS_APPLY_MIGRATIONS=1
   export NEXUS_ROOT_TOKEN="${NEXUS_ROOT_TOKEN:-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d " \n")}"  # random per run, local dev only
+  export NEXUS_ALLOW_ROOT_TOKEN=1  # ADR-041 step 3: the core refuses a root token without this
   export NEXUS_SERVER_LOG=/tmp/nexus-core.log NEXUS_BIN="$PWD/target/debug/nexus-core"
   [ -n "${E2E_REPEAT:-}" ] && export NEXUS_RL_WRITES=100000
   # Webhook HMAC secret: random per run, never written to a file.
