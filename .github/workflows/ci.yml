@@ -270,6 +270,8 @@ jobs:
           echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
           echo "== dashboard jobs page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
           echo "== dashboard job proxy reaches the surface"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
+          echo "== the dashboard logs the root-token fallback instead of passing silently"
+          docker compose logs dashboard | grep -q 'falling back to NEXUS_ROOT_TOKEN'
           echo; echo "== ADR-041 step 1: mint a read-scoped token for the dashboard"
           DASH_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $NEXUS_ROOT_TOKEN" -H 'content-type: application/json' \
             -d '{"name":"ci-dashboard-read","scopes":["read"],"expires_in_days":1}' \
@@ -288,8 +290,6 @@ jobs:
           curl -sf -b /tmp/dash2.jar http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
           echo "== the recreated dashboard really has the scoped token in its environment"
           docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN | grep -q '^nxs_admin_'
-          echo "== the first instance logged the root-token fallback instead of passing silently"
-          docker compose logs dashboard | grep -q 'falling back to NEXUS_ROOT_TOKEN'
 
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
