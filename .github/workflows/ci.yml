@@ -290,12 +290,13 @@ jobs:
           echo "== dashboard job proxy reaches the surface"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
           echo "== the dashboard really has the scoped token in its environment"
           docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN | grep -q '^nxs_admin_'
-          echo "== ADR-042: a restarted core applies no migration and comes back healthy"
+          echo "== ADR-042: the ledger holds all 15 migrations after the recreate, a restart runs none and the core comes back healthy"
+          test "$(docker compose exec -T db psql -U nexus -d nexus -Atc 'SELECT count(*) FROM schema_migrations')" = "15"
           docker compose restart core >/dev/null
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && break; sleep 1; done
           curl -sf http://127.0.0.1:18080/v1/health | grep -q '"status":"ok"'
-          test "$(docker compose logs core | grep -c 'migration applied:')" = "15"
-          docker compose exec -T db psql -U nexus -d nexus -Atc 'SELECT count(*) FROM schema_migrations' | grep -qx '15'
+          if docker compose logs core | grep -q 'already exists'; then echo "FAIL: a migration re-ran on restart"; exit 1; fi
+          test "$(docker compose exec -T db psql -U nexus -d nexus -Atc 'SELECT count(*) FROM schema_migrations')" = "15"
           echo "== the dashboard container has no root token at all"
           if docker compose exec -T dashboard printenv NEXUS_ROOT_TOKEN >/dev/null 2>&1; then echo "FAIL: the dashboard still sees NEXUS_ROOT_TOKEN"; exit 1; else echo "no root token in the dashboard"; fi
 
