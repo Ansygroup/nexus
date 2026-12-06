@@ -3,14 +3,16 @@
 // the ADR-022 adapter (the analyzer reads the target through the GitHub API only), and prints a
 // WhatsApp-readable Arabic card. A timeout re-attaches to the SAME dispatched run (ADR-028).
 // Env: NEXUS_BASE, NEXUS_ROOT_TOKEN. Args: <owner> <repo>
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const [owner, repo] = process.argv.slice(2);
 if (!owner || !repo) { console.error('usage: node link_to_agent.mjs <owner> <repo>'); process.exit(2); }
 const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'link-to-agent');
 const die = (m, d = '') => { console.error(`LINK_TO_AGENT_FAIL ${m} :: ${String(d).slice(0, 300)}`); process.exit(1); };
 
-const org = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `link-demo-${Date.now()}` });
+const org = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `link-demo-${Date.now()}` });
 if (org.status !== 201) die('org create failed', org.text);
 const tok = org.json.dev_token;
 

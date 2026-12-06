@@ -4,10 +4,12 @@
 // (server started without keys). Prints PASS/FAIL per check and a RESULT line.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'evidence-import');
 const MODE = process.env.CAP_MODE || 'full';
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
@@ -29,11 +31,11 @@ const sign = (privJwk, msg) => {
 const envelope = (id, over = {}) => ({ artifact_sha256: ART, capability_id: id, details: {}, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL, ...over });
 
 async function org(name) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   return { id: r.json.org_id, token: r.json.dev_token };
 }
-const imp = (id, body) => nx.rootCall('POST', `/v1/sandbox/capabilities/${id}/evidence/import`, body);
+const imp = (id, body) => nx.adminCall('POST', `/v1/sandbox/capabilities/${id}/evidence/import`, body);
 
 async function main() {
   const A = await org(`evimp-${sfx}`);
@@ -67,20 +69,20 @@ async function main() {
   const urlEnv = envelope(cap.id, { run_url: 'https://example.com/not/a/run' });
   const badUrl = await imp(cap.id, { ...urlEnv, signature: sign(privJwk, urlEnv) });
   check('T-EVIMP-5', 'run_url that is not a GitHub Actions run is refused', badUrl.status === 400, j(badUrl));
-  const plain = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'executed', kind: 'executed_run', artifact_sha256: ART });
+  const plain = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'executed', kind: 'executed_run', artifact_sha256: ART });
   check('T-EVIMP-6', 'plain evidence endpoint no longer accepts executed (import required)', plain.status === 403 && plain.json?.code === 'EVIDENCE_IMPORT_REQUIRED', j(plain));
-  const plainTested = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: ART });
+  const plainTested = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: ART });
   check('T-EVIMP-7', 'plain evidence endpoint still accepts tested (unchanged path)', plainTested.status === 201, j(plainTested));
 
   const env0 = envelope(cap.id);
   const noAdapter = await imp(cap.id, { ...env0, signature: sign(privJwk, env0) });
   check('T-EVIMP-8a', 'signed executed evidence is still refused while github_actions is not an approved isolated adapter', noAdapter.status === 409 && noAdapter.json?.code === 'ADAPTER_NOT_APPROVED', j(noAdapter));
-  const ap = await nx.rootCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
+  const ap = await nx.adminCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
   check('T-EVIMP-8b', 'root approves github_actions as an isolated adapter (audited, deliberate step)', ap.status === 201, j(ap));
   const env = envelope(cap.id);
   const okImp = await imp(cap.id, { ...env, signature: sign(privJwk, env) });
   check('T-EVIMP-8', 'correctly signed executed evidence at the registered sha is accepted (execution row recorded)', okImp.status === 201 && okImp.json?.level === 'executed' && !!okImp.json?.execution_id, j(okImp));
-  const lvl = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'executed' });
+  const lvl = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'executed' });
   check('T-EVIMP-9', 'level rises to executed on imported evidence (runnable=true)', lvl.status === 200 && lvl.json?.evidence_level === 'executed' && lvl.json?.runnable === true, j(lvl));
   const g = await nx.orgCall(A.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('T-EVIMP-10', 'capability now reads executed', g.status === 200 && g.json?.evidence_level === 'executed', j(g));

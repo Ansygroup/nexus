@@ -56,7 +56,11 @@ it, and removing it in the same change would mean rewriting all of them at once.
    still keyed on the root token itself: `POST /v1/tasks/{id}/cancel` used `auth::is_root`, so a minted
    token could not cancel and refund another org's task. It now takes the `settlement:write` scope (the
    root token still passes), and the audit row records `human` for the root token and `system` for a
-   minted one. The other `sim/*` suites still read `NEXUS_ROOT_TOKEN` and move next.
+   minted one. The other `sim/*` suites have since moved the same way: each one calls
+   `mintSuiteTokens()` at start and runs its admin calls on the minted ops token, so a suite only ever
+   uses the root token to mint (18 files). CI keeps `NEXUS_ALLOW_ROOT_TOKEN=1` on purpose: the core job
+   drops and recreates the database between suite groups, which would invalidate any minted token, so the
+   dev root token is the one credential that survives a reset. No deployment path does that.
 3. Make `NEXUS_ROOT_TOKEN` optional, and refuse to start with it set unless `NEXUS_ALLOW_ROOT_TOKEN` is
    explicitly on (local dev only). **Done 2026-12-06.** `root_token_sha` is `Option<String>` and `is_root`
    is false without it; the core panics at startup if the root token is set without the allow flag. The

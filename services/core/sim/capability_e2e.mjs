@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus, money } from './nexus_client.mjs';
+import { Nexus, money, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const DB = process.env.NEXUS_DB_URL;
@@ -15,6 +15,8 @@ const PSQL = process.env.PSQL;
 const SECRET = process.env.NEXUS_GITHUB_WEBHOOK_SECRET || '';
 const MODE = process.env.CAP_MODE || 'full';
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'capability-e2e');
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
@@ -25,7 +27,7 @@ const sfx = crypto.randomBytes(3).toString('hex');
 const j = (r) => JSON.stringify(r.json ?? r.text).slice(0, 300);
 
 async function org(name) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   return { id: r.json.org_id, token: r.json.dev_token };
 }
@@ -108,7 +110,7 @@ async function full() {
   const anSec = await call(A, 'POST', `/v1/projects/${pSec.json.id}/analyze`, {});
   check('T-CAP-SEC-1', 'untrusted project asking for secrets -> 422 POLICY_SECRETS_DENIED, no capability created',
     anSec.status === 422 && anSec.json?.code === 'POLICY_SECRETS_DENIED' && sql(`SELECT count(*) FROM project_versions WHERE project_id='${pSec.json.id}'`) === '0', `${anSec.status} ${j(anSec)}`);
-  const tr = await nx.rootCall('POST', `/v1/sandbox/projects/${pSec.json.id}/trust`);
+  const tr = await nx.adminCall('POST', `/v1/sandbox/projects/${pSec.json.id}/trust`);
   const anSec2 = await call(A, 'POST', `/v1/projects/${pSec.json.id}/analyze`, {});
   check('T-CAP-SEC-2', 'even after review, secrets are refused in this round (no secret store) -> 422 secrets_not_available',
     tr.status === 200 && anSec2.status === 422 && (anSec2.json?.issues || []).some((i) => i.code === 'secrets_not_available'), `${tr.status} ${anSec2.status} ${j(anSec2)}`);
@@ -239,7 +241,7 @@ async function full() {
   const kinds = sql(`SELECT string_agg(DISTINCT event_type, ',' ORDER BY event_type) FROM outbox_events WHERE org_id='${A.id}'`);
   check('T-CAP-OUT-1', 'outbox records project.registered, project.version_analyzed, execution.created, execution.cancelled', ['project.registered', 'project.version_analyzed', 'execution.created', 'execution.cancelled'].every((e) => kinds.includes(e)), kinds);
   const acts = sql(`SELECT string_agg(DISTINCT action, ',' ORDER BY action) FROM audit_logs WHERE org_id='${A.id}'`);
-  const chain = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+  const chain = (await nx.adminCall('GET', '/v1/audit/verify')).json;
   check('T-CAP-AUD-1', 'audit_logs (existing table, reused) has project/execution actions and the hash chain still verifies', ['project.register', 'project.analyzed', 'project.analyze_rejected', 'execution.create', 'execution.cancel'].every((a) => acts.includes(a)) && chain?.chain_ok === true, `${acts} ${JSON.stringify(chain)}`);
   const log = process.env.NEXUS_SERVER_LOG ? fs.readFileSync(process.env.NEXUS_SERVER_LOG, 'utf8') : '';
   const leak = [SECRET, A.token, B.token, process.env.NEXUS_ROOT_TOKEN, 'one two three'].filter((s) => s && log.includes(s));

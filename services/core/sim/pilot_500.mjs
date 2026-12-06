@@ -5,7 +5,7 @@
 // Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, NEXUS_DB_URL, PSQL, PILOT_N (default 500), PILOT_CONCURRENCY (default 20).
 // Rate limits are expected to be lifted by the runner (NEXUS_RL_WRITES=100000); T-RL-1 covers limiting itself.
 import { execFileSync } from 'node:child_process';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 import { A, B, C, MUSE, CAPABILITY, startFixtureSite } from './agents.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
@@ -14,6 +14,8 @@ const PSQL = process.env.PSQL;
 const N = Number(process.env.PILOT_N || 500);
 const CONC = Number(process.env.PILOT_CONCURRENCY || 20);
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'pilot-500');
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { env: { ...process.env, PGTZ: 'UTC' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
@@ -22,13 +24,13 @@ const bal = async (token, w) => (await nx.orgCall(token, 'GET', `/v1/wallets/${w
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function org(name, mint) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available };
   // Mints are capped at 1000cr per call (BAD_AMOUNT 1..1e9): chunk, and fail fast on a refused mint
   // (silently ignoring it turned a clear 400 into N confusing BUDGET_EXCEEDEDs - the first pilot run).
   for (let left = mint; left > 0; left -= 1_000_000_000) {
-    const m = await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: Math.min(left, 1_000_000_000) });
+    const m = await nx.adminCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: Math.min(left, 1_000_000_000) });
     if (m.status !== 201) throw new Error(`mint refused (${m.status}): ${m.text}`);
   }
   return o;
@@ -99,7 +101,7 @@ try {
       if (r.err) { errs.push({ i, stage: 'toRunning', text: r.err.text?.slice(0, 120) }); continue; }
       const dv = await deliverAndVerify(w, v, r.task);
       if (dv.err) { errs.push({ i, stage: 'deliver', text: dv.err.text?.slice(0, 120) }); continue; }
-      const rv = await nx.rootCall('POST', `/v1/tasks/${r.task.id}/review`, MUSE.reviewBody('approve', 'pilot'));
+      const rv = await nx.adminCall('POST', `/v1/tasks/${r.task.id}/review`, MUSE.reviewBody('approve', 'pilot'));
       if (rv.status !== 201) { errs.push({ i, stage: 'review', text: rv.text?.slice(0, 120) }); continue; }
       const st = await waitState(r.task.id, 'SETTLED');
       if (st !== 'SETTLED') { errs.push({ i, stage: 'settle', text: `stuck at ${st}` }); continue; }

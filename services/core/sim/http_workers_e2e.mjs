@@ -5,12 +5,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus, SandboxAgent, canonical, money } from './nexus_client.mjs';
+import { Nexus, SandboxAgent, canonical, money, mintSuiteTokens } from './nexus_client.mjs';
 import { A, B, C, MUSE, CAPABILITY, startFixtureSite } from './agents.mjs';
 import { HttpWorker, PROFILES, taskText, pageUrls } from './http_worker.mjs';
 import { startMock } from './mocks/http_worker_mocks.mjs';
 
 const nx = new Nexus(process.env.NEXUS_BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'http-workers-e2e');
 const sql = (q) => execFileSync(process.env.PSQL, [process.env.NEXUS_DB_URL, '-X', '-At', '-c', q], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const C1 = 1_000_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,9 +29,9 @@ const nDeliv = (id) => Number(sql(`SELECT count(*) FROM task_deliverables d JOIN
 async function waitState(id, want, ms = 10000) { const end = Date.now() + ms; let st; while (Date.now() < end) { st = stateOf(id); if (st === want) return st; await sleep(100); } return st; }
 
 async function org(name, mint, policy) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available, escrow: r.json.wallets.escrow };
-  if (mint) await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
+  if (mint) await nx.adminCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
   if (policy) await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(policy[0]), daily_max: money(policy[1]), monthly_max: money(policy[2]) });
   return o;
 }
@@ -90,7 +92,7 @@ async function main() {
       const full = (await ver.call('GET', `/v1/tasks/${t.id}`)).json.latest_deliverable;
       const cv = await C.check(t, full);
       const v = await ver.call('POST', `/v1/tasks/${t.id}/verifications`, C.body(ver, res.submitted?.json?.deliverable_id, cv.verdict, cv.checks));
-      const rv = await nx.rootCall('POST', `/v1/tasks/${t.id}/review`, MUSE.reviewBody('approve', `${profile} adapter output checked`));
+      const rv = await nx.adminCall('POST', `/v1/tasks/${t.id}/review`, MUSE.reviewBody('approve', `${profile} adapter output checked`));
       const fin = await waitState(t.id, 'SETTLED');
       check(`HW-${P}-1`, `${profile}: accepted task -> adapter -> mock -> deliverable -> C pass -> Muse review -> settled; worker +2.85 test credits`,
         res.ok && cv.verdict === 'pass' && v.json?.state === 'VERIFIED' && rv.status === 201 && fin === 'SETTLED' && (await bal(oW.token, oW.avail)) - wBefore === 2_850_000,
@@ -177,7 +179,7 @@ async function main() {
       const full = (await ver.call('GET', `/v1/tasks/${t.id}`)).json.latest_deliverable;
       const cv = await C.check(t, full);
       await ver.call('POST', `/v1/tasks/${t.id}/verifications`, C.body(ver, did, cv.verdict, cv.checks));
-      await nx.rootCall('POST', `/v1/tasks/${t.id}/review`, MUSE.reviewBody('approve', 'ok'));
+      await nx.adminCall('POST', `/v1/tasks/${t.id}/review`, MUSE.reviewBody('approve', 'ok'));
       const fin = await waitState(t.id, 'SETTLED');
       const settles = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.id}' AND kind='settle'`));
       check(`HW-${P}-7b`, `${profile}: that task settles exactly once (1 settle txn, worker +2.85)`, fin === 'SETTLED' && settles === 1 && (await bal(oW.token, oW.avail)) - wBefore === 2_850_000, `${fin} ${settles}`);
@@ -205,7 +207,7 @@ async function main() {
   // Global: REAL_PAYMENTS still refused with the workers in place.
   {
     const st = (await nx.raw('GET', '/v1/payments/status')).json;
-    const on = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
+    const on = await nx.adminCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
     const oX = await org('Org X (worker payouts)', 0, null);
     const usd = await nx.orgCall(oX.token, 'POST', '/v1/payments/intents', { currency: 'USD', amount_micro: 2_850_000 });
     const p = spawnSync(process.env.NEXUS_BIN, [], { env: { ...process.env, NEXUS_BIND: '127.0.0.1:18081', NEXUS_REAL_PAYMENTS: 'true' }, timeout: 8000, encoding: 'utf8' });
@@ -215,7 +217,7 @@ async function main() {
     const log = fs.readFileSync(process.env.NEXUS_SERVER_LOG, 'utf8');
     const leaks = secrets.filter((s) => log.includes(s) || allLogs.some((l) => l.includes(s))).length;
     check('HW-ALL-INV', 'ledger sums to 0; no service key in the server log or adapter logs; audit chain verifies',
-      sum === 0 && leaks === 0 && (await nx.rootCall('GET', '/v1/audit/verify')).json.chain_ok, `sum=${sum} leaks=${leaks}`);
+      sum === 0 && leaks === 0 && (await nx.adminCall('GET', '/v1/audit/verify')).json.chain_ok, `sum=${sum} leaks=${leaks}`);
   }
   const pass = results.filter((r) => r.ok).length;
   console.log('\nPER PROFILE ' + Object.entries(perProfile).map(([k, [a, b]]) => `${k} ${a}/${b}`).join(' | '));

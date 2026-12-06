@@ -3,12 +3,14 @@
 // Needs: nexus-core on NEXUS_BASE, Postgres at NEXUS_DB_URL, psql at PSQL. Prints PASS/FAIL + RESULT.
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { Nexus, SandboxAgent } from './nexus_client.mjs';
+import { Nexus, SandboxAgent, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const DB = process.env.NEXUS_DB_URL;
 const PSQL = process.env.PSQL;
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'reputation-e2e');
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const sfx = crypto.randomBytes(3).toString('hex');
@@ -17,7 +19,7 @@ const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1',
 
 async function main() {
   if (!DB || !PSQL) throw new Error('NEXUS_DB_URL and PSQL are required');
-  const org = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `rep-${sfx}` });
+  const org = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `rep-${sfx}` });
   if (org.status !== 201) throw new Error('org ' + org.text);
   const a = new SandboxAgent(nx, `rep-agent-${sfx}`, 'Reputable');
   await a.register(org.json.org_id, org.json.dev_token);

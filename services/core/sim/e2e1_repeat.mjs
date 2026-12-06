@@ -3,11 +3,13 @@
 // Run via: E2E_REPEAT=100 scripts/run_e2e.sh <log>   (the script raises the per-agent write limit for this mode only).
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { Nexus, SandboxAgent, canonical, money } from './nexus_client.mjs';
+import { Nexus, SandboxAgent, canonical, money, mintSuiteTokens } from './nexus_client.mjs';
 import { A, B, C, MUSE, CAPABILITY, startFixtureSite } from './agents.mjs';
 
 const N = Number(process.argv[2] || 100);
 const nx = new Nexus(process.env.NEXUS_BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'e2e1-repeat');
 const sql = (q) => execFileSync(process.env.PSQL, [process.env.NEXUS_DB_URL, '-X', '-At', '-c', q], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const C1 = 1_000_000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -15,9 +17,9 @@ const bal = async (token, w) => (await nx.orgCall(token, 'GET', `/v1/wallets/${w
 const fees = () => Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
 
 async function org(name, mint, policy) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available, escrow: r.json.wallets.escrow };
-  if (mint) await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
+  if (mint) await nx.adminCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
   if (policy) o.policy = (await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(policy[0]), daily_max: money(policy[1]), monthly_max: money(policy[2]) })).json.id;
   return o;
 }
@@ -62,7 +64,7 @@ async function main() {
     const { verdict, checks } = await C.check(t.json, full);
     const v = await c.call('POST', `/v1/tasks/${t.json.id}/verifications`, C.body(c, dv.json.deliverable_id, verdict, checks));
     if (!(verdict === 'pass' && checks.evidence_rehash_matched === 3 && v.json?.state === 'VERIFIED')) fail.push('1.6');
-    const rv = await nx.rootCall('POST', `/v1/tasks/${t.json.id}/review`, MUSE.reviewBody('approve', `repeat ${i}`));
+    const rv = await nx.adminCall('POST', `/v1/tasks/${t.json.id}/review`, MUSE.reviewBody('approve', `repeat ${i}`));
     if (rv.status !== 201) fail.push('review');
     let st = '';
     for (let k = 0; k < 100 && st !== 'SETTLED'; k++) { st = sql(`SELECT state FROM task_requests WHERE id='${t.json.id}'`); if (st !== 'SETTLED') await sleep(100); }
@@ -74,7 +76,7 @@ async function main() {
           && rc.json.fee.amount_micro === 150_000 && trust.sample_size === i && trust.success_rate === 1)) fail.push('1.7');
     const nev = Number(sql(`SELECT count(*) FROM task_events WHERE task_id='${t.json.id}'`));
     const sum = Number(sql('SELECT coalesce(sum(amount_micro),0) FROM ledger_entries'));
-    const chain = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    const chain = (await nx.adminCall('GET', '/v1/audit/verify')).json;
     if (!(sum === 0 && nev === 8 && chain.chain_ok)) fail.push('1.8');
     if (fail.length === 0) pass++; else console.log(`iteration ${i} FAIL at ${fail.join(',')}`);
   }

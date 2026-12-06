@@ -6,18 +6,20 @@
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const PORT = Number(process.env.NEXUS_JOBS_PORT || 18090);
 const JOBS = `http://127.0.0.1:${PORT}`;
 const TOKEN = `jobs-${crypto.randomBytes(8).toString('hex')}`;
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'jobs-http-e2e');
 let n = 0, f = 0;
 const check = (name, ok, detail = '') => { n++; if (!ok) f++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const j = (r) => JSON.stringify(r.json ?? r.text).slice(0, 300);
 
-const org = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `jobs-${crypto.randomBytes(3).toString('hex')}` });
+const org = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `jobs-${crypto.randomBytes(3).toString('hex')}` });
 if (org.status !== 201) { console.error('org create failed', org.status, org.text.slice(0, 200)); process.exit(1); }
 const orgToken = org.json.dev_token;
 const orgCall = (method, path, body) => nx.orgCall(orgToken, method, path, body);

@@ -8,10 +8,12 @@
 // Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, NEXUS_RUN_URL, NEXUS_RESULT_FILE, NEXUS_MANIFEST, NEXUS_RUNNER_PRIV_JWK.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'runner-evidence');
 const SHA = '4649aa9700619f94cf9c66876e9549d83420e16c';
 const OTHER_SHA = '0123456789abcdef0123456789abcdef01234567';
 const RUN_URL = process.env.NEXUS_RUN_URL;
@@ -24,10 +26,10 @@ const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !
 const sign = (msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
 
 async function main() {
-  const adapter = await nx.rootCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
+  const adapter = await nx.adminCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
   check('P2-1', 'github_actions approved as an isolated adapter (audited root act)', adapter.status === 201, j(adapter));
 
-  const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `p2-runner-${Date.now()}` });
+  const o = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `p2-runner-${Date.now()}` });
   if (o.status !== 201) throw new Error('org ' + o.text);
   const org = { id: o.json.org_id, token: o.json.dev_token };
 
@@ -49,10 +51,10 @@ async function main() {
   const resJson = JSON.parse(resFile.toString());
   const art = crypto.createHash('sha256').update(resFile).digest('hex');
   const envelope = { artifact_sha256: art, capability_id: cap.id, details: { pattern: resJson.pattern, image: resJson.image, exits: resJson.runs?.map((r) => r.exit) }, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL };
-  const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...envelope, signature: sign(envelope) });
+  const imp = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...envelope, signature: sign(envelope) });
   check('P2-5', 'signed executed-evidence from the isolated run is accepted (201, execution row recorded)', imp.status === 201 && imp.json?.level === 'executed' && !!imp.json?.execution_id, j(imp));
   const envelope2 = { ...envelope, capability_id: cap2.id };
-  const imp2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap2.id}/evidence/import`, { ...envelope2, signature: sign(envelope2) });
+  const imp2 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap2.id}/evidence/import`, { ...envelope2, signature: sign(envelope2) });
   check('P2-5b', 'the same isolated run evidence also lifts text.count to executed (per-capability import)', imp2.status === 201 && imp2.json?.level === 'executed', j(imp2));
 
   const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
@@ -150,11 +152,11 @@ async function main() {
   check('P2-20', 'user-initiated cancel: execution cancelled AND the dispatched run really concludes cancelled at the provider', cinv.status === 201 && cx.status === 200 && cx.json?.status === 'cancelled' && runConclusion === 'cancelled', `invoke=${cinv.status} cancel=${j(cx)} gh=${runConclusion}`);
 
   const tampered = { ...envelope, signature: sign({ ...envelope, artifact_sha256: 'b'.repeat(64) }) };
-  const r1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);
+  const r1 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, tampered);
   check('P2-7', 'a signature over different bytes is refused (401 EVIDENCE_UNTRUSTED)', r1.status === 401 && r1.json?.code === 'EVIDENCE_UNTRUSTED', j(r1));
 
   const wrongSha = { ...envelope, pinned_commit_sha: OTHER_SHA };
-  const r2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...wrongSha, signature: sign(wrongSha) });
+  const r2 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...wrongSha, signature: sign(wrongSha) });
   check('P2-8', 'evidence pinned to a different commit is refused (409 SHA_MISMATCH)', r2.status === 409 && r2.json?.code === 'SHA_MISMATCH', j(r2));
 
   // P2-3: trust reset on source move. The live upstream check uses the same read-only GitHub API shape the
@@ -163,35 +165,35 @@ async function main() {
   const headSha = (await gh.text()).trim();
   check('P2-9', 'live upstream check: ripgrep HEAD has moved away from the pinned SHA (source changed)', gh.ok && /^[0-9a-f]{40}$/.test(headSha) && headSha !== SHA, `status=${gh.status} head=${headSha}`);
 
-  const reset = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'detected' });
-  const reset2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap2.id}/level`, { level: 'detected' });
+  const reset = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/level`, { level: 'detected' });
+  const reset2 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap2.id}/level`, { level: 'detected' });
   const afterReset = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   const afterReset2 = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap2.id}`);
   check('P2-10', 'on the move BOTH capabilities reset to detected and are NOT runnable or dispatchable any more', reset.status === 200 && reset2.status === 200 && afterReset.json?.evidence_level === 'detected' && afterReset.json?.runnable === false && afterReset.json?.dispatchable === false && afterReset2.json?.evidence_level === 'detected' && afterReset2.json?.runnable === false && afterReset2.json?.dispatchable === false, `${j(reset)} | ${j(reset2)}`);
 
-  const audit = await nx.rootCall('GET', '/v1/audit');
+  const audit = await nx.adminCall('GET', '/v1/audit');
   const rows = Array.isArray(audit.json) ? audit.json : [];
   check('P2-11', 'the reset is an audited event (capability.level_set targeting both capabilities)', audit.status === 200 && rows.some((r) => r.action === 'capability.level_set' && r.target === cap.id) && rows.some((r) => r.action === 'capability.level_set' && r.target === cap2.id), `status=${audit.status} rows=${rows.length}`);
 
   // P2-5: the source move files a pending human re-pin approval; the registry never re-pins itself, and even
   // an approved decision widens nothing by itself (a fresh manifest + signed evidence run must come first).
   const projId = p.json.project.id;
-  const repin = await nx.rootCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
+  const repin = await nx.adminCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
   check('P2-12', 'the source move files a pending re-pin approval (old pin -> live HEAD)', repin.status === 202 && repin.json?.status === 'pending' && repin.json?.old_sha === SHA && repin.json?.new_head_sha === headSha, j(repin));
   const repinId = repin.json?.approval_id;
 
-  const repin2 = await nx.rootCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
+  const repin2 = await nx.adminCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
   check('P2-13', 'a repeated source check returns the same pending approval (no stacking)', repin2.status === 200 && repin2.json?.already_pending === true && repin2.json?.approval_id === repinId, j(repin2));
 
   const stillPinned = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-14', 'with the request pending the project stays pinned and the capability stays detected/unrunnable', stillPinned.json?.commit_sha === SHA && stillPinned.json?.evidence_level === 'detected' && stillPinned.json?.runnable === false, j(stillPinned));
 
-  const denied = await nx.rootCall('POST', `/v1/approvals/${repinId}/decision`, { decision: 'denied', notes: 'sim: stay on the approved pin', reviewer: 'owner-sim' });
+  const denied = await nx.adminCall('POST', `/v1/approvals/${repinId}/decision`, { decision: 'denied', notes: 'sim: stay on the approved pin', reviewer: 'owner-sim' });
   const afterDeny = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-15', 'a denied re-pin leaves everything unchanged (denied, still pinned, still detected)', denied.status === 200 && denied.json?.status === 'denied' && afterDeny.json?.commit_sha === SHA && afterDeny.json?.evidence_level === 'detected' && afterDeny.json?.runnable === false, `${j(denied)} | ${j(afterDeny)}`);
 
-  const repin3 = await nx.rootCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
-  const approved = await nx.rootCall('POST', `/v1/approvals/${repin3.json?.approval_id}/decision`, { decision: 'approved', notes: 'sim: decision recorded', reviewer: 'owner-sim' });
+  const repin3 = await nx.adminCall('POST', `/v1/sandbox/projects/${projId}/repin-request`, { new_head_sha: headSha });
+  const approved = await nx.adminCall('POST', `/v1/approvals/${repin3.json?.approval_id}/decision`, { decision: 'approved', notes: 'sim: decision recorded', reviewer: 'owner-sim' });
   const afterApprove = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${cap.id}`);
   check('P2-16', 'even an APPROVED re-pin widens nothing by itself: executed=false, still pinned, still detected/unrunnable', repin3.status === 202 && approved.status === 200 && approved.json?.status === 'approved' && approved.json?.executed === false && afterApprove.json?.commit_sha === SHA && afterApprove.json?.evidence_level === 'detected' && afterApprove.json?.runnable === false, `${j(approved)} | ${j(afterApprove)}`);
 
