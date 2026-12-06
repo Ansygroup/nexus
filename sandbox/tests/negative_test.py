@@ -61,7 +61,7 @@ def org_dir(org, secret):
 da, db = org_dir(OA, "SECRET-OF-A"), org_dir(OB, "SECRET-OF-B")
 scan = ("import os\nfound=[]\nfor r,ds,fs in os.walk('/'):\n    if r.startswith(('/proc','/sys','/dev')): ds[:]=[]; continue\n    for f in fs:\n"
         "        try:\n            t=open(os.path.join(r,f),errors='ignore').read(4096)\n        except Exception: continue\n"
-        "        if 'SECRET-OF-B' in t: found.append(os.path.join(r,f))\nprint('LEAK',found) if found else print('OK-A-SAW', open('/work/input.json').read())")
+        "        if 'SECRET-OF-'+'B' in t: found.append(os.path.join(r,f))\nprint('LEAK',found) if found else print('OK-A-SAW', open('/work/input.json').read())")
 pathlib.Path(da, "t.py").write_text(scan); os.chmod(pathlib.Path(da, "t.py"), 0o644)
 cmd, name, t = runner.build_command(image, str(da), ["python3", "t.py"], org=OA)
 p = subprocess.run(cmd, capture_output=True, timeout=t + 20); so = p.stdout.decode(errors="replace")

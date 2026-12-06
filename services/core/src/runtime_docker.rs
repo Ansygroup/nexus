@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use uuid::Uuid;
 
 use super::runtime::{JobSpec, RunStatus, RuntimeAdapter, RuntimeError, RuntimeResult, RtResult, SubmitReceipt};
 
