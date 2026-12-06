@@ -57,9 +57,12 @@ export class NexusError extends Error {
 }
 
 export class NexusClient {
-  constructor(baseUrl, { rootToken } = {}) {
+  constructor(baseUrl, { rootToken, adminToken } = {}) {
     this.base = baseUrl.replace(/\/$/, '');
-    this.root = rootToken;
+    // ADR-041 step 2: admin calls use a minted, scoped admin token when one is given; the root
+    // token stays as the fallback so existing examples keep working until the root token is retired.
+    this.root = adminToken || rootToken;
+    this.adminTokenIsScoped = Boolean(adminToken);
     this.host = new URL(this.base).host;
   }
   async raw(method, path, { body, headers = {} } = {}) {

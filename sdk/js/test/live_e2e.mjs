@@ -7,7 +7,10 @@ import { NexusClient, Agent } from '../src/index.js';
 import { B, C, MUSE, startFixtureSite } from '../../../services/core/sim/agents.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
-const nx = new NexusClient(BASE, { rootToken: process.env.NEXUS_ROOT_TOKEN });
+const nx = new NexusClient(BASE, {
+  adminToken: process.env.NEXUS_ADMIN_TOKEN,
+  rootToken: process.env.NEXUS_ROOT_TOKEN,
+});
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const C1 = 1_000_000;
