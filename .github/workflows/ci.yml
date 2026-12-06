@@ -328,6 +328,28 @@ jobs:
           echo "== the dashboard container has no root token at all"
           if docker compose exec -T dashboard printenv NEXUS_ROOT_TOKEN >/dev/null 2>&1; then echo "FAIL: the dashboard still sees NEXUS_ROOT_TOKEN"; exit 1; else echo "no root token in the dashboard"; fi
 
+  quickstart:
+    # The user's path from a clean checkout: scripts/up.sh, then scripts/first-task.sh, with memory measured.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: scripts/up.sh from a clean checkout
+        run: |
+          trap 'docker compose logs --tail 80; docker compose down -v' EXIT
+          ( while true; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' >> /tmp/stats.txt; free -m | sed -n 2p >> /tmp/free.txt; sleep 2; done ) &
+          /usr/bin/time -v scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API|Elapsed' 
+          echo "== first task"
+          scripts/first-task.sh | tail -15
+          echo "== the settled task shows on the dashboard"
+          set -a; . ./.nexus.env; set +a
+          curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
+          curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED
+          echo "== memory (host total MB used, peak) and per-container usage"
+          awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB: /'
+          sort -u /tmp/stats.txt | sort | tail -12
+          echo "== secrets file mode"; stat -c '%a' .nexus.env | grep -qx 600
+
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
     # No secrets, read-only token. Nothing from a third party runs here.

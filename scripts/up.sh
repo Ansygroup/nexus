@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# One command to bring the NEXUS sandbox stack up on this machine (docker + compose v2 required).
+# Secrets are generated once into .nexus.env (mode 600, git-ignored) and reused on later runs.
+# Sandbox credits only; real payments are hard-locked OFF (G-LEGAL). Nothing leaves 127.0.0.1.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+ENVF=.nexus.env
+rnd() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+
+if [ ! -f "$ENVF" ]; then
+  umask 077
+  DASH_PASSWORD="$(rnd 8)"
+  {
+    echo "NEXUS_DB_PASSWORD=$(rnd 16)"
+    echo "NEXUS_JOBS_TOKEN=$(rnd 32)"
+    echo "DASH_USER=ops"
+    echo "DASH_PASSWORD=$DASH_PASSWORD"
+    echo "DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d' ' -f1)"
+    echo "DASH_SESSION_SECRET=$(rnd 32)"
+  } > "$ENVF"
+  echo "wrote $ENVF (secrets, mode 600)"
+fi
+set -a; . "./$ENVF"; set +a
+
+docker compose up -d --build --wait db
+if ! grep -q '^NEXUS_ADMIN_TOKEN=' "$ENVF"; then
+  ADMIN=$(docker compose run --rm -T --no-deps --entrypoint nexus-core core mint-admin-token --name bootstrap \
+    --scopes tokens:admin,read,registry:write,settlement:write,approvals:decide,capabilities:write | tail -1)
+  case "$ADMIN" in nxs_admin_*) ;; *) echo "bootstrap token was not minted (a live admin token may already exist in this database; run 'docker compose down -v' for a clean start)"; exit 1;; esac
+  echo "NEXUS_ADMIN_TOKEN=$ADMIN" >> "$ENVF"
+fi
+set -a; . "./$ENVF"; set +a
+
+docker compose up -d --build --wait core
+mint() { curl -sf -X POST -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" -H 'content-type: application/json' -d "$1" \
+  http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
+if ! grep -q '^NEXUS_DASHBOARD_TOKEN=' "$ENVF"; then
+  echo "NEXUS_DASHBOARD_TOKEN=$(mint '{"name":"dashboard-read","scopes":["read"],"expires_in_days":90}')" >> "$ENVF"
+  echo "NEXUS_CORE_TOKEN=$(mint '{"name":"jobs-surface","scopes":["registry:write","read","capabilities:write"],"expires_in_days":90}')" >> "$ENVF"
+fi
+set -a; . "./$ENVF"; set +a
+docker compose up -d --build --wait
+
+curl -sf http://127.0.0.1:18080/v1/health >/dev/null
+echo "NEXUS is up."
+echo "  core API:  http://127.0.0.1:18080/v1/health"
+echo "  dashboard: http://127.0.0.1:3900  (user ops, password in $ENVF as DASH_PASSWORD)"
+echo "  next:      scripts/first-task.sh"
