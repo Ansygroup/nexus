@@ -3,7 +3,7 @@
 // Needs: nexus-core on NEXUS_BASE, local Postgres at NEXUS_DB_URL, psql at PSQL. Prints PASS/FAIL per check.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { Nexus, SandboxAgent, Keypair, canonical, sha256hex, sigBase, contentDigest, money } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens, SandboxAgent, Keypair, canonical, sha256hex, sigBase, contentDigest, money } from './nexus_client.mjs';
 import { A, B, C, MUSE, CAPABILITY, startFixtureSite } from './agents.mjs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -26,13 +26,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stateOf = (id) => sql(`SELECT state FROM task_requests WHERE id='${id}'`);
 // The background settlement worker (NEXUS_SETTLE_INTERVAL_MS) settles approved tasks; tests just wait for it.
 async function waitState(id, want, ms = 10000) { const end = Date.now() + ms; let st; while (Date.now() < end) { st = stateOf(id); if (st === want) return st; await sleep(100); } return st; }
-const review = (id, verdict, notes, extra) => nx.rootCall('POST', `/v1/tasks/${id}/review`, MUSE.reviewBody(verdict, notes, extra));
+const review = (id, verdict, notes, extra) => nx.adminCall('POST', `/v1/tasks/${id}/review`, MUSE.reviewBody(verdict, notes, extra));
 
 async function org(name, { mint = 0, policy } = {}) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   const o = { id: r.json.org_id, token: r.json.dev_token, avail: r.json.wallets.available, escrow: r.json.wallets.escrow };
-  if (mint) await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
+  if (mint) await nx.adminCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: mint });
   if (policy) {
     const p = await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(policy[0]), daily_max: money(policy[1]), monthly_max: money(policy[2]), ...(policy[3] || {}) });
     o.policy = p.json?.id;
@@ -78,6 +78,13 @@ async function main() {
   const site = await startFixtureSite(Number(process.env.FIXTURE_PORT || 18090));
   const target = site.base + '/';
   console.log(`# NEXUS Phase 1 M1+M2 E2E run ${new Date().toISOString()} | core ${BASE} | fixture ${site.base} | sandbox credits only`);
+
+  // ADR-041 step 2: the suite does its admin work on minted, scoped tokens. The root token is used here,
+  // once, to mint them, and nowhere else in the run; nx.mintCall is the only route that can mint.
+  {
+    await mintSuiteTokens(nx, 'e2e-suite');
+    console.log('# admin calls run on minted scoped tokens: e2e-suite-ops (5 scopes, no tokens:admin) + e2e-suite-mint (tokens:admin only)');
+  }
 
   // ---------- signing vector shared with Rust (auth::tests::signature_vector) ----------
   {
@@ -207,7 +214,7 @@ async function main() {
       fin === 'SETTLED' && bB === 2_850_000 && fee === 150_000 && esc === 0 && sigOk && rc.json.fee.amount_micro === 150_000 && trust.sample_size === 1 && trust.success_rate === 1,
       `${v.text} B=${bB} fee=${fee} esc=${esc} sig=${sigOk} trust=${JSON.stringify(trust)}`);
     const nev = Number(sql(`SELECT count(*) FROM task_events WHERE task_id='${t.json.id}'`));
-    const chain = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    const chain = (await nx.adminCall('GET', '/v1/audit/verify')).json;
     check('E2E-1.8', 'invariants: ledger sums to 0; 8 task_events; audit chain verifies end to end', ledgerSum() === 0 && nev === 8 && chain.chain_ok && chain.rows > 10, `sum=${ledgerSum()} events=${nev} ${JSON.stringify(chain)}`);
     e1 = t.json;
   }
@@ -257,7 +264,7 @@ async function main() {
     const f = await e.call('POST', `/v1/tasks/${t.json.id}/authorize`, body, { idem: key, ifMatch: q.json.state_version });
     const st1 = sql(`SELECT state FROM task_requests WHERE id='${t.json.id}'`);
     const n1 = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}'`)) + Number(sql(`SELECT count(*) FROM task_contracts WHERE task_id='${t.json.id}'`));
-    await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: oE.id, amount_micro: 5 * C1 });
+    await nx.adminCall('POST', '/v1/sandbox/credits', { org_id: oE.id, amount_micro: 5 * C1 });
     const ok = await e.call('POST', `/v1/tasks/${t.json.id}/authorize`, body, { idem: key, ifMatch: q.json.state_version });
     const reserves = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}' AND kind='reserve'`));
     check('E2E-3', 'reserve fails at commit (insufficient credits) -> nothing persisted, still QUOTED; retry with same key -> exactly one reserve',
@@ -283,7 +290,7 @@ async function main() {
     const before = await bal(oX.token, oX.avail);
     const r = await toRunning(x, b, c, target, { deadlineSec: 3 });
     await sleep(3500);
-    const sw = await nx.rootCall('POST', '/v1/sandbox/sweep-deadlines', {});
+    const sw = await nx.adminCall('POST', '/v1/sandbox/sweep-deadlines', {});
     const st = sql(`SELECT state FROM task_requests WHERE id='${r.task.id}'`);
     const path = sql(`SELECT string_agg(to_state, '>' ORDER BY id) FROM task_events WHERE task_id='${r.task.id}'`);
     check('E2E-5', 'B misses the deadline -> RUNNING -> EXPIRED -> REFUNDED; escrow returned', r.accept?.json?.state === 'RUNNING' && st === 'REFUNDED' && path.endsWith('RUNNING>EXPIRED>REFUNDED') && (await bal(oX.token, oX.avail)) === before, `${sw.text} ${st} ${path}`);
@@ -521,9 +528,9 @@ async function main() {
     const r = await toVerified(x);
     const rv = await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 2 });
     const fin = await waitState(r.task.id, 'SETTLED', 15000);
-    const st = (await nx.rootCall('GET', `/v1/tasks/${r.task.id}/settlement`)).json;
+    const st = (await nx.adminCall('GET', `/v1/tasks/${r.task.id}/settlement`)).json;
     const caps = sql(`SELECT string_agg(details->>'status', ',' ORDER BY id) FROM audit_logs WHERE action='payment.capture' AND details->>'task'='${r.task.id}'`);
-    const again = await nx.rootCall('POST', '/v1/sandbox/run-settlements', {});
+    const again = await nx.adminCall('POST', '/v1/sandbox/run-settlements', {});
     check('M2-WRK-1', 'settlement_pending x2 then settled by the background worker: attempts 3, audit pending,pending,settled, exactly 1 settle txn; rerun is a no-op',
       rv.status === 201 && fin === 'SETTLED' && st.status === 'settled' && st.attempts === 3 && caps === 'settlement_pending,settlement_pending,settled' && settleCount(r.task.id) === 1
       && !again.json.processed.some((p) => p.task_id === r.task.id) && st.external_ref?.startsWith('sim_capture_'), `${fin} ${JSON.stringify(st)} ${caps}`);
@@ -533,7 +540,7 @@ async function main() {
     const bBefore = await bal(oB.token, oB.avail);
     const r = await toVerified(x);
     await review(r.task.id, 'approve', 'ok');
-    await Promise.all([0, 1, 2, 3, 4].map(() => nx.rootCall('POST', '/v1/sandbox/run-settlements', {})));
+    await Promise.all([0, 1, 2, 3, 4].map(() => nx.adminCall('POST', '/v1/sandbox/run-settlements', {})));
     const fin = await waitState(r.task.id, 'SETTLED');
     check('M2-WRK-2', 'idempotent worker: 5 concurrent runs + background loop -> 1 settle txn, B +2.85 once', fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, fin);
   }
@@ -547,20 +554,20 @@ async function main() {
     const evB = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'log', body: 'worker log: all pages crawled' });
     const evX = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'message', body: 'the about page is missing from the report' });
     const evC = await c.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'other', body: 'not a party' });
-    const gd = await nx.rootCall('GET', `/v1/disputes/${dp.json.dispute_id}`);
+    const gd = await nx.adminCall('GET', `/v1/disputes/${dp.json.dispute_id}`);
     check('M2-DSP-EV1', 'dispute evidence (M3): both parties submit (201), non-party refused (403), root reads the trail newest-first',
       evB.status === 201 && evX.status === 201 && evC.status === 403 && evC.json.code === 'NOT_PARTY'
       && gd.status === 200 && gd.json.evidence.length === 2 && gd.json.evidence[0].submitted_by === x.id && gd.json.status === 'open' && !!gd.json.evidence_deadline_at, `${evB.text} ${evX.text} ${evC.text} ${gd.text}`);
     const gdC = await c.call('GET', `/v1/disputes/${dp.json.dispute_id}`);
     check('M2-DSP-EV2', 'dispute read is party-or-root only (403 for others)', gdC.status === 403 && gdC.json.code === 'NOT_PARTY', gdC.text);
-    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer, notes: 'requester is right' });
+    const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer, notes: 'requester is right' });
     check('M2-DSP-1', 'dispute: worker cannot open one (403); requester opens -> DISPUTED; approve blocked; resolve refund -> REFUNDED, requester whole, dispute_lost for B',
       byWorker.status === 403 && dp.status === 201 && dp.json.state === 'DISPUTED' && ap.status === 409 && rs.status === 200 && rs.json.state === 'REFUNDED'
       && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
       && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_lost'`)) === 1, `${byWorker.text} ${dp.text} ${ap.text} ${rs.text}`);
     const evLate = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'other', body: 'too late' });
     check('M2-DSP-EV3', 'evidence refused after resolution (409 DISPUTE_CLOSED)', evLate.status === 409 && evLate.json.code === 'DISPUTE_CLOSED', evLate.text);
-    const twice = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
+    const twice = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
     check('M2-DSP-3', 'a resolved dispute cannot be resolved again (409 DISPUTE_CLOSED)', twice.status === 409 && twice.json.code === 'DISPUTE_CLOSED', twice.text);
   }
   {
@@ -574,7 +581,7 @@ async function main() {
     check('M2-DSP-EV4', 'evidence refused past the deadline (409 EVIDENCE_CLOSED)', evExp.status === 409 && evExp.json.code === 'EVIDENCE_CLOSED', evExp.text);
     await sleep(700);
     const held = stateOf(r.task.id) === 'DISPUTED' && settleCount(r.task.id) === 0 && sql(`SELECT status FROM payment_settlements WHERE task_id='${r.task.id}'`) === 'cancelled';
-    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'work is fine' });
+    const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'work is fine' });
     const fin = await waitState(r.task.id, 'SETTLED');
     check('M2-DSP-2', 'dispute while settlement pending -> settlement held (cancelled, no settle); resolve settle -> worker settles once, B +2.85, dispute_won',
       dp.json.settlement_held === true && held && rs.status === 200 && fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000
@@ -586,11 +593,11 @@ async function main() {
     const r = await toVerified(x);
     await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'appeal path' });
-    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'worker wins round 1' });
+    const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'worker wins round 1' });
     sql(`UPDATE payment_settlements SET pending_rounds=10 WHERE task_id='${r.task.id}'`); // sandbox knob: keep the provider pending so the appeal is deterministic
     const apC = await c.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'not a party' });
     const apB = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'new evidence: the crawl log was truncated' });
-    const gd = await nx.rootCall('GET', `/v1/disputes/${dp.json.dispute_id}`);
+    const gd = await nx.adminCall('GET', `/v1/disputes/${dp.json.dispute_id}`);
     check('M2-APL-1', 'appeal: non-party refused (403); provider appeals a settled ruling -> appealed, settlement held again, fresh 24h evidence window, appeal recorded',
       rs.status === 200 && apC.status === 403 && apC.json.code === 'NOT_PARTY' && apB.status === 201
       && apB.json.status === 'appealed' && apB.json.original_resolution === 'resolved_settle' && apB.json.settlement_held === true && !!apB.json.evidence_deadline_at
@@ -601,7 +608,7 @@ async function main() {
     const ev = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'artifact', body: 'full page capture attached' });
     check('M2-APL-3', 'evidence re-opens during arbitration (201)', ev.status === 201, ev.text);
     const arbC = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: 'mallory' });
-    const arb0 = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: MUSE.reviewer, notes: 'the new evidence flips it' });
+    const arb0 = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'refund', reviewer: MUSE.reviewer, notes: 'the new evidence flips it' });
     check('M2-APL-4', 'arbitration is root-only (agent 401); ruling refund on an appealed settle -> real refund, REFUNDED, requester whole, dispute_lost, final resolved_refund',
       arbC.status === 401 && arb0.status === 200 && arb0.json.state === 'REFUNDED' && arb0.json.status === 'resolved_refund' && !!arb0.json.refund_transaction_id
       && (await bal(oX.token, oX.avail)) === xBefore && settleCount(r.task.id) === 0
@@ -613,14 +620,14 @@ async function main() {
     // Appeal of an executed refund: recorded for arbitration, but the money is final; only uphold is possible.
     const r = await toVerified(x);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'refund then appeal' });
-    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer });
+    const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer });
     const ap = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'the work was complete' });
     check('M2-APL-6', 'appeal of an executed refund is accepted but flagged final (refund_executed_final, no settlement touched)',
       rs.status === 200 && ap.status === 201 && ap.json.original_resolution === 'resolved_refund' && ap.json.refund_executed_final === true && ap.json.settlement_held === false, `${rs.text} ${ap.text}`);
-    const arbSettle = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'settle', reviewer: MUSE.reviewer });
+    const arbSettle = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'settle', reviewer: MUSE.reviewer });
     check('M2-APL-7', 'arbitration cannot reverse an executed refund (409 REFUND_FINAL, no settle queued)',
       arbSettle.status === 409 && arbSettle.json.code === 'REFUND_FINAL' && settleCount(r.task.id) === 0, arbSettle.text);
-    const arbUp = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer, notes: 'refund stands' });
+    const arbUp = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer, notes: 'refund stands' });
     check('M2-APL-8', 'uphold closes the appeal: status back to resolved_refund, arbitrated_at recorded',
       arbUp.status === 200 && arbUp.json.status === 'resolved_refund' && arbUp.json.ruling === 'uphold'
       && sql(`SELECT arbitrated_at IS NOT NULL FROM dispute_appeals WHERE dispute_id='${dp.json.dispute_id}'`) === 't', arbUp.text);
@@ -630,8 +637,8 @@ async function main() {
     const r = await toVerified(x);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'guards' });
     const apOpen = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too early' });
-    const arbOpen = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer });
-    const rs = await nx.rootCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
+    const arbOpen = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer });
+    const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
     sql(`UPDATE payment_settlements SET status='cancelled', pending_rounds=0 WHERE task_id='${r.task.id}' AND status IN ('pending','settlement_pending')`); // keep a QUEUED settlement from running (determinism); never flip one the worker already settled
     sql(`UPDATE disputes SET resolved_at = now() - interval '49 hours' WHERE id='${dp.json.dispute_id}'`);
     const apExp = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too late' });
@@ -641,11 +648,11 @@ async function main() {
   }
   {
     // Reconciliation against the simulated provider statement file: clean, then tampered (flagged, never fixed).
-    const stmt = (await nx.rootCall('GET', '/v1/sandbox/payments/statement')).json;
+    const stmt = (await nx.adminCall('GET', '/v1/sandbox/payments/statement')).json;
     const file = path.join(os.tmpdir(), `nexus_sim_statement_${process.pid}.json`);
     fs.writeFileSync(file, JSON.stringify(stmt, null, 2));
     const lines = JSON.parse(fs.readFileSync(file, 'utf8')).statement;
-    const clean = await nx.rootCall('POST', '/v1/sandbox/reconcile', { statement: lines });
+    const clean = await nx.adminCall('POST', '/v1/sandbox/reconcile', { statement: lines });
     check('M2-REC-0', `reconciliation vs the simulated statement file (${lines.length} settled lines) -> all matched, 0 mismatches`,
       lines.length >= 5 && clean.json.matched === lines.length && clean.json.mismatched === 0, clean.text);
     const ledgerBefore = sql('SELECT count(*)||\':\'||coalesce(sum(amount_micro),0) FROM ledger_entries');
@@ -655,7 +662,7 @@ async function main() {
     const dropped = tampered.splice(1, 1)[0];
     tampered.push({ external_ref: 'sim_capture_ffffffffffffffff', task_id: crypto.randomUUID(), amount_micro: 42, currency: 'NXC_SANDBOX' });
     fs.writeFileSync(file, JSON.stringify({ provider: 'simulated', statement: tampered }));
-    const bad = await nx.rootCall('POST', '/v1/sandbox/reconcile', JSON.parse(fs.readFileSync(file, 'utf8')));
+    const bad = await nx.adminCall('POST', '/v1/sandbox/reconcile', JSON.parse(fs.readFileSync(file, 'utf8')));
     fs.unlinkSync(file);
     const kinds = (bad.json.items || []).map((i) => i.kind).sort().join(',');
     check('M2-REC-1', 'tampered statement (amount +1, one line missing, one unknown) -> 3 mismatches flagged; ledger and settlements unchanged; run recorded; auto_fixed 0',
@@ -669,9 +676,9 @@ async function main() {
     check('M2-CAP-0', 'payments status: provider simulated, real_payments disabled + locked, G-LEGAL not passed, all real-money caps 0, AML not_configured',
       st.provider === 'simulated' && st.real_payments.enabled === false && st.real_payments.compiled_in === false && st.g_legal.passed === false
       && Object.entries(st.real_money_caps).every(([k, v]) => k === 'currency' || v === 0) && st.aml === 'not_configured', JSON.stringify(st));
-    const on = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
-    const prov = await nx.rootCall('POST', '/v1/sandbox/payments/config', { provider: 'any_real_provider' });
-    const cap = await nx.rootCall('POST', '/v1/sandbox/payments/config', { real_money_caps: { per_task_micro: 100 } });
+    const on = await nx.adminCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
+    const prov = await nx.adminCall('POST', '/v1/sandbox/payments/config', { provider: 'any_real_provider' });
+    const cap = await nx.adminCall('POST', '/v1/sandbox/payments/config', { real_money_caps: { per_task_micro: 100 } });
     const audited = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payments.config.enable_refused'"));
     const after = (await nx.raw('GET', '/v1/payments/status')).json;
     check('M2-RP-1', 'API: enabling REAL_PAYMENTS, switching provider or raising a real cap -> 403 REAL_PAYMENTS_LOCKED x3, audited x3; status unchanged',
@@ -747,7 +754,7 @@ async function main() {
     const r = await toRunning(k, b, c, target);
     const rv = await nx.orgCall(oK.token, 'POST', `/v1/agents/${k.id}/keys/k1/revoke`, { reason: 'test: key compromise drill' });
     const after = await k.call('POST', '/v1/tasks', A.taskBody(target));
-    const refund = await nx.rootCall('POST', `/v1/tasks/${r.task.id}/cancel`, {});
+    const refund = await nx.adminCall('POST', `/v1/tasks/${r.task.id}/cancel`, {});
     check('E2E-9', 'A\'s key revoked mid-task -> new requests 401 KEY_REVOKED; the in-flight task is refunded by an admin', rv.status === 200 && after.status === 401 && after.json.code === 'KEY_REVOKED' && refund.json?.state === 'REFUNDED' && (await bal(oK.token, oK.avail)) === 10 * C1, `${after.text} ${refund.text}`);
   }
 
@@ -792,7 +799,7 @@ async function main() {
     const identical = new Set(storm.filter((r) => r.status === 201).map((r) => r.text)).size <= 1;
     check('M4-LOAD-2', 'idempotency storm: 8 concurrent same-key creates -> at most ONE task created, 201 replies identical, no 5xx',
       created.size <= 1 && identical && storm.every((r) => r.status < 500), `statuses=${storm.map((r) => r.status)} created=${created.size}`);
-    for (const t of created) { const rv = await nx.rootCall('POST', `/v1/tasks/${t}/cancel`, {}); }
+    for (const t of created) { const rv = await nx.adminCall('POST', `/v1/tasks/${t}/cancel`, {}); }
     const health = await nx.raw('GET', '/v1/health');
     check('M4-LOAD-3', 'server healthy after the load and the storm', health.status === 200, health.text);
   }
@@ -842,7 +849,7 @@ async function main() {
     const q2 = await bg.call('POST', `/v1/tasks/${quoted.json.id}/quotes`, B.quoteBody(bg, quoted.json.id, 3 * C1));
     const discovering = await xg.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1, deadlineSec: 3 }));
     await sleep(3500);
-    const [sw1, sw2] = await Promise.all([nx.rootCall('POST', '/v1/sandbox/sweep-deadlines', {}), nx.rootCall('POST', '/v1/sandbox/sweep-deadlines', {})]);
+    const [sw1, sw2] = await Promise.all([nx.adminCall('POST', '/v1/sandbox/sweep-deadlines', {}), nx.adminCall('POST', '/v1/sandbox/sweep-deadlines', {})]);
     const st = (id) => sql(`SELECT state FROM task_requests WHERE id='${id}'`);
     const rCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='refund'`));
     const okRuns = runs.every((r) => !r.err);
@@ -872,7 +879,7 @@ async function main() {
       // now a settlement is pending: race the client's dispute against a settlement pass
       const [dsp] = await Promise.all([
         xg2.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'race: report incomplete' }),
-        nx.rootCall('POST', '/v1/sandbox/run-settlements', {}),
+        nx.adminCall('POST', '/v1/sandbox/run-settlements', {}),
       ]);
       const settled = sCount2(r.task.id);
       const finalState = sql(`SELECT state FROM task_requests WHERE id='${r.task.id}'`);
@@ -895,16 +902,16 @@ async function main() {
     const log = SERVER_LOG ? fs.readFileSync(SERVER_LOG, 'utf8') : '';
     const leaks = ['"d":', 'target_url', 'inline_result', 'PRIVATE KEY', 'nxs_dev_', process.env.NEXUS_ROOT_TOKEN].filter((s) => s && log.includes(s));
     check('T-LOG-1', 'server log has no request bodies, key material or tokens', SERVER_LOG && leaks.length === 0, `leaks=${leaks} bytes=${log.length}`);
-    const ok = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    const ok = (await nx.adminCall('GET', '/v1/audit/verify')).json;
     sql("ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_immutable; UPDATE audit_logs SET details = '{\"tampered\":true}' WHERE id = 3; ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_immutable;");
-    const broken = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+    const broken = (await nx.adminCall('GET', '/v1/audit/verify')).json;
     check('T-AUD-1', 'audit hash chain recomputes from row 1; editing one row (as DB superuser) breaks it at that row', ok.chain_ok && !broken.chain_ok && broken.first_broken_id === 3, `${JSON.stringify(ok)} ${JSON.stringify(broken)}`);
   }
 
   // ---------- K-0 (ADR-039): the receipt key chain is published and consistent, with no private material ----------
   {
-    const keys = await nx.rootCall('GET', '/v1/nexus/keys');
-    const single = await nx.rootCall('GET', '/v1/nexus/key');
+    const keys = await nx.adminCall('GET', '/v1/nexus/keys');
+    const single = await nx.adminCall('GET', '/v1/nexus/key');
     const kj = keys.json || {};
     const chain = Array.isArray(kj.chain) ? kj.chain : [];
     const genesis = chain[0] || {};
@@ -959,24 +966,33 @@ async function main() {
 
   // ---------- ADM-1 (ADR-041): admin tokens carry scopes, expire and revoke ----------
   {
-    const mint = await nx.rootCall('POST', '/v1/admin/tokens', { name: 'e2e-admin', scopes: ['read'], expires_in_days: 1 });
+    const mint = await nx.mintCall('POST', '/v1/admin/tokens', { name: 'e2e-admin', scopes: ['read'], expires_in_days: 1 });
     const tok = mint.json && mint.json.token ? mint.json.token : '';
     const asTok = (method, path, obj) => nx.raw(method, path, {
       body: obj === undefined ? undefined : JSON.stringify(obj),
       headers: { authorization: `Bearer ${tok}`, 'idempotency-key': `adm-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}` },
     });
-    const listed = await nx.rootCall('GET', '/v1/admin/tokens');
+    const listed = await nx.mintCall('GET', '/v1/admin/tokens');
     const row = Array.isArray(listed.json) ? listed.json.find((t) => t.id === (mint.json && mint.json.id)) : null;
     const allowed = await asTok('GET', '/v1/tasks');
     const denied = await asTok('POST', '/v1/sandbox/orgs', { name: 'adm-denied-org' });
-    const badScope = await nx.rootCall('POST', '/v1/admin/tokens', { name: 'bad-scope', scopes: ['nope:write'], expires_in_days: 1 });
-    const rev = await nx.rootCall('DELETE', `/v1/admin/tokens/${mint.json.id}`);
+    const badScope = await nx.mintCall('POST', '/v1/admin/tokens', { name: 'bad-scope', scopes: ['nope:write'], expires_in_days: 1 });
+    const rev = await nx.mintCall('DELETE', `/v1/admin/tokens/${mint.json.id}`);
     const afterRevoke = await asTok('GET', '/v1/tasks');
-    const listedAfter = await nx.rootCall('GET', '/v1/admin/tokens');
+    const listedAfter = await nx.mintCall('GET', '/v1/admin/tokens');
     const revokedRow = Array.isArray(listedAfter.json) ? listedAfter.json.find((t) => t.id === mint.json.id) : null;
     check('ADM-1', 'ADR-041: a minted token carries only its scopes (read works, registry:write is 403), the list shows metadata but never a value, an unknown scope is refused, and the token dies the moment it is revoked',
       mint.status === 201 && typeof tok === 'string' && tok.startsWith('nxs_admin_') && Boolean(row) && row.revoked_at === null && allowed.status === 200 && denied.status === 403 && badScope.status === 400 && rev.status === 200 && afterRevoke.status === 401 && Boolean(revokedRow) && typeof revokedRow.revoked_at === 'string',
       `mint=${mint.status} listed=${listed.status} allowed=${allowed.status} denied=${denied.status} bad=${badScope.status} rev=${rev.status} after=${afterRevoke.status}`);
+  }
+
+  // ---------- ADM-2 (ADR-041 step 2): this suite does not run on the root token ----------
+  {
+    const opsMint = await nx.raw('POST', '/v1/admin/tokens', { body: JSON.stringify({ name: 'ops-cannot-mint', scopes: ['read'], expires_in_days: 1 }), headers: { authorization: `Bearer ${nx.admin}`, 'idempotency-key': nx.idem() } });
+    const opsList = await nx.adminCall('GET', '/v1/admin/tokens');
+    check('ADM-2', "ADR-041 step 2: the suite's admin token is a minted token without tokens:admin (minting with it is 403, listing tokens is 403), so no check above depends on the root token",
+      Boolean(nx.admin) && nx.admin !== nx.root && opsMint.status === 403 && opsList.status === 403,
+      `mint=${opsMint.status} list=${opsList.status} same=${nx.admin === nx.root}`);
   }
 
   const pass = results.filter((r) => r.ok).length;

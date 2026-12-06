@@ -39,8 +39,26 @@ export function sigBase(method, targetUri, contentDigest, params) {
 }
 export const contentDigest = (body) => `sha-256=:${sha256b64(body)}:`;
 
+// ADR-041 step 2: give a suite minted scoped tokens instead of the root token. The root token is used once,
+// here, to mint: an ops token with every scope except tokens:admin (the admin routes) and a mint token that
+// holds only tokens:admin (minting, listing, revoking). Returns the two values.
+export async function mintSuiteTokens(nx, name = 'suite') {
+  const mk = async (suffix, scopes) => {
+    const r = await nx.rootCall('POST', '/v1/admin/tokens', { name: `${name}-${suffix}`, scopes, expires_in_days: 1 });
+    if (r.status !== 201 || !r.json || !r.json.token) throw new Error(`mint ${name}-${suffix}: ${r.status} ${r.text}`);
+    return r.json.token;
+  };
+  nx.admin = await mk('ops', ['registry:write', 'settlement:write', 'approvals:decide', 'capabilities:write', 'read']);
+  nx.mint = await mk('mint', ['tokens:admin']);
+  return { admin: nx.admin, mint: nx.mint };
+}
+
 export class Nexus {
-  constructor(base, rootToken) { this.base = base; this.root = rootToken; this.host = new URL(base).host; }
+  // rootToken is the operator secret. admin/mint are optional minted scoped tokens (ADR-041) that the
+  // suites prefer: adminCall/mintCall fall back to the root token only while those are unset.
+  constructor(base, rootToken, { adminToken = null, mintToken = null } = {}) {
+    this.base = base; this.root = rootToken; this.admin = adminToken; this.mint = mintToken; this.host = new URL(base).host;
+  }
   async raw(method, path, { body, headers = {} } = {}) {
     const res = await fetch(this.base + path, { method, headers: { 'content-type': 'application/json', ...headers }, body });
     const text = await res.text();
@@ -50,6 +68,14 @@ export class Nexus {
   idem() { return 'idem-' + crypto.randomUUID(); }
   rootCall(method, path, obj, idem = this.idem()) {
     return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${this.root}`, 'idempotency-key': idem } });
+  }
+  // Admin routes on a minted token that holds every scope except tokens:admin.
+  adminCall(method, path, obj, idem = this.idem()) {
+    return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${this.admin || this.root}`, 'idempotency-key': idem } });
+  }
+  // Token minting/listing/revoking on a minted token that holds only tokens:admin.
+  mintCall(method, path, obj, idem = this.idem()) {
+    return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${this.mint || this.root}`, 'idempotency-key': idem } });
   }
   orgCall(token, method, path, obj, idem = this.idem()) {
     return this.raw(method, path, { body: obj === undefined ? undefined : JSON.stringify(obj), headers: { authorization: `Bearer ${token}`, 'idempotency-key': idem } });
