@@ -101,4 +101,6 @@ jobs:
         run: node sim/scout.mjs "${{ steps.topic.outputs.topic }}" "${{ steps.topic.outputs.limit }}" 2>&1 | tee /tmp/scout.log
       - name: core log tail (diagnostics only)
         if: always()
+        # Same reason as the first step: this must not depend on a working directory that may not exist.
+        working-directory: ${{ github.workspace }}
         run: tail -20 /tmp/nexus-core.log || true
