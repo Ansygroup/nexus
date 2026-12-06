@@ -151,17 +151,52 @@ mod tests {
         assert!(!t.contains("input"));
     }
 
+    /// Read one whole HTTP request: headers, then exactly Content-Length bytes of body. A single read() is
+    /// not enough - the body can arrive in a second segment, which made this test flaky once.
+    fn read_request(s: &mut std::net::TcpStream) -> String {
+        use std::io::Read;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let n = s.read(&mut chunk).unwrap_or(0);
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                let len = head
+                    .lines()
+                    .find_map(|l| {
+                        let low = l.to_ascii_lowercase();
+                        low.strip_prefix("content-length:").map(|v| v.trim().to_string())
+                    })
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut have = buf.len() - (pos + 4);
+                while have < len {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    have += n;
+                }
+                break;
+            }
+        }
+        String::from_utf8_lossy(&buf).to_string()
+    }
+
     /// The real send path against a stand-in receiver on loopback: a genuine HTTP request, parsed back.
     #[test]
     fn adr045_a_send_reaches_the_receiver() {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         let h = std::thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
-            let mut buf = vec![0u8; 8192];
-            let n = s.read(&mut buf).unwrap_or(0);
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            let req = read_request(&mut s);
             let body = r#"{"ok":true,"result":{"message_id":7}}"#;
             let resp = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body);
             let _ = s.write_all(resp.as_bytes());
@@ -172,7 +207,11 @@ mod tests {
         assert_eq!(out["ok"], json!(true));
         assert_eq!(out["result"]["message_id"], json!(7));
         assert!(req.starts_with("POST /bottest-token/sendMessage"), "request line was {:?}", req.lines().next());
-        assert!(req.contains("-100123"), "chat id missing from the body");
-        assert!(req.contains("hello from the core"));
+        // Parse the body as JSON instead of looking for substrings: a substring check passed on a
+        // half-read request once, and failed on another run for the same reason.
+        let body = req.split("\r\n\r\n").nth(1).unwrap_or("");
+        let sent: Value = serde_json::from_str(body).expect("the request body is JSON");
+        assert_eq!(sent["chat_id"], json!("-100123"));
+        assert_eq!(sent["text"], json!("hello from the core"));
     }
 }
