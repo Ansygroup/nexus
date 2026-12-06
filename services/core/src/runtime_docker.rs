@@ -39,6 +39,7 @@ pub struct DockerRuntime {
 }
 
 /// Reserves one running slot for an org; released on drop, so every exit path frees it.
+#[derive(Debug)]
 struct OrgSlot { map: Arc<Mutex<HashMap<Uuid, usize>>>, org: Uuid }
 impl Drop for OrgSlot {
     fn drop(&mut self) {
