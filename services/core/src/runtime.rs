@@ -33,6 +33,9 @@ pub struct JobSpec {
     pub timeout_seconds: i64,
     /// ADR-043: the org that owns the run. Container runs require it (per-org staging, label, quota).
     pub org_id: Option<Uuid>,
+    /// ADR-044: the project whose persistent workspace the run may use. `None` means the run gets no
+    /// writable mount at all (analysis jobs and anything not tied to a project).
+    pub project_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone)]
@@ -336,7 +339,7 @@ mod tests {
     async fn stubs_refuse_and_mock_runs_builtin_handlers_only() {
         let reg = Registry::new(false);
         let job = |ep: Value| JobSpec { execution_id: Uuid::new_v4(), capability_key: "text.word_count".into(), entrypoint: ep,
-            input: json!({"text": "one two three"}), output_schema: json!({"type":"object"}), timeout_seconds: 10, org_id: None };
+            input: json!({"text": "one two three"}), output_schema: json!({"type":"object"}), timeout_seconds: 10, org_id: None, project_id: None };
         for k in ["github_actions", "container", "gpu", "local"] {
             let e = reg.get(k).unwrap().validate(&job(json!({"kind":"mock","handler":"word_count"}))).await.unwrap_err();
             assert_eq!(e.code(), "RUNTIME_NOT_ENABLED");

@@ -106,5 +106,40 @@ refuses_org("org run cannot mount a dir outside its org dir", d, OA)
 refuses_org("org must be a uuid", os.path.join(STG, OA, "e1"), "../x")
 refuses_org("org run cannot mount the org dir itself", os.path.join(STG, OA), OA)
 
+# ADR-044: persistent project workspace (no Docker)
+WROOT = tempfile.mkdtemp(prefix="nexus-ws-"); os.environ["NEXUS_SANDBOX_WORKSPACES"] = WROOT
+PA, PB = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000b1"
+def ws(org, proj, mode=0o777):
+    w = os.path.join(WROOT, org, proj); os.makedirs(w, exist_ok=True)
+    os.chmod(os.path.join(WROOT, org), 0o755); os.chmod(w, mode); return w
+WA, WB = ws(OA, PA), ws(OB, PB)
+cmd, _, _ = runner.build_command(IMG, os.path.join(STG, OA, "e1"), ["python", "x.py"], org=OA, workspace=WA, project=PA)
+joined = " ".join(cmd)
+check("workspace is mounted rw at /workspace", (WA + ":/workspace:rw") in joined)
+check("workspace run carries the project label", ("nexus.project=" + PA) in joined)
+check("workspace run still mounts its own staged input read-only", (os.path.join(STG, OA, "e1") + ":/work:ro") in joined)
+check("workspace run never mentions another project's tree", WB not in joined)
+def refuses_ws(n, **kw):
+    kw.setdefault("org", OA); kw.setdefault("workspace", WA); kw.setdefault("project", PA)
+    try:
+        runner.build_command(IMG, kw.pop("code_dir", os.path.join(STG, OA, "e1")), ["python", "x.py"], **kw); check(n, False)
+    except runner.PolicyError: check(n, True)
+refuses_ws("org A cannot mount org B's workspace", workspace=WB)
+refuses_ws("workspace named after another project is refused", workspace=WA, project=PB)
+refuses_ws("workspace outside <root>/<org>/ is refused", workspace=os.path.join(WROOT, PA))
+refuses_ws("workspace without an org is refused", workspace=WA, org=None)
+refuses_ws("project without a workspace is refused", workspace=None, project=PA)
+refuses_ws("workspace project must be a uuid", workspace=WA, project="../x")
+refuses_ws("workspace must be writable by the container user", workspace=ws(OA, "00000000-0000-0000-0000-0000000000a9", 0o755))
+_w = ws(OA, "00000000-0000-0000-0000-0000000000a8"); os.rmdir(_w); os.symlink("/etc", _w)
+refuses_ws("symlinked workspace is refused", workspace=_w)
+_old = runner.STAGING
+runner.STAGING = pathlib.Path(WROOT)  # same tree for both roots
+try:
+    refuses_ws("workspace root may not be the staging root")
+finally:
+    runner.STAGING = _old
+check("the two roots are separate again", runner.workspaces_root() != runner.STAGING)
+
 print("ALL POLICY TESTS PASSED" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)
