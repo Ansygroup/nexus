@@ -91,5 +91,20 @@ _nc, _nm, _ = runner.build_command(IMG, d, ["python", "x.py"], name="nexus-01234
 check("deterministic name is used", _nm == "nexus-01234567-89ab-4def-8000-0123456789ab" and "--name nexus-01234567-89ab-4def-8000-0123456789ab" in " ".join(_nc))
 if _e is None: os.environ.pop("NEXUS_SANDBOX_ENABLE", None)
 else: os.environ["NEXUS_SANDBOX_ENABLE"] = _e
+# ADR-043: org scoping (no Docker)
+OA, OB = "00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"
+for o in (OA, OB): os.makedirs(os.path.join(STG, o, "e1"), exist_ok=True)
+cmd, _, _ = runner.build_command(IMG, os.path.join(STG, OA, "e1"), ["python", "x.py"], org=OA)
+check("org run carries the org label", "nexus.org=" + OA in " ".join(cmd))
+check("org run mounts only its own execution dir", (os.path.join(STG, OA, "e1") + ":/work:ro") in " ".join(cmd) and OB not in " ".join(cmd))
+def refuses_org(n, p, org):
+    try:
+        runner.build_command(IMG, p, ["python", "x.py"], org=org); check(n, False)
+    except runner.PolicyError: check(n, True)
+refuses_org("org B cannot mount org A's dir", os.path.join(STG, OA, "e1"), OB)
+refuses_org("org run cannot mount a dir outside its org dir", d, OA)
+refuses_org("org must be a uuid", os.path.join(STG, OA, "e1"), "../x")
+refuses_org("org run cannot mount the org dir itself", os.path.join(STG, OA), OA)
+
 print("ALL POLICY TESTS PASSED" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

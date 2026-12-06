@@ -350,7 +350,7 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
         .bind(eid).bind(org).bind(cap_id).bind(chosen.profile.id).bind(&chosen.profile.adapter).bind(&key).bind(crate::canon::sha256_hex(&body))
         .bind(&input).bind(timeout as i32).bind(chosen.estimated_cost_micro).bind(decision.to_json()).execute(&mut *tx).await?;
     let adapter = reg.get(&chosen.profile.adapter).ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "RUNTIME_UNAVAILABLE", "adapter missing"))?;
-    let job = JobSpec { execution_id: eid, capability_key: cap.get("key"), entrypoint: cap.get("entrypoint"), input: input.clone(), output_schema: cap.get("output_schema"), timeout_seconds: timeout };
+    let job = JobSpec { execution_id: eid, capability_key: cap.get("key"), entrypoint: cap.get("entrypoint"), input: input.clone(), output_schema: cap.get("output_schema"), timeout_seconds: timeout, org_id: Some(org) };
     adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
     st.runtimes.count_submit();
     let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
@@ -409,7 +409,7 @@ pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, 
             Some((s, p)) if *s == sha => p.clone(),
             _ => {
                 let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
-                    input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300 };
+                    input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300, org_id: None };
                 adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
                 st.runtimes.count_submit();
                 let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
@@ -425,7 +425,7 @@ pub async fn analyze_dispatch(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, 
             // Stale in-flight entry: the adapter no longer knows this job. Drop it and dispatch fresh.
             st.analysis_inflight.lock().await.remove(&id);
             let job = JobSpec { execution_id: Uuid::new_v4(), capability_key: "analysis.dispatch".to_string(), entrypoint: json!({"kind": "analysis"}),
-                input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300 };
+                input: json!({"repo_owner": owner.clone(), "repo_name": name.clone(), "pinned_sha": sha.clone()}), output_schema: json!({}), timeout_seconds: 300, org_id: None };
             adapter.validate(&job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
             st.runtimes.count_submit();
             let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;

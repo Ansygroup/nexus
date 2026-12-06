@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use uuid::Uuid;
 
 use super::runtime::{JobSpec, RunStatus, RuntimeAdapter, RuntimeError, RuntimeResult, RtResult, SubmitReceipt};
 
@@ -32,9 +33,32 @@ pub struct DockerRuntime {
     runner: PathBuf,
     staging: PathBuf,
     jobs: Arc<Mutex<HashMap<String, JobState>>>,
+    /// ADR-043: running jobs per org; one org cannot starve the host or the other orgs.
+    org_running: Arc<Mutex<HashMap<Uuid, usize>>>,
+    org_max: usize,
+}
+
+/// Reserves one running slot for an org; released on drop, so every exit path frees it.
+#[derive(Debug)]
+struct OrgSlot { map: Arc<Mutex<HashMap<Uuid, usize>>>, org: Uuid }
+impl Drop for OrgSlot {
+    fn drop(&mut self) {
+        let mut m = self.map.lock().unwrap();
+        if let Some(n) = m.get_mut(&self.org) { *n = n.saturating_sub(1); if *n == 0 { m.remove(&self.org); } }
+    }
 }
 
 impl DockerRuntime {
+    fn reserve(&self, org: Uuid) -> RtResult<OrgSlot> {
+        let mut m = self.org_running.lock().unwrap();
+        let n = m.entry(org).or_insert(0);
+        if *n >= self.org_max {
+            return Err(RuntimeError::Invalid(format!("ORG_QUOTA: this org already has {} container runs in flight (limit {})", n, self.org_max)));
+        }
+        *n += 1;
+        Ok(OrgSlot { map: Arc::clone(&self.org_running), org })
+    }
+
     pub fn from_env() -> Result<Self, String> {
         if std::env::var("NEXUS_SANDBOX_ENABLE").unwrap_or_default() != "1" {
             return Err("NEXUS_DOCKER_DISPATCH=1 needs NEXUS_SANDBOX_ENABLE=1 (ADR-021/ADR-025 gates)".into());
@@ -78,7 +102,8 @@ impl DockerRuntime {
             .map(PathBuf::from)
             .unwrap_or_else(|_| sandbox_dir.join("staging"));
         std::fs::create_dir_all(&staging).map_err(|e| format!("staging dir {}: {}", staging.display(), e))?;
-        Ok(DockerRuntime { runner, staging, jobs: Arc::new(Mutex::new(HashMap::new())) })
+        let org_max = std::env::var("NEXUS_SANDBOX_ORG_MAX").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| (1..=16).contains(n)).unwrap_or(2);
+        Ok(DockerRuntime { runner, staging, jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max })
     }
 
     pub fn runner_display(&self) -> String {
@@ -143,6 +168,9 @@ impl RuntimeAdapter for DockerRuntime {
             Some(_) => return Err(RuntimeError::Invalid("image must be `name@sha256:` + 64 lowercase hex characters".into())),
             None => return Err(RuntimeError::Invalid("container runs need entrypoint.image = name@sha256:<digest> (ADR-025)".into())),
         }
+        if job.org_id.is_none() {
+            return Err(RuntimeError::Invalid("ORG_REQUIRED: container runs are scoped to an org (ADR-043)".into()));
+        }
         if !(1..=60).contains(&job.timeout_seconds) {
             return Err(RuntimeError::Invalid("timeout_seconds outside the sandbox policy ceiling (1..=60)".into()));
         }
@@ -153,7 +181,11 @@ impl RuntimeAdapter for DockerRuntime {
         self.validate(&job).await?;
         let started = Instant::now();
         let id = format!("docker-{}", job.execution_id);
-        let dir = self.staging.join(job.execution_id.to_string());
+        let org = job.org_id.unwrap(); // validate() refused None
+        let slot = self.reserve(org)?;
+        // ADR-043: staging/<org>/<execution>; the org dir is the only thing an org's job is ever mounted from.
+        let org_dir = self.staging.join(org.to_string());
+        let dir = org_dir.join(job.execution_id.to_string());
         std::fs::create_dir_all(&dir).map_err(|e| RuntimeError::Invalid(format!("staging dir: {}", e)))?;
         // input.json first, then the Running marker: a job that cannot stage never appears.
         std::fs::write(dir.join("input.json"), serde_json::to_vec(&job.input).map_err(|e| RuntimeError::Invalid(e.to_string()))?)
@@ -173,15 +205,18 @@ impl RuntimeAdapter for DockerRuntime {
         let name = format!("nexus-{}", job.execution_id);
         let jobs = Arc::clone(&self.jobs);
         let jid = id.clone();
+        let org_s = org.to_string();
         // tokio's `process` feature is not enabled in this crate; the runner is a bounded blocking call
         // on its own OS thread (the sandbox wall clock caps it at <=60s + grace).
         std::thread::spawn(move || {
+            let _slot = slot; // freed when the thread ends, however it ends
             let out = std::process::Command::new("python3")
                 .arg(&runner)
                 .arg("--execute")
                 .arg("--require-approval").arg("image")
                 .arg("--timeout-s").arg(&timeout_s)
                 .arg("--name").arg(&name)
+                .arg("--org").arg(&org_s)
                 .arg(&image)
                 .arg(&dir)
                 .arg("--") // argparse: everything after is the entrypoint argv, even dash-leading args like `-c`
@@ -191,6 +226,7 @@ impl RuntimeAdapter for DockerRuntime {
                 Ok(o) => DockerRuntime::interpret(&job, o.status.code().unwrap_or(-1), &o.stdout, &o.stderr, started),
                 Err(e) => RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "SANDBOX_REFUSED_OR_FAILED", "message": format!("sandbox runner failed to start: {}", e)})), usage: json!({"duration_ms": started.elapsed().as_millis() as u64, "runtime": "container"}) },
             };
+            let _ = std::fs::remove_dir_all(&dir); // staged input does not outlive the run
             let mut m = jobs.lock().unwrap();
             // A cancel that landed while the container ran wins: the kill is the truth.
             if matches!(m.get(&jid), Some(JobState::Running)) {
@@ -234,7 +270,7 @@ mod tests {
     use uuid::Uuid;
 
     fn rt() -> DockerRuntime {
-        DockerRuntime { runner: PathBuf::from("/nonexistent/runner.py"), staging: PathBuf::from("/tmp"), jobs: Arc::new(Mutex::new(HashMap::new())) }
+        DockerRuntime { runner: PathBuf::from("/nonexistent/runner.py"), staging: PathBuf::from("/tmp"), jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max: 2 }
     }
     fn job(entrypoint: Value) -> JobSpec {
         JobSpec {
@@ -244,6 +280,7 @@ mod tests {
             input: json!({"text": "hello world"}),
             output_schema: json!({"type": "object", "required": ["words", "chars"], "properties": {"words": {"type": "integer"}, "chars": {"type": "integer"}}}),
             timeout_seconds: 30,
+            org_id: Some(Uuid::from_u128(1)),
         }
     }
     fn cmd_ep(image: Option<&str>) -> Value {
@@ -306,6 +343,24 @@ mod tests {
         assert_eq!(r.error.unwrap()["code"], json!("OUTPUT_NOT_JSON"));
         let r = DockerRuntime::interpret(&j, 2, b"", b"REFUSED: image must be digest-pinned", Instant::now());
         assert_eq!(r.error.unwrap()["code"], json!("SANDBOX_REFUSED_OR_FAILED"));
+    }
+
+    #[tokio::test]
+    async fn adr043_container_runs_need_an_org() {
+        let mut j = job(cmd_ep(Some(&format!("python@sha256:{}", "a".repeat(64)))));
+        j.org_id = None;
+        assert!(rt().validate(&j).await.unwrap_err().message().contains("ORG_REQUIRED"));
+    }
+    #[test]
+    fn adr043_org_quota_is_per_org_and_released_on_drop() {
+        let rt = rt();
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let a1 = rt.reserve(a).unwrap();
+        let _a2 = rt.reserve(a).unwrap();
+        assert!(rt.reserve(a).unwrap_err().message().contains("ORG_QUOTA")); // org A is full
+        let _b1 = rt.reserve(b).unwrap(); // org B is unaffected by A's load
+        drop(a1);
+        assert!(rt.reserve(a).is_ok()); // slot came back
     }
 
     #[tokio::test]

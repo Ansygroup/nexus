@@ -50,6 +50,30 @@ for n, code in P.items():
     if n == "cpuspin": ok = ok and dt < 12 and rc != 0
     log.append(f"{'PASS' if ok else 'FAIL'} {n} rc={rc} t={dt:.1f}s out={o.strip()[-90:]!r}")
     if not ok: fails.append(n)
+# ADR-043 cross-org isolation (real containers): org A's job must not see org B's staged input, and the
+# org label must be on the live container. Positive control: A sees its OWN input.
+OA, OB = "00000000-0000-0000-0000-00000000000a", "00000000-0000-0000-0000-00000000000b"
+def org_dir(org, secret):
+    d = pathlib.Path(STG, org, "exec1"); d.mkdir(parents=True, exist_ok=True)
+    (d / "input.json").write_text(secret)
+    for x in (pathlib.Path(STG, org), d, d / "input.json"): os.chmod(x, 0o755 if x.is_dir() else 0o644)
+    return d
+da, db = org_dir(OA, "SECRET-OF-A"), org_dir(OB, "SECRET-OF-B")
+scan = ("import os\nfound=[]\nfor r,ds,fs in os.walk('/'):\n    if r.startswith(('/proc','/sys','/dev')): ds[:]=[]; continue\n    for f in fs:\n"
+        "        try:\n            t=open(os.path.join(r,f),errors='ignore').read(4096)\n        except Exception: continue\n"
+        "        if 'SECRET-OF-'+'B' in t: found.append(os.path.join(r,f))\nprint('LEAK',found) if found else print('OK-A-SAW', open('/work/input.json').read())")
+pathlib.Path(da, "t.py").write_text(scan); os.chmod(pathlib.Path(da, "t.py"), 0o644)
+cmd, name, t = runner.build_command(image, str(da), ["python3", "t.py"], org=OA)
+p = subprocess.run(cmd, capture_output=True, timeout=t + 20); so = p.stdout.decode(errors="replace")
+subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+oko = p.returncode == 0 and "LEAK" not in so and "OK-A-SAW SECRET-OF-A" in so
+log.append(f"{'PASS' if oko else 'FAIL'} cross_org_isolation rc={p.returncode} out={so.strip()[-90:]!r}")
+if not oko: fails.append("cross_org_isolation")
+try:
+    runner.build_command(image, str(db), ["python3", "t.py"], org=OA); okr = False
+except runner.PolicyError: okr = True
+log.append(f"{'PASS' if okr else 'FAIL'} org_A_cannot_mount_org_B_dir")
+if not okr: fails.append("org_A_cannot_mount_org_B_dir")
 log.append("ALL NEGATIVE TESTS PASSED" if not fails else f"FAILED: {fails}")
 print("\n".join(log))
 logs = pathlib.Path(__file__).parent / "logs"; logs.mkdir(exist_ok=True)
