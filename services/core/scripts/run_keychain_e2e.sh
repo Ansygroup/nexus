@@ -17,6 +17,7 @@ exec > >(tee "$LOG") 2>&1
 export NEXUS_BIND=127.0.0.1:18080 NEXUS_BASE=http://127.0.0.1:18080
 export NEXUS_SERVER_LOG=/tmp/nexus-core-keychain.log KC_STATE=/tmp/keychain-state.json
 export NEXUS_ROOT_TOKEN="${NEXUS_ROOT_TOKEN:-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')}"
+export NEXUS_ALLOW_ROOT_TOKEN=1  # ADR-041 step 3: local dev only; the core refuses a root token otherwise
 export PSQL="${PSQL:-psql}"
 
 echo "== ADR-039 key chain E2E $(date -u +%FT%TZ)"

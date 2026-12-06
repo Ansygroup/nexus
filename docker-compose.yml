@@ -56,9 +56,9 @@ services:
     environment:
       NEXUS_BASE: http://core:8080
       # ADR-041 step 3: a minted admin token with registry:write, read, capabilities:write.
-      NEXUS_CORE_TOKEN: ${NEXUS_CORE_TOKEN:?set NEXUS_CORE_TOKEN first (nexus-core mint-admin-token)}
+      NEXUS_CORE_TOKEN: ${NEXUS_CORE_TOKEN:-}
       # One tenant per surface process for now; per-customer keys arrive with the paid-service work.
-      NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:?set NEXUS_JOBS_TOKEN first (a random secret this surface accepts)}
+      NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:-}
       NEXUS_JOBS_HOST: "0.0.0.0"
       NEXUS_JOBS_PORT: "18090"
     ports:
@@ -77,7 +77,7 @@ services:
     environment:
       NEXUS_BASE: http://core:8080
       NEXUS_JOBS_BASE: http://jobs:18090
-      NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:?set NEXUS_JOBS_TOKEN first}
+      NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:-}
       DASH_BIND: "0.0.0.0"
       # ADR-041 step 4: a minted read-scoped admin token. The dashboard no longer gets the root token and
       # exits with an error without this one, so compose leaves it optional (an empty value must still let
