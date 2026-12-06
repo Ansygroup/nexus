@@ -6,7 +6,7 @@
 #     DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d" " -f1) \
 #     DASH_SESSION_SECRET=$(openssl rand -hex 32) NEXUS_JOBS_TOKEN=$(openssl rand -hex 32)
 #   docker compose up -d --build --wait db
-#   ADMIN=$(docker compose run --rm -T --no-deps core mint-admin-token --name bootstrap \
+#   ADMIN=$(docker compose run --rm -T --no-deps --entrypoint nexus-core core mint-admin-token --name bootstrap \
 #     --scopes tokens:admin,read,registry:write,settlement:write,approvals:decide,capabilities:write | tail -1)
 #   docker compose up -d --build --wait core
 #   export NEXUS_DASHBOARD_TOKEN=$(curl -s -X POST -H "authorization: Bearer $ADMIN" -H 'content-type: application/json' \

@@ -263,11 +263,11 @@ jobs:
           trap 'docker compose logs; docker compose down -v' EXIT
           echo "== ADR-041 step 3: the stack has no root token; bootstrap the first admin token with the CLI"
           docker compose up -d --build --wait db
-          ADMIN_TOKEN=$(docker compose run --rm -T --no-deps core mint-admin-token --name ci-bootstrap \
+          ADMIN_TOKEN=$(docker compose run --rm -T --no-deps --entrypoint nexus-core core mint-admin-token --name ci-bootstrap \
             --scopes tokens:admin,read,registry:write,settlement:write,approvals:decide,capabilities:write --days 1 | tail -1)
           case "$ADMIN_TOKEN" in nxs_admin_*) echo "bootstrap token minted (value not printed)";; *) echo "FAIL: no bootstrap token"; exit 1;; esac
           echo "== a second mint is refused without --force"
-          if docker compose run --rm -T --no-deps core mint-admin-token --name ci-second --scopes read 2>&1 | grep -q 'refusing to mint'; then echo "refused as expected"; else echo "FAIL: a second mint was allowed"; exit 1; fi
+          if docker compose run --rm -T --no-deps --entrypoint nexus-core core mint-admin-token --name ci-second --scopes read 2>&1 | grep -q 'refusing to mint'; then echo "refused as expected"; else echo "FAIL: a second mint was allowed"; exit 1; fi
           echo "== core up on the bootstrapped token"
           docker compose up -d --build --wait core
           echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health

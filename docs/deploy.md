@@ -27,7 +27,7 @@ comes from the core's own subcommand, which is local only and has no HTTP route:
 
 ```
 docker compose up -d --wait db
-docker compose run --rm -T --no-deps core mint-admin-token --name bootstrap \
+docker compose run --rm -T --no-deps --entrypoint nexus-core core mint-admin-token --name bootstrap \
   --scopes tokens:admin,read,registry:write,settlement:write,approvals:decide,capabilities:write
 ```
 
