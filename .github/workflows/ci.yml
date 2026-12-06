@@ -347,6 +347,15 @@ jobs:
           T0=$(date +%s.%N)
           scripts/first-task.sh | tail -15
           echo "first-task seconds: $(python3 -c "import time;print(round(time.time()-$T0,1))")"
+          echo "== second up.sh (a restart): same secrets, nothing re-minted, stack still healthy"
+          H1=$(sha256sum .nexus.env | cut -d' ' -f1)
+          U1=$(date +%s.%N)
+          scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
+          echo "second up.sh seconds (images cached): $(python3 -c "import time;print(round(time.time()-$U1,1))")"
+          test "$H1" = "$(sha256sum .nexus.env | cut -d' ' -f1)" && echo ".nexus.env unchanged by the second run"
+          curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after second up.sh"
+          echo "== first-task a second time (informational: its exit code is printed, not enforced)"
+          set +e; scripts/first-task.sh 2>&1 | tail -4; echo "second first-task exit code: ${PIPESTATUS[0]}"; set -e
           echo "== the settled task shows on the dashboard"
           set -a; . ./.nexus.env; set +a
           curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login

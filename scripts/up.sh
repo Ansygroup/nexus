@@ -32,6 +32,10 @@ fi
 set -a; . "./$ENVF"; set +a
 
 docker compose up -d --build --wait core
+# A stale .nexus.env (database volume removed with `docker compose down -v`) holds an admin token the new database does not know.
+if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" http://127.0.0.1:18080/v1/admin/tokens)" != "200" ]; then
+  echo "the admin token in $ENVF is not accepted by this database (was it removed with 'docker compose down -v'?). Delete $ENVF and run scripts/up.sh again."; exit 1
+fi
 mint() { curl -sf -X POST -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" -H 'content-type: application/json' -d "$1" \
   http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
 if ! grep -q '^NEXUS_DASHBOARD_TOKEN=' "$ENVF"; then
