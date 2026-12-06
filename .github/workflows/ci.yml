@@ -277,7 +277,7 @@ jobs:
           test -n "$DASH_TOKEN"
           echo "== the scoped token is refused on a write route (403, not 401)"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $DASH_TOKEN" \
-            -H 'content-type: application/json' -d '{}' http://127.0.0.1:18080/v1/registry/agents)" = "403"
+            -H 'content-type: application/json' -d '{"name":"ci-scope-check"}' http://127.0.0.1:18080/v1/sandbox/orgs)" = "403"
           echo "== restart the dashboard on the scoped token, no root token for the core calls"
           export NEXUS_DASHBOARD_TOKEN="$DASH_TOKEN"
           docker compose up -d --no-deps --force-recreate dashboard >/dev/null
