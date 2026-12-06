@@ -13,9 +13,14 @@ already give the isolation and workspace pieces on the core side.
 - code-server 4.149.0 (coder/code-server release) runs without Docker. Download 264.7 MB, unpacked 725 MB.
 - One instance: /healthz answered 200 after 0.4 s. Idle RSS 204 MB with no browser connected.
 - Three instances in parallel: all up after 2.0 s, idle RSS 462 MB total.
-- Three instances while three headless Chrome pages loaded the workbench: peak RSS 1003 MB total (about
-  334 MB each) on a 1993 MB machine. The page DOM dump came back empty, so "a session fully rendered" is
-  not proven; the number is the memory the server used while three clients were loading it.
+- Three projects, one code-server process each (own port, user-data-dir and project folder), local run:
+  startup to /healthz 200: 0.92 s, 0.41 s, 0.41 s. Idle 153-154 MB and 0.3 s CPU each. With three headless
+  Chrome pages loading the workbench: peak 258-260 MB each, 778 MB total, 1.3-1.4 s CPU each (4.2 s total
+  over 13.4 s wall). An earlier run of three instances with three pages peaked at 1003 MB total.
+- Rendering proof: a Chrome DevTools session waited for `.monaco-workbench` in the DOM, then took a
+  screenshot: the workbench is drawn (Explorer showing the project's README.md, Welcome editor, status
+  bar). An earlier virtual-time screenshot was blank, which only showed that method was wrong.
+- Not isolation: all processes run as one user on one kernel. Cross-project file access was not tested.
 
 ## Limit
 A real per-project container needs a host with a Docker daemon. This sandbox is not one. Free hosts with
