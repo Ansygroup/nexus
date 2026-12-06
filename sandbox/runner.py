@@ -28,7 +28,7 @@ def allowed_images():
 
 
 def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb=None,
-                  timeout_s=None, name=None, extra_mounts=(), privileged=False, env=None):
+                  timeout_s=None, name=None, extra_mounts=(), privileged=False, env=None, org=None):
     if network != "none":
         raise PolicyError("network must be 'none' in this phase")
     if privileged or extra_mounts or env:
@@ -42,6 +42,13 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
         raise PolicyError("code_dir must be inside the staging directory")
     if real == STAGING or not real.is_dir():
         raise PolicyError("code_dir must be an existing subdirectory of staging")
+    # ADR-043: with an org the mount must be STAGING/<org>/<execution>, so one org's job can never be
+    # handed another org's staged input; the org is also stamped on the container as a label.
+    if org is not None:
+        if not isinstance(org, str) or not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", org):
+            raise PolicyError("org must be a lowercase uuid")
+        if real.parent != STAGING / org:
+            raise PolicyError("code_dir must be STAGING/<org>/<execution> for this org")
     code_dir = str(real)
     if ":" in code_dir or "," in code_dir:
         raise PolicyError("bad code_dir")
@@ -53,7 +60,7 @@ def build_command(image, code_dir, argv, *, network="none", cpus=None, memory_mb
     if name is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name):
         raise PolicyError("container name must be 1-63 chars of [a-z0-9-], not starting with a dash")
     name = name or f"nexus-sbx-{uuid.uuid4().hex[:12]}"
-    cmd = ["docker", "run", "--rm", "--name", name,
+    cmd = ["docker", "run", "--rm", "--name", name] + (["--label", f"nexus.org={org}"] if org else []) + [
            "--network", "none",
            "--cpus", str(cpus), "--memory", f"{mem}m", "--memory-swap", f"{mem}m",
            "--pids-limit", "64",
@@ -140,10 +147,11 @@ if __name__ == "__main__":
     a.add_argument("image"); a.add_argument("code_dir"); a.add_argument("argv", nargs="+")
     a.add_argument("--execute", action="store_true", help="real run (still gated)"); a.add_argument("--commit-sha", help="exact commit of the code in code_dir; must be listed in sandbox/OWNER_APPROVED")
     a.add_argument("--require-approval", choices=["commit", "image"], default="commit", help="approval surface: exact commit sha (third-party code) or the digest-pinned allowlisted image (ADR-025 container runtime)")
+    a.add_argument("--org", default=None, help="owning org uuid (ADR-043): code_dir must be STAGING/<org>/<execution>")
     a.add_argument("--timeout-s", type=int, default=None, help="wall clock seconds (policy clamps to <=60)")
     a.add_argument("--name", default=None, help="pin the docker container name ([a-z0-9-]; ADR-026: the core cancels a run by this name)")
     ns = a.parse_args()
     try:
-        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s, name=ns.name), indent=2))
+        print(json.dumps(run(ns.image, ns.code_dir, ns.argv, dry_run=not ns.execute, commit_sha=ns.commit_sha, require_approval=ns.require_approval, timeout_s=ns.timeout_s, name=ns.name, org=ns.org), indent=2))
     except PolicyError as e:
         print(f"REFUSED: {e}", file=sys.stderr); sys.exit(2)
