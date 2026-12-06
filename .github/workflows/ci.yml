@@ -270,6 +270,26 @@ jobs:
           echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
           echo "== dashboard jobs page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
           echo "== dashboard job proxy reaches the surface"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
+          echo "== the dashboard logs the root-token fallback instead of passing silently"
+          docker compose logs dashboard | grep -q 'falling back to NEXUS_ROOT_TOKEN'
+          echo; echo "== ADR-041 step 1: mint a read-scoped token for the dashboard"
+          DASH_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $NEXUS_ROOT_TOKEN" -H 'content-type: application/json' \
+            -d '{"name":"ci-dashboard-read","scopes":["read"],"expires_in_days":1}' \
+            http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          test -n "$DASH_TOKEN"
+          echo "== the scoped token is refused on a write route (403, not 401)"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $DASH_TOKEN" \
+            -H 'content-type: application/json' -d '{"name":"ci-scope-check"}' http://127.0.0.1:18080/v1/sandbox/orgs)" = "403"
+          echo "== restart the dashboard on the scoped token, no root token for the core calls"
+          export NEXUS_DASHBOARD_TOKEN="$DASH_TOKEN"
+          docker compose up -d --no-deps --force-recreate dashboard >/dev/null
+          for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:3900/login && break; sleep 1; done
+          echo "== dashboard login still works on the scoped token"
+          curl -s -c /tmp/dash2.jar -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
+          echo "== dashboard proxied task list still works on the scoped token"
+          curl -sf -b /tmp/dash2.jar http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
+          echo "== the recreated dashboard really has the scoped token in its environment"
+          docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN | grep -q '^nxs_admin_'
 
   sandbox-negative:
     # Docker negative test on an ephemeral GitHub-hosted runner: 13 hostile self-written payloads must all be blocked.
