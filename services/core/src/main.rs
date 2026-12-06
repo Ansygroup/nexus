@@ -18,6 +18,7 @@ mod error;
 mod github;
 mod github_registry;
 mod manifest;
+mod migrations; // ADR-042: the migration ledger
 mod payments;
 mod registry;
 mod runtime;
@@ -112,10 +113,8 @@ async fn main() {
     if !bind.starts_with("127.0.0.1:") && !container_bind_ok { panic!("sandbox core binds to 127.0.0.1 only (inside a container, set NEXUS_ALLOW_CONTAINER_BIND=1 and publish on the host loopback)"); }
     let pool = sqlx::postgres::PgPoolOptions::new().max_connections(10).connect(&url).await.expect("db connect");
     if env("NEXUS_APPLY_MIGRATIONS", "0") == "1" {
-        for (name, sql) in MIGRATIONS {
-            sqlx::raw_sql(sql).execute(&pool).await.unwrap_or_else(|e| panic!("migration {} failed: {}", name, e));
-            println!("migration applied: {}", name);
-        }
+        // ADR-042: only the migrations the ledger does not have yet run; a restart is a no-op.
+        migrations::apply(&pool, &MIGRATIONS).await.unwrap_or_else(|e| panic!("migrations failed: {}", e));
     }
     // Opt-in profile enable (ADR-022): NEXUS_ENABLE_RUNTIME_PROFILES=gha-standard,... flips seeded
     // runtime_profiles rows to enabled for this boot only (env-scoped, not a schema change).

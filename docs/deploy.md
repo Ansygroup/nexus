@@ -15,7 +15,9 @@ DASH_SESSION_SECRET=$(openssl rand -hex 32) docker compose up --build
 - core API: http://127.0.0.1:18080 (health: `/v1/health`)
 - dashboard: http://127.0.0.1:3900
 
-The core applies its migrations on start (`NEXUS_APPLY_MIGRATIONS=1` in compose).
+The core applies its migrations on start (`NEXUS_APPLY_MIGRATIONS=1` in compose). ADR-042: each one is
+recorded in `schema_migrations` and applied only once, so a restart is a no-op; editing a migration that
+already ran makes the boot fail on purpose.
 The dashboard holds an admin token server-side and the browser only ever sees the page. It uses
 `NEXUS_DASHBOARD_TOKEN` (a minted `read`-scoped token, ADR-041). There is no fallback: the dashboard
 refuses to start without it and never sees the root token (ADR-041 step 4).
