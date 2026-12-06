@@ -11,10 +11,12 @@
 //      PINNED_SHA (the commit this run checked out).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'repo-analyze-evidence');
 const SHA = process.env.PINNED_SHA;
 const OTHER_SHA = '0123456789abcdef0123456789abcdef01234567';
 const RUN_URL = process.env.NEXUS_RUN_URL;
@@ -27,10 +29,10 @@ const sign = (msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPr
 
 if (!SHA || SHA === OTHER_SHA) { console.error('PINNED_SHA is missing or is the negative-test value'); process.exit(1); }
 
-const adapter = await nx.rootCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
+const adapter = await nx.adminCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
 check('github_actions approved as an isolated adapter (audited root act)', adapter.status === 201, j(adapter));
 
-const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `repo-analyze-${Date.now()}` });
+const o = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `repo-analyze-${Date.now()}` });
 if (o.status !== 201) { console.error('org create failed', o.status, o.text?.slice(0, 200)); process.exit(1); }
 const org = { id: o.json.org_id, token: o.json.dev_token };
 
@@ -70,15 +72,15 @@ const envelope = {
 
 // Negative 1: a tampered signature is refused.
 const bad = { ...envelope, signature: sign({ ...envelope, level: 'detected' }) };
-const impBad = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, bad);
+const impBad = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, bad);
 check('a signature over different content is refused', impBad.status === 401, j(impBad));
 
 // Negative 2: evidence pinned to a commit that is not this project's version is refused.
 const wrongPin = { ...envelope, pinned_commit_sha: OTHER_SHA };
-const impPin = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...wrongPin, signature: sign(wrongPin) });
+const impPin = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...wrongPin, signature: sign(wrongPin) });
 check('evidence for a different pinned commit is refused', impPin.status === 409, j(impPin));
 
-const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...envelope, signature: sign(envelope) });
+const imp = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence/import`, { ...envelope, signature: sign(envelope) });
 check('signed executed-evidence from the isolated run is accepted (201, execution row recorded)',
   imp.status === 201 && imp.json?.level === 'executed' && !!imp.json?.execution_id, j(imp));
 

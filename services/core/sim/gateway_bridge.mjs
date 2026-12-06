@@ -1,13 +1,15 @@
 // Gateway -> Rust/Postgres registry bridge test. Needs nexus-core on NEXUS_BASE with NEXUS_ROOT_TOKEN. No runtime is used (no execution).
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 import { Gateway } from '../../gateway/gateway.mjs'; import { RustRegistry } from '../../gateway/rust_registry.mjs';
 const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'gateway-bridge');
 let n = 0, f = 0; const check = (name, ok, d = '') => { n++; if (!ok) f++; console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${ok ? '' : '  -> ' + String(d).slice(0, 500)}`); };
 const man = (d) => JSON.parse(fs.readFileSync(new URL(`../../../capabilities/${d}/nexus.manifest.json`, import.meta.url), 'utf8'));
 const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
 const SHA1 = '1'.repeat(39) + 'a', SHA2 = '2'.repeat(39) + 'b';
-const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: 'gw-bridge-' + crypto.randomBytes(3).toString('hex') });
+const o = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: 'gw-bridge-' + crypto.randomBytes(3).toString('hex') });
 const rr = new RustRegistry({ base: process.env.NEXUS_BASE || 'http://127.0.0.1:18080', orgToken: o.json.dev_token, rootToken: process.env.NEXUS_ROOT_TOKEN });
 const gw = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'gwb-')), runtime: null });
 gw.register({ manifest: man('repo-analyze'), repo: 'Ansygroup/nexus', commitSha: SHA1 }); gw.register({ manifest: man('manifest-draft'), repo: 'Ansygroup/nexus', commitSha: SHA1 });

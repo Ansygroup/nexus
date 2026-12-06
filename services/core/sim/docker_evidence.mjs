@@ -9,10 +9,12 @@
 // NEXUS_RESULT_FILE, NEXUS_MANIFEST, NEXUS_RUNNER_PRIV_JWK, NEXUS_IMAGE, GITHUB_SHA.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'docker-evidence');
 const SHA = process.env.GITHUB_SHA;
 const RUN_URL = process.env.NEXUS_RUN_URL;
 const privJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK);
@@ -24,10 +26,10 @@ const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !
 const sign = (msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
 
 async function main() {
-  const adapter = await nx.rootCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'container' });
+  const adapter = await nx.adminCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'container' });
   check('P2-23', 'container approved as an isolated adapter (audited root act)', adapter.status === 201, j(adapter));
 
-  const o = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `p2-docker-${Date.now()}` });
+  const o = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `p2-docker-${Date.now()}` });
   if (o.status !== 201) throw new Error('org ' + o.text);
   const org = { id: o.json.org_id, token: o.json.dev_token };
 
@@ -51,11 +53,11 @@ async function main() {
   const resFile = fs.readFileSync(process.env.NEXUS_RESULT_FILE);
   const art = crypto.createHash('sha256').update(resFile).digest('hex');
   const mk = (capability_id) => ({ artifact_sha256: art, capability_id, details: { image: process.env.NEXUS_IMAGE, runtime: 'container', isolation: 'adr-021 sandbox' }, level: 'executed', pinned_commit_sha: SHA, run_url: RUN_URL });
-  const imp = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc.id}/evidence/import`, { ...mk(wc.id), signature: sign(mk(wc.id)) });
+  const imp = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc.id}/evidence/import`, { ...mk(wc.id), signature: sign(mk(wc.id)) });
   check('P2-27', 'signed executed-evidence from the direct sandboxed run is accepted (201, executed)', imp.status === 201 && imp.json?.level === 'executed', j(imp));
   for (const c of [bad, noimg, slp, blog]) {
     const e = mk(c.id);
-    await nx.rootCall('POST', `/v1/sandbox/capabilities/${c.id}/evidence/import`, { ...e, signature: sign(e) });
+    await nx.adminCall('POST', `/v1/sandbox/capabilities/${c.id}/evidence/import`, { ...e, signature: sign(e) });
   }
 
   const after = await nx.orgCall(org.token, 'GET', `/v1/capabilities/${wc.id}`);

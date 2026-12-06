@@ -10,7 +10,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { Nexus, SandboxAgent, canonical, sha256hex, money } from './nexus_client.mjs';
+import { Nexus, SandboxAgent, canonical, sha256hex, money, mintSuiteTokens } from './nexus_client.mjs';
 import { A } from './agents.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
@@ -19,6 +19,8 @@ const PSQL = process.env.PSQL;
 const PHASE = Number(process.env.KC_PHASE || 1);
 const STATE = process.env.KC_STATE || '/tmp/keychain-state.json';
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'keychain-e2e');
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 500)}`); };
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { env: { ...process.env, PGTZ: 'UTC' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
@@ -52,10 +54,10 @@ const save = (o) => fs.writeFileSync(STATE, JSON.stringify(o, null, 2));
 const load = () => JSON.parse(fs.readFileSync(STATE, 'utf8'));
 
 async function sandboxTask() {
-  const org = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: 'keychain-' + crypto.randomUUID().slice(0, 8) });
+  const org = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: 'keychain-' + crypto.randomUUID().slice(0, 8) });
   if (org.status !== 201) throw new Error('org ' + org.text);
   const o = { id: org.json.org_id, token: org.json.dev_token };
-  await nx.rootCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: 5_000_000 });
+  await nx.adminCall('POST', '/v1/sandbox/credits', { org_id: o.id, amount_micro: 5_000_000 });
   // A task needs an active budget policy before it can be opened (POLICY_DENIED otherwise).
   const pol = await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(5_000_000), daily_max: money(50_000_000), monthly_max: money(100_000_000) });
   if (pol.status !== 201) throw new Error('policy ' + pol.text);

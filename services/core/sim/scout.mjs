@@ -3,7 +3,7 @@
 // registers the top candidates (metadata + pinned SHA), dispatches the static analyzer for each,
 // and prints a short list of draft agent cards. The target's code is never installed, built or run.
 // Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, GITHUB_TOKEN. Args: <topic> [limit]
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const ALLOWED = new Set(['mit', 'apache-2.0', 'bsd-2-clause', 'bsd-3-clause', 'isc', 'mpl-2.0', 'unlicense', '0bsd']);
 const [topic, limitArg] = process.argv.slice(2);
@@ -12,6 +12,8 @@ const LIMIT = Math.min(Math.max(parseInt(limitArg || '3', 10) || 3, 1), 5);
 const GH = process.env.GITHUB_TOKEN;
 if (!GH) { console.error('GITHUB_TOKEN required (search + analysis dispatch)'); process.exit(2); }
 const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the script does not run on the root token.
+await mintSuiteTokens(nx, 'scout');
 
 const gh = async (path) => {
   const r = await fetch(`https://api.github.com${path}`, { headers: { authorization: `Bearer ${GH}`, accept: 'application/vnd.github+json', 'user-agent': 'nexus-scout' } });
@@ -28,7 +30,7 @@ const candidates = (res.items || [])
   .slice(0, LIMIT);
 console.log(`SCOUT_FILTER ${res.total_count ?? 0} hits -> ${candidates.length} license-clean candidates for "${topic}"`);
 
-const org = await nx.rootCall('POST', '/v1/sandbox/orgs', { name: `scout-${Date.now()}` });
+const org = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `scout-${Date.now()}` });
 if (org.status !== 201) { console.error('org create failed ' + org.text); process.exit(1); }
 const tok = org.json.dev_token;
 

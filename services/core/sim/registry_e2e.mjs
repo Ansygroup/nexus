@@ -5,13 +5,15 @@ import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { Nexus } from './nexus_client.mjs';
+import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 
 const BASE = process.env.NEXUS_BASE || 'http://127.0.0.1:18080';
 const DB = process.env.NEXUS_DB_URL;
 const PSQL = process.env.PSQL;
 const FX = process.env.NEXUS_GITHUB_FIXTURES;
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
+// ADR-041 step 2: minted scoped tokens for the admin calls, so the suite does not run on the root token.
+await mintSuiteTokens(nx, 'registry-e2e');
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
@@ -24,13 +26,13 @@ const sfx = crypto.randomBytes(3).toString('hex');
 const fxFile = FX && path.join(FX, 'quillwort-labs', 'text-tools.json');
 
 async function org(name) {
-  const r = await nx.rootCall('POST', '/v1/sandbox/orgs', { name });
+  const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
   if (r.status !== 201) throw new Error('org ' + r.text);
   return { id: r.json.org_id, token: r.json.dev_token };
 }
 const call = (o, method, p, body, idem) => nx.orgCall(o.token, method, p, body, idem);
 const reg = (o, extra = {}, idem) => call(o, 'POST', '/v1/projects/github', { provider: 'github', owner: 'quillwort-labs', repository: 'text-tools', visibility: 'public', ...extra }, idem);
-const submits = async () => (await nx.rootCall('GET', '/v1/sandbox/runtime/stats')).json;
+const submits = async () => (await nx.adminCall('GET', '/v1/sandbox/runtime/stats')).json;
 const count = (t, w = 'true') => Number(sql(`SELECT count(*) FROM ${t} WHERE ${w}`));
 
 async function main() {
@@ -123,7 +125,7 @@ async function main() {
   const pB = await call(A, 'POST', '/v1/projects', { name: `self-claim-${sfx}`, source: { kind: 'github', repo: 'quillwort-labs/text-tools', commit_sha: MAIN } });
   const an2 = await call(A, 'POST', `/v1/projects/${pB.json?.id}/analyze`, { manifest: man2 });
   check('T-EVD-3', 'a manifest that sets evidence_level itself is rejected (422 unknown_field)', an2.status === 422 && (an2.json?.issues || []).some((i) => i.code === 'unknown_field' && /evidence_level/.test(i.path)), `${an2.status} ${j(an2)}`);
-  const s1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'executed' });
+  const s1 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'executed' });
   check('T-EVD-4', 'setting executed without an evidence record -> 409 EVIDENCE_REQUIRED; level unchanged', s1.status === 409 && s1.json?.code === 'EVIDENCE_REQUIRED' && sql(`SELECT evidence_level FROM capabilities WHERE id='${wc}'`) === 'claimed', `${s1.status} ${j(s1)}`);
   const dbUp = sqlTry(`UPDATE capabilities SET evidence_level='executed' WHERE id='${wc}'`);
   check('T-EVD-5', 'DB trigger refuses raising the level without evidence even if the API is bypassed', !dbUp.ok && /needs a stored evidence record/.test(dbUp.out), dbUp.out.slice(0, 160));
@@ -137,15 +139,15 @@ async function main() {
 
   // ---- evidence records
   const ex = await call(A, 'POST', `/v1/capabilities/${wc}/executions`, { input: { text: 'one two' } });
-  const e1 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'executed', kind: 'isolated_execution', execution_id: ex.json?.execution_id, artifact_sha256: 'a'.repeat(64) });
+  const e1 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'executed', kind: 'isolated_execution', execution_id: ex.json?.execution_id, artifact_sha256: 'a'.repeat(64) });
   check('T-EVD-7', 'a succeeded MOCK execution is not executed evidence -> 403 EVIDENCE_IMPORT_REQUIRED (unsigned executed evidence is refused outright since the import endpoint landed)', ex.status === 201 && e1.status === 403 && e1.json?.code === 'EVIDENCE_IMPORT_REQUIRED', `${ex.status} ${e1.status} ${j(e1)}`);
-  const e2 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'detected', kind: 'static_analysis', artifact_sha256: 'b'.repeat(64), details: { analyser: 'fixture-stand-in' } });
-  const s3 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'detected' });
-  const s4 = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'tested' });
+  const e2 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'detected', kind: 'static_analysis', artifact_sha256: 'b'.repeat(64), details: { analyser: 'fixture-stand-in' } });
+  const s3 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'detected' });
+  const s4 = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc}/level`, { level: 'tested' });
   const g2 = await call(A, 'GET', `/v1/capabilities/${wc}`);
   check('T-EVD-8', 'with a stored detected record the level can move to detected (still not runnable); tested without its own record -> 409',
     e2.status === 201 && s3.status === 200 && s3.json.runnable === false && s4.status === 409 && g2.json.evidence_level === 'detected' && g2.json.runnable === false, `${e2.status} ${s3.status} ${s4.status} ${j(g2)}`);
-  const mis = await nx.rootCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'tested', kind: 'static_analysis', artifact_sha256: 'c'.repeat(64) });
+  const mis = await nx.adminCall('POST', `/v1/sandbox/capabilities/${wc}/evidence`, { level: 'tested', kind: 'static_analysis', artifact_sha256: 'c'.repeat(64) });
   const evUp = sqlTry(`UPDATE capability_evidence SET level='executed' WHERE capability_id='${wc}'`);
   check('T-EVD-9', 'evidence kind must match its level, and evidence rows are immutable', mis.status === 409 && !evUp.ok && /append-only/.test(evUp.out), `${mis.status} ${evUp.out.slice(0, 100)}`);
 
@@ -184,7 +186,7 @@ async function main() {
   const stats2 = await submits();
   check('T-REG-NOEXEC-2', 'runtime submits moved only by the one explicit mock execution in this suite (+1), not by any registry call', stats2.submits === stats0.submits + 1, `${stats0.submits}->${stats2.submits}`);
 
-  const chain = (await nx.rootCall('GET', '/v1/audit/verify')).json;
+  const chain = (await nx.adminCall('GET', '/v1/audit/verify')).json;
   const acts = sql(`SELECT string_agg(DISTINCT action, ',') FROM audit_logs WHERE org_id='${A.id}'`);
   check('T-REG-AUD-1', 'audit has project.github_register, project.resolve, capability.level_set; hash chain verifies', ['project.github_register', 'project.resolve', 'capability.level_set'].every((a) => acts.includes(a)) && chain?.chain_ok === true, acts);
   const log = process.env.NEXUS_SERVER_LOG ? fs.readFileSync(process.env.NEXUS_SERVER_LOG, 'utf8') : '';
