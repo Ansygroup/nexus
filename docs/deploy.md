@@ -17,15 +17,15 @@ DASH_SESSION_SECRET=$(openssl rand -hex 32) docker compose up --build
 
 The core applies its migrations on start (`NEXUS_APPLY_MIGRATIONS=1` in compose).
 The dashboard holds an admin token server-side and the browser only ever sees the page. It uses
-`NEXUS_DASHBOARD_TOKEN` (a minted `read`-scoped token, ADR-041 step 1) and falls back to
-`NEXUS_ROOT_TOKEN` with a log line if that is not set.
+`NEXUS_DASHBOARD_TOKEN` (a minted `read`-scoped token, ADR-041). There is no fallback: the dashboard
+refuses to start without it and never sees the root token (ADR-041 step 4).
 
 ## Environment
 
 | Variable | Where | Default | Notes |
 |---|---|---|---|
 | `NEXUS_ROOT_TOKEN` | core, dashboard | (required until ADR-041 step 3) | dev root credential; compose refuses to start without it |
-| `NEXUS_DASHBOARD_TOKEN` | dashboard | unset (falls back to the root token) | minted `read`-scoped admin token the dashboard uses for core calls |
+| `NEXUS_DASHBOARD_TOKEN` | dashboard | (required) | minted `read`-scoped admin token the dashboard uses for core calls; no root-token fallback |
 | `NEXUS_DB_URL` | core | (required) | compose wires it to the db service |
 | `NEXUS_DB_PASSWORD` | db, core | (required) | compose refuses to start without it; there is no default |
 | `NEXUS_BIND` | core | `0.0.0.0:8080` in the image | compose publishes on 127.0.0.1:18080 |
@@ -49,8 +49,10 @@ The dashboard holds an admin token server-side and the browser only ever sees th
     http://127.0.0.1:18080/v1/admin/tokens      # the "token" field is shown once
   ```
 
-  The value is `nxs_admin_...`; it can read the task list and nothing else. Without
-  `NEXUS_DASHBOARD_TOKEN` the dashboard still starts on the root token and says so in its log.
+  The value is `nxs_admin_...`; it can read the task list and nothing else. Mint it before the first
+  `docker compose up`: without `NEXUS_DASHBOARD_TOKEN` the dashboard exits with an error (ADR-041
+  step 4 removed the root-token fallback). The compose stack therefore starts in two steps:
+  `docker compose up -d --wait db core jobs`, mint, export, then `docker compose up -d --wait`.
 - ADR-041: `POST /v1/admin/tokens` mints a scoped admin token (name, scopes, expiry); only its sha256 is stored and the value is shown once. `GET /v1/admin/tokens` lists metadata, `DELETE /v1/admin/tokens/{id}` revokes. Scopes: `registry:write`, `settlement:write`, `approvals:decide`, `capabilities:write`, `tokens:admin`, `read`. The env `NEXUS_ROOT_TOKEN` keeps working and carries every scope.
 - ADR-040: the dashboard answers nothing without a signed session cookie. Only `/login` and `/logout` are open, and ten failed logins from one address in five minutes are refused.
 - Known limit of that session: the cookie is signed, not stored server-side, so `/logout` clears it in the browser but a copy taken before logout stays valid until it expires (`DASH_SESSION_TTL_S`, 12h by default). Server-side revocation arrives with the multi-admin-token work, where a session becomes a row that can be deleted.

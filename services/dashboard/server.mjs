@@ -1,6 +1,6 @@
 // NEXUS ops dashboard (minimal). Serves a static page and proxies the root-only
 // task list so the root token never reaches the browser. Zero dependencies, Node >= 20.
-// Env: NEXUS_BASE (core URL), NEXUS_DASHBOARD_TOKEN (a minted read-scoped admin token, ADR-041),
+// Env: NEXUS_BASE (core URL), NEXUS_DASHBOARD_TOKEN (required: a minted read-scoped admin token, ADR-041),
 //      NEXUS_ROOT_TOKEN (fallback only, until ADR-041 step 4), PORT (default 3900),
 //      NEXUS_JOBS_BASE (job surface, default http://127.0.0.1:18090), NEXUS_JOBS_TOKEN,
 //      DASH_USER (default "ops"), DASH_PASSWORD_SHA256 (required: sha256 hex of the password),
@@ -18,9 +18,9 @@ import { fileURLToPath } from 'node:url';
 
 const BASE = (process.env.NEXUS_BASE || 'http://127.0.0.1:18080').replace(/\/$/, '');
 // ADR-041 step 1: the dashboard talks to the core with its own scoped token, not the root token.
-// The root token stays as a fallback so an existing deployment keeps working until step 4, and the
-// fallback says so in the log instead of passing silently.
-const TOKEN = process.env.NEXUS_DASHBOARD_TOKEN || process.env.NEXUS_ROOT_TOKEN;
+// ADR-041 step 4: there is no fallback. The dashboard holds a minted token with the `read` scope and
+// nothing else; without it the process refuses to start rather than reaching for the root token.
+const TOKEN = process.env.NEXUS_DASHBOARD_TOKEN;
 const PORT = Number(process.env.PORT || 3900);
 const JOBS_BASE = (process.env.NEXUS_JOBS_BASE || 'http://127.0.0.1:18090').replace(/\/$/, '');
 const JOBS_TOKEN = process.env.NEXUS_JOBS_TOKEN || '';
@@ -34,10 +34,9 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(DIR, 'index.html');
 const JOBS_PAGE = path.join(DIR, 'jobs.html');
 
-if (!TOKEN) { console.error('NEXUS_DASHBOARD_TOKEN is required (or NEXUS_ROOT_TOKEN as a fallback until ADR-041 step 4)'); process.exit(1); }
-if (!process.env.NEXUS_DASHBOARD_TOKEN) {
-  console.warn('NEXUS_DASHBOARD_TOKEN is not set: falling back to NEXUS_ROOT_TOKEN. ' +
-    'Mint a token with the read scope (POST /v1/admin/tokens) and set it as NEXUS_DASHBOARD_TOKEN.');
+if (!TOKEN) {
+  console.error('NEXUS_DASHBOARD_TOKEN is required: mint a token with the read scope (POST /v1/admin/tokens) and set it. There is no root-token fallback (ADR-041 step 4).');
+  process.exit(1);
 }
 if (!/^[0-9a-f]{64}$/.test(PASS_SHA)) {
   console.error('DASH_PASSWORD_SHA256 is required: the sha256 hex of the dashboard password (printf %s "$DASH_PASSWORD" | sha256sum)');
