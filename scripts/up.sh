@@ -7,6 +7,10 @@ cd "$(dirname "$0")/.."
 ENVF=.nexus.env
 rnd() { head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 
+PROJECT="${COMPOSE_PROJECT_NAME:-$(basename "$PWD" | tr 'A-Z' 'a-z')}"
+if [ ! -f "$ENVF" ] && [ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.volume=nexus-db)" ]; then
+  echo "a database from an earlier run exists but $ENVF is missing, so its password is lost. Run 'docker compose down -v' first (this deletes the sandbox data), then scripts/up.sh."; exit 1
+fi
 if [ ! -f "$ENVF" ]; then
   umask 077
   DASH_PASSWORD="$(rnd 8)"
@@ -34,7 +38,7 @@ set -a; . "./$ENVF"; set +a
 docker compose up -d --build --wait core
 # A stale .nexus.env (database volume removed with `docker compose down -v`) holds an admin token the new database does not know.
 if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" http://127.0.0.1:18080/v1/admin/tokens)" != "200" ]; then
-  echo "the admin token in $ENVF is not accepted by this database (was it removed with 'docker compose down -v'?). Delete $ENVF and run scripts/up.sh again."; exit 1
+  echo "the admin token in $ENVF is not accepted by this database (was it removed with 'docker compose down -v'?). Run 'docker compose down -v' (this deletes the sandbox data), delete $ENVF, then run scripts/up.sh again."; exit 1
 fi
 mint() { curl -sf -X POST -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" -H 'content-type: application/json' -d "$1" \
   http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }

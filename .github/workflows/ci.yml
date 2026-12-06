@@ -366,6 +366,8 @@ jobs:
           awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB with the stack running (after the build): /'
           echo "raw docker stats lines (sampled after the build, with units), distinct per container, last 3 each:"
           for c in $(awk '{print $1}' /tmp/stats.txt | sort -u); do echo "  [$c]"; grep "^$c " /tmp/stats.txt | tail -3 | sed 's/^/    /'; done
+          echo "core VmRSS from inside the container (cross-check of the docker stats figure):"
+          docker compose exec -T core sh -c 'grep -E "VmRSS|VmHWM" /proc/1/status' 2>&1 | sed 's/^/    /' || echo "    unavailable"
           echo "per-container peak (MB), units converted from KiB/MiB/GiB:"
           awk '{n=$1; v=$2; if(v ~ /GiB/){sub(/GiB/,"",v); v=v*1024} else if(v ~ /KiB/){sub(/KiB/,"",v); v=v/1024} else {sub(/MiB/,"",v)} if(v+0>m[n]+0) m[n]=v} END{t=0; for(k in m){printf "  %s %.1f\n",k,m[k]; t+=m[k]} printf "  TOTAL of peaks %.1f\n",t}' /tmp/stats.txt | sort
           echo "== secrets file mode"; stat -c '%a' .nexus.env | grep -qx 600
@@ -378,8 +380,13 @@ jobs:
           echo "== stale .nexus.env after 'docker compose down -v' must be refused with a clear message"
           docker compose down -v
           if scripts/up.sh > /tmp/stale.log 2>&1; then echo "FAIL: up.sh accepted a stale .nexus.env"; exit 1; fi
-          grep -E 'not accepted by this database|bootstrap token' /tmp/stale.log | head -2
-          rm .nexus.env
+          grep -E 'not accepted by this database' /tmp/stale.log | head -2
+          echo "== a database exists but .nexus.env is gone: refused with a clear message"
+          mv .nexus.env /tmp/nexus.env.old
+          if scripts/up.sh > /tmp/missing.log 2>&1; then echo "FAIL: up.sh ran with a database but no .nexus.env"; exit 1; fi
+          grep -E 'its password is lost' /tmp/missing.log | head -2
+          echo "== the documented recovery: down -v, no .nexus.env, up.sh"
+          docker compose down -v
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up'
           echo "recovered after deleting .nexus.env"
 
