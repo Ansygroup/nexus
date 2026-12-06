@@ -1,0 +1,12 @@
+name = "nexus-a2a-demo"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+# On our own zone, not workers.dev: the owner's network blocks workers.dev, and a demo nobody can
+# open is not a demo. Free plan; no bindings, no secrets, no paid features.
+workers_dev = false
+
+# The hostname is attached as a Workers custom domain (Cloudflare creates the DNS record), not a
+# route, so there is no separate DNS step to get wrong.
+
+[observability]
+enabled = true
