@@ -78,24 +78,59 @@ pub async fn record_event(pool: &sqlx::PgPool, org: Option<Uuid>, kind: &str, su
     }
 }
 
+/// One line per thing, at its last state: a task cancelled and then refunded is one task, not two events.
+/// The rows arrive oldest first, so a later row for the same subject replaces the earlier one.
+pub fn dedupe(items: &[DigestItem]) -> Vec<&DigestItem> {
+    let mut latest: Vec<&DigestItem> = Vec::new();
+    for i in items.iter() {
+        match latest.iter_mut().find(|l| l.kind == i.kind && l.subject_id == i.subject_id) {
+            Some(slot) => *slot = i,
+            None => latest.push(i),
+        }
+    }
+    latest
+}
+
 /// The digest is one message for everything that happened, plus the things that still need a decision.
 /// Pure so the shape is unit-tested; the counts come from the rows, never from a guess.
 pub fn digest_text(items: &[DigestItem], pending_approvals: &[String]) -> String {
     if items.is_empty() && pending_approvals.is_empty() {
         return String::new();
     }
-    let count = |k: &str| items.iter().filter(|i| i.kind == k).count();
-    let failed: Vec<&DigestItem> = items.iter().filter(|i| i.kind == "execution" && i.status.as_deref() != Some("succeeded")).collect();
-    let mut out = format!("nexus digest - {} event(s)", items.len());
-    out.push_str(&format!("\nexecutions: {} ({} ok, {} not ok)", count("execution"),
-        items.iter().filter(|i| i.kind == "execution" && i.status.as_deref() == Some("succeeded")).count(), failed.len()));
-    for k in ["approval", "task", "dispute"] {
-        let n = count(k);
-        if n > 0 {
-            out.push_str(&format!("\n{}: {}", k, n));
+    let latest = dedupe(items);
+    let count = |k: &str| latest.iter().filter(|i| i.kind == k).count();
+    // The states are the rows' own status column, counted, never a number worked out somewhere else.
+    let states = |k: &str| -> String {
+        let mut seen: Vec<(&str, usize)> = Vec::new();
+        for i in latest.iter().filter(|i| i.kind == k) {
+            let st = i.status.as_deref().unwrap_or("unknown");
+            match seen.iter_mut().find(|(n, _)| *n == st) {
+                Some((_, c)) => *c += 1,
+                None => seen.push((st, 1)),
+            }
         }
+        seen.sort();
+        seen.iter().map(|(n, c)| format!("{} {}", n, c)).collect::<Vec<_>>().join(", ")
+    };
+    let not_ok: Vec<&DigestItem> = latest.iter().copied().filter(|i| match i.kind.as_str() {
+        "execution" => i.status.as_deref() != Some("succeeded"),
+        "task" => i.status.as_deref() == Some("failed"),
+        _ => false,
+    }).collect();
+    let mut out = format!("nexus digest - {} event(s)", latest.len());
+    out.push_str(&format!("\nexecutions: {} ({} ok, {} not ok)", count("execution"),
+        latest.iter().filter(|i| i.kind == "execution" && i.status.as_deref() == Some("succeeded")).count(),
+        latest.iter().filter(|i| i.kind == "execution" && i.status.as_deref() != Some("succeeded")).count()));
+    if count("approval") > 0 {
+        out.push_str(&format!("\napproval: {}", count("approval")));
     }
-    for f in failed.iter().take(5) {
+    if count("task") > 0 {
+        out.push_str(&format!("\ntasks: {} ({})", count("task"), states("task")));
+    }
+    if count("dispute") > 0 {
+        out.push_str(&format!("\ndisputes: {} ({})", count("dispute"), states("dispute")));
+    }
+    for f in not_ok.iter().take(5) {
         out.push_str(&format!("\nnot ok: {}", f.subject_id));
     }
     if !pending_approvals.is_empty() {
@@ -190,7 +225,9 @@ pub async fn digest(st: S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     if !ids.is_empty() {
         sqlx::query("UPDATE report_events SET notified_at=now() WHERE id = ANY($1)").bind(&ids).execute(&st.pool).await?;
     }
-    Ok(reply(StatusCode::OK, json!({"events": ids.len(), "sent": true, "text": text, "channel_response": sent})))
+    // `events` is what the message said (one per thing); `rows` is how many report rows that came from.
+    let reported = dedupe(&items).len();
+    Ok(reply(StatusCode::OK, json!({"events": reported, "rows": ids.len(), "sent": true, "text": text, "channel_response": sent})))
 }
 
 #[cfg(test)]
@@ -232,6 +269,35 @@ mod tests {
         assert!(t.contains("not ok: e2"));
         assert!(t.contains("waiting for a decision (1)"));
         assert!(!t.contains("dispute: 0"));
+    }
+
+    #[test]
+    fn adr045_tasks_and_disputes_report_the_states_their_rows_carry() {
+        let items = vec![
+            DigestItem { kind: "task".into(), subject_id: "t1".into(), status: Some("settled".into()) },
+            DigestItem { kind: "task".into(), subject_id: "t2".into(), status: Some("failed".into()) },
+            DigestItem { kind: "dispute".into(), subject_id: "d1".into(), status: Some("open".into()) },
+            DigestItem { kind: "dispute".into(), subject_id: "d2".into(), status: Some("resolved".into()) },
+        ];
+        let t = digest_text(&items, &[]);
+        assert!(t.starts_with("nexus digest - 4 event(s)"), "{}", t);
+        assert!(t.contains("tasks: 2 (failed 1, settled 1)"), "{}", t);
+        assert!(t.contains("disputes: 2 (open 1, resolved 1)"), "{}", t);
+        assert!(t.contains("not ok: t2"), "{}", t);
+        assert!(!t.contains("not ok: t1"), "a settled task is not a failure: {}", t);
+        assert!(!t.contains("approval:"), "{}", t);
+    }
+
+    #[test]
+    fn adr045_one_task_reported_twice_counts_once_at_its_last_state() {
+        let items = vec![
+            DigestItem { kind: "task".into(), subject_id: "t1".into(), status: Some("cancelled".into()) },
+            DigestItem { kind: "task".into(), subject_id: "t1".into(), status: Some("refunded".into()) },
+        ];
+        let t = digest_text(&items, &[]);
+        assert!(t.starts_with("nexus digest - 1 event(s)"), "{}", t);
+        assert!(t.contains("tasks: 1 (refunded 1)"), "{}", t);
+        assert!(!t.contains("cancelled"), "the superseded state is not counted: {}", t);
     }
 
     #[test]

@@ -193,6 +193,9 @@ pub async fn open_dispute(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: H
         let held = sqlx::query("UPDATE payment_settlements SET status='cancelled' WHERE task_id=$1 AND status IN ('pending','settlement_pending') RETURNING id")
             .bind(id).fetch_optional(&mut *tx).await?.is_some();
         db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "dispute.open", &did.to_string(), json!({"task": id, "settlement_held": held})).await?;
+        // ADR-045: an open dispute is the thing the owner must hear about, so it is one digest line of its own.
+        let dorg = db::task_org(&mut tx, id).await?;
+        db::report_event(&mut tx, dorg, "dispute", &did.to_string(), "open").await?;
         (StatusCode::CREATED, json!({"dispute_id": did, "task_id": id, "state": "DISPUTED", "state_version": v, "settlement_held": held}))
     })
 }
@@ -293,6 +296,8 @@ pub async fn resolve_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: HeaderMa
             out["state"] = json!(t.state); out["settlement"] = json!("pending");
         }
         db::audit(&mut tx, None, "human", &actor, "dispute.resolve", &did.to_string(), json!({"task": task, "resolution": resolution})).await?;
+        let dorg = db::task_org(&mut tx, task).await?;
+        db::report_event(&mut tx, dorg, "dispute", &did.to_string(), "resolved").await?;
         (StatusCode::OK, out)
     })
 }
@@ -332,6 +337,8 @@ pub async fn appeal_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h
                 .bind(task).fetch_optional(&mut *tx).await?.is_some();
         }
         db::audit(&mut tx, Some(ctx.org_id), "agent", &ctx.agent_id.to_string(), "dispute.appeal", &aid.to_string(), json!({"dispute": did, "original_resolution": status})).await?;
+        let dorg = db::task_org(&mut tx, d.get::<Uuid, _>("task_id")).await?;
+        db::report_event(&mut tx, dorg, "dispute", &did.to_string(), "appealed").await?;
         (StatusCode::CREATED, json!({"appeal_id": aid, "dispute_id": did, "status": "appealed", "original_resolution": status,
             "refund_executed_final": status == "resolved_refund", "settlement_held": held, "evidence_deadline_at": deadline.to_rfc3339()}))
     })
@@ -387,6 +394,8 @@ pub async fn arbitrate_dispute(st: S, Path(did): Path<Uuid>, uri: Uri, h: Header
         sqlx::query("UPDATE disputes SET status=$2 WHERE id=$1").bind(did).bind(final_status).execute(&mut *tx).await?;
         sqlx::query("UPDATE dispute_appeals SET arbitrated_at=now(), arbitration_notes=$2 WHERE id=$1").bind(appeal_id).bind(&notes).execute(&mut *tx).await?;
         db::audit(&mut tx, None, "human", &actor, "dispute.arbitrate", &did.to_string(), json!({"task": task, "ruling": ruling, "final": final_status})).await?;
+        let dorg = db::task_org(&mut tx, task).await?;
+        db::report_event(&mut tx, dorg, "dispute", &did.to_string(), "resolved").await?;
         out["status"] = json!(final_status);
         (StatusCode::OK, out)
     })

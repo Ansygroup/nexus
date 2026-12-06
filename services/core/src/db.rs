@@ -48,7 +48,32 @@ pub async fn transition(tx: &mut Tx<'_>, task: Uuid, to: &str, actor: &str) -> A
     sqlx::query("SELECT set_config('nexus.actor', $1, true)").bind(actor).execute(&mut **tx).await?;
     let r = sqlx::query("UPDATE task_requests SET state=$2, state_version=state_version+1 WHERE id=$1 RETURNING state_version")
         .bind(task).bind(to).fetch_one(&mut **tx).await?;
+    // ADR-045: every move in the system goes through here, so this is the one place the daily digest learns a
+    // task is over. Written inside the same transaction: a move that rolls back reports nothing. Intermediate
+    // states are movement, not news - only the states a task reaches by stopping are recorded.
+    if REPORTED_TASK_STATES.contains(&to) {
+        let org = task_org(tx, task).await?;
+        report_event(tx, org, "task", &task.to_string(), &to.to_lowercase()).await?;
+    }
     Ok(r.get("state_version"))
+}
+
+/// The states a task only reaches by stopping. DISPUTED is deliberately absent: the dispute itself is
+/// reported (open/appealed/resolved), and reporting the task state too would count one thing twice.
+const REPORTED_TASK_STATES: [&str; 5] = ["SETTLED", "REFUNDED", "FAILED", "EXPIRED", "CANCELLED"];
+
+/// ADR-045: one line of the daily digest, written in the caller's transaction. Nothing is sent from here;
+/// the digest is what reaches the owner.
+pub async fn report_event(tx: &mut Tx<'_>, org: Option<Uuid>, kind: &str, subject: &str, status: &str) -> ApiResult<()> {
+    sqlx::query("INSERT INTO report_events(org_id, kind, subject_id, status) VALUES ($1,$2,$3,$4)")
+        .bind(org).bind(kind).bind(subject).bind(status).execute(&mut **tx).await?;
+    Ok(())
+}
+
+/// The org that asked for the task; report rows carry it so a digest line can be traced back.
+pub async fn task_org(tx: &mut Tx<'_>, task: Uuid) -> ApiResult<Option<Uuid>> {
+    Ok(sqlx::query("SELECT a.org_id FROM task_requests t JOIN agents a ON a.id=t.requester_agent WHERE t.id=$1")
+        .bind(task).fetch_optional(&mut **tx).await?.map(|r| r.get::<Uuid, _>(0)))
 }
 
 /// Double-entry posting with its own idempotency key; a retry returns the existing transaction and posts nothing.

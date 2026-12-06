@@ -41,3 +41,21 @@ The owner's rule: noise kills the signal, and a message per event means nobody r
 - **Exception:** a pending approval still goes out immediately (`report_approval`) and is also recorded, so
   the digest keeps showing it until it is decided. An approval is the one event where waiting a day is
   worse than one extra message.
+
+## Amendment (2026-12-06): task and dispute events
+A digest that only counts executions is not a picture of the work; the things the owner actually has to
+look at are the tasks that stopped and the disputes that opened.
+- **Tasks.** `db::transition` is the one place every task state move goes through (all 20 call sites), so it
+  is the one place the report row is written. Only the states a task reaches by stopping are recorded:
+  `SETTLED`, `REFUNDED`, `FAILED`, `EXPIRED`, `CANCELLED`. Intermediate states are movement, not news.
+  `DISPUTED` is deliberately absent: the dispute itself is reported (open / appealed / resolved), and
+  recording the task state as well would count one thing twice.
+- **Disputes.** Opened, appealed and resolved each record their own row, from the routes that do it.
+- **In the transaction.** The row is written inside the transition's own transaction, so a move that rolls
+  back reports nothing. A refused transition leaves no row behind.
+- **One line per thing.** A task cancelled and then refunded arrives as two rows and is reported once, at
+  its last state (`dedupe`). The digest response separates `events` (what the message said) from `rows`
+  (how many rows it came from), so neither number is guessed.
+- **Not covered, on purpose:** `REJECTED` (a refusal before any money moved, made by policy or by the
+  requester themselves). It is one line to add if the owner wants it; it was left out rather than widened
+  without a decision.
