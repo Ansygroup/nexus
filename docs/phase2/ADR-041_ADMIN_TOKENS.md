@@ -52,8 +52,11 @@ it, and removing it in the same change would mean rewriting all of them at once.
    takes `adminToken` and `live_e2e.mjs` passes `NEXUS_ADMIN_TOKEN` (#148). `sim/e2e.mjs` now mints its
    own `e2e-suite-ops` (five scopes, no `tokens:admin`) and `e2e-suite-mint` (`tokens:admin` only) at
    start and runs every admin call on them; the root token is used once, to mint, and check `ADM-2`
-   fails the run if the ops token is the root value or can mint. The other `sim/*` suites still read
-   `NEXUS_ROOT_TOKEN` and move next.
+   fails the run if the ops token is the root value or can mint. That migration exposed one handler
+   still keyed on the root token itself: `POST /v1/tasks/{id}/cancel` used `auth::is_root`, so a minted
+   token could not cancel and refund another org's task. It now takes the `settlement:write` scope (the
+   root token still passes), and the audit row records `human` for the root token and `system` for a
+   minted one. The other `sim/*` suites still read `NEXUS_ROOT_TOKEN` and move next.
 3. Make `NEXUS_ROOT_TOKEN` optional, and refuse to start with it set unless `NEXUS_ALLOW_ROOT_TOKEN` is
    explicitly on (local dev only).
 4. Remove the fallback entirely, leaving only `admin_tokens`.
