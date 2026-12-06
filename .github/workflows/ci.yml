@@ -141,6 +141,12 @@ jobs:
         run: |
           set -o pipefail
           node sim/report_digest_e2e.mjs 2>&1 | tee /tmp/report_digest.log
+      - name: task and dispute events reach the digest (production routes, loopback stand-in)
+        # ADR-045: the rows are written by the real endpoints and read back from report_events; the message is
+        # read off the socket. Nothing here writes report_events by hand.
+        run: |
+          set -o pipefail
+          node sim/report_tasks_disputes_e2e.mjs 2>&1 | tee /tmp/report_tasks_disputes.log
       - name: upload logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -150,6 +156,7 @@ jobs:
             /tmp/cargo-test.log
             /tmp/e2e.log
             /tmp/report_digest.log
+            /tmp/report_tasks_disputes.log
             /tmp/registry_e2e.log
             /tmp/api_smoke.log
             /tmp/jobs_e2e.log
