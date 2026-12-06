@@ -369,6 +369,9 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     let out = exec_json(&row);
     idem_finish(&mut tx, org, &key, StatusCode::CREATED, &out).await?;
     tx.commit().await?;
+    // ADR-045: the core reports the outcome on its own channel; no channel configured means no report,
+    // and a report that fails never fails the execution.
+    crate::notify::report_execution(org, &cap.get::<String, _>("key"), res.status.as_str(), eid);
     Ok(reply(StatusCode::CREATED, out))
 }
 
