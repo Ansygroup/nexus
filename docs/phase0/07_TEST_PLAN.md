@@ -19,7 +19,7 @@ Principle: a feature counts as tested only when an automated test ran in CI (or 
 - `04_DB_SCHEMA.sql` on PostgreSQL 16.2: **29/29 checks passed** (2026-11-30).
 - `03_openapi.yaml`: **validator OK** (2026-11-30).
 - Phase 1 M1 (2026-11-30): `services/core` (Rust/Axum + sqlx on PostgreSQL 16.2) with scripted agents A/B/C. `cargo test` 7/7; `services/core/sim/e2e.mjs` **49/49 PASS** (log `docs/evidence/logs/core/e2e_2026-11-30.log`), covering E2E-1..9, T-SIG-1..6 + a shared Rust/JS signing vector, T-ID-2, T-POL-0..5, T-ISO-1..3, T-AUD-1, T-LOG-1, T-RL-1, T-A2A-2, GR-3 and GR-5. A planted fee bug (6% instead of 5%) was caught by 2 checks. Capability key is now `site-analysis` everywhere; `schema_test.py` re-run 29/29 (`docs/evidence/logs/phase0/schema_test_2026-11-30_phase1.log`).
-- Not run yet: contract fuzz, chaos (real process kill for E2E-3; M1 checks atomicity with a forced commit failure), load, `cargo audit`, T-A2A-1 DB import path, T-X402-SIM-1/2, nightly x100.
+- Not run yet: contract fuzz, chaos (real process kill for E2E-3; M1 checks atomicity with a forced commit failure), nightly x100. Run today: load (`pilot.yml`, 500 tasks, one run on 2026-12-01), `cargo audit` (its own CI job), the validator fuzz (`services/gateway/tests/validate_fuzz_test.mjs`), T-A2A-1's DB path (`services/core/sim/a2a_card_e2e.mjs`, 14/14), T-X402-SIM-1 (`services/core/sim/x402_escrow_e2e.mjs`, 8/8) and T-X402-SIM-2 (`services/core/sim/x402_sim_e2e.mjs`, 18/18 twice).
 
 ## E2E-1 — The 3-agent scenario (the first working product)
 **Setup:**

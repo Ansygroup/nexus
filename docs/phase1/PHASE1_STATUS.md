@@ -47,9 +47,9 @@ Every line below was checked against the code on 2026-12-05. Four of them were a
 
 - Real domain proof (well-known file / signed Agent Card over HTTPS) — partly built (2026-12-07): the core serves `GET /.well-known/agent-card.json` without auth, signed by the receipt key, and `nexus-core export-agent-card --out FILE` writes the same signed document as a static file so it can be published on a domain served by a static host. The card says the sandbox is not publicly reachable (`nexus.url_source`). Published: `docs/agent-card.json` is the card GitHub Pages serves at `https://ansygroup.github.io/nexus/agent-card.json` (kid `nexus-55c461fe0ae4`, signed by a key whose seed is in the vault, `nexus.public_jwk` carried inside the document so it verifies offline). Regenerate it with `NEXUS_RECEIPT_KEY=<seed> node sim/make_agent_card.mjs --out docs/agent-card.json --public-url https://ansygroup.github.io/nexus/agent-card.json`; CI re-verifies the committed file on every run (K-8.7). Still open: the real domain (`agent.operatorsignalai.com`) and a public API endpoint.
 - ES256 keys; key add/rotate — partly built: ES256 is accepted for trusted-runner evidence keys and canonical signing (`services/core/src/auth.rs:36`, `canon.rs`), and `nexus-core rotate-receipt-key` (2026-12-07) is now the supported rotation path: it appends an attested key, retires the outgoing one and writes the new seed once to a 0600 file it refuses to overwrite, without any HTTP surface. Still open: the core's own receipt chain is Ed25519 only, and there is no ES256 receipt key.
-- ~~A2A Agent Card import/export through the DB (T-A2A-1 DB path)~~ built: `POST /v1/a2a/agent-cards/import`, `GET /v1/a2a/agent-cards/{id}`, `GET /v1/a2a/agent-cards/{id}/export` (`services/core/src/a2a.rs`, `main.rs:216-218`). Still missing: cards produced by the real A2A SDKs.
+- ~~A2A Agent Card import/export through the DB (T-A2A-1 DB path)~~ built: `POST /v1/a2a/agent-cards/import`, `GET /v1/a2a/agent-cards/{id}`, `GET /v1/a2a/agent-cards/{id}/export` (`services/core/src/a2a.rs`, `main.rs:216-218`), proven against the live core by `services/core/sim/a2a_card_e2e.mjs` 14/14 (draft on import, lossless export, cross-org round trip, every refusal stores nothing). Still missing: cards produced by the real A2A SDKs.
 - ~~MCP adapter~~ built in the gateway: `services/gateway/mcp_adapter.mjs` and `mcp_client.mjs`, exercised by `services/gateway/tests/mcp_adapter_test.mjs` against a real stdio JSON-RPC server.
-- x402 simulation headers (T-X402-SIM-1/2) — still unbuilt: `payments.rs:46` only carries an x402-style comment on `settlement_pending`.
+- ~~x402 simulation headers (T-X402-SIM-1/2)~~ built 2026-12-07 (ADR-047): `POST /x402/sandbox/report` carries `PAYMENT-REQUIRED`/`PAYMENT-SIGNATURE`/`PAYMENT-RESPONSE` with the v1 names behind `NEXUS_X402_V1`, proven by `services/core/sim/x402_sim_e2e.mjs` 18/18 twice in CI; and T-X402-SIM-1's escrow mapping is proven on the real lifecycle by `services/core/sim/x402_escrow_e2e.mjs` 8/8 (reserve = first settle, final posting = second settle, `settlement_pending` non-terminal, retry a no-op). Migration 0018 gives the adapter its own transaction kind, `x402_settle`.
 - ~~Human-approval 202 path and `/approvals` (M3)~~ built: `GET /v1/approvals` and `POST /v1/approvals/{id}/decision` (`main.rs:260-261`), and the registry actions answer 202 with an `approval_id` (`github_registry.rs:350,367`).
 - ~~Full disputes (M3)~~ built: `POST /v1/tasks/{id}/disputes`, `GET /v1/disputes/{id}`, evidence and resolve (`main.rs:233-237`, migration `0008_m3_dispute_evidence`).
 - Contract fuzzing, chaos tests, load tests, `cargo audit`, nightly ×100 — still unbuilt in CI: the validator fuzz exists (`services/gateway/tests/validate_fuzz_test.mjs`, 44k seeded cases), but `.github/workflows` has no `cargo audit`, chaos, load or nightly job.
@@ -98,17 +98,7 @@ Every line below was checked against the code on 2026-12-05. Four of them were a
   - `/tasks/{id}/a2a/status-update`
 - **Escrow funding:** the 5% fee is taken out of the provider's price; the requester pays exactly the quoted amount.
 
-## Still unbuilt
-- Real domain proof (well-known file / signed Agent Card over HTTPS)
-- ES256 keys; key add/rotate
-- ~~A2A Agent Card import/export through the DB (T-A2A-1 DB path)~~ done 2026-12-07: `services/core/sim/a2a_card_e2e.mjs` 14/14 against the live core (import as a draft, lossless export, cross-org round trip, every refusal stores nothing). Cards from real A2A SDKs are still unbuilt.
-- MCP adapter
-- ~~x402 simulation headers (T-X402-SIM-2)~~ done 2026-12-07: `services/core/sim/x402_sim_e2e.mjs` 18/18, twice in CI (v1 flag off and on). T-X402-SIM-1 (the escrow mapping) is done too: `services/core/sim/x402_escrow_e2e.mjs` 8/8.
-- Human-approval 202 path and `/approvals` (M3)
-- Full disputes (M3; simulated hooks exist since M2)
-- ~~SSE streaming for `/events`~~ done 2026-12-04: `GET /v1/tasks/{id}/events` with `Accept: text/event-stream` streams the transitions (resumable with `Last-Event-ID`, closes on a terminal state); the plain GET still returns the JSON list.
-- ~~`GET` list endpoints for quotes and capabilities~~ already built, the line was stale: `GET /v1/tasks/{id}/quotes` (services/core/src/tasks.rs:230, `can_read`-checked, exercised in sim/e2e.mjs) and `GET /v1/capabilities` with `?key=` filtering (services/core/src/capabilities.rs:239, exercised in sim/capability_e2e.mjs).
-- Contract fuzzing, chaos tests, load tests, `cargo audit`, nightly ×100, CI
-- Persistent signing keys, hosting, dashboard, SDKs
-- The pilot target of 500 tasks
-- Any real payment: blocked by G-LEGAL.
+## Still unbuilt (2026-11-30, M1) - moved
+This list is history: it was written at the end of M1 and never maintained. The current list is under
+"M2 - pilot flow + payment seams" above. The original is kept verbatim in
+[PHASE1_STATUS_M1_2026-11-30.md](PHASE1_STATUS_M1_2026-11-30.md).
