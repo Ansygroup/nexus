@@ -60,7 +60,7 @@ with `{ all: true }` under happy-eyeballs; the answer is shaped accordingly, whi
 below exercises the same path the platform runs.
 
 ## Evidence
-- `services/gateway/tests/input_fetch_test.mjs` — 19 tests: scheme/port/credential/host refusals, the address
+- `services/gateway/tests/input_fetch_test.mjs` — 26 tests: scheme/port/credential/host refusals, the address
   classifier across all ranges above, a hostname resolving private, redirect to metadata refused without a
   second call, a redirect chain followed and counted, body cap enforced while streaming, declared length
   refused before reading, binary type refused, timeout, HTTP error, redirect loop, sanitizer output and cap,
@@ -80,9 +80,27 @@ below exercises the same path the platform runs.
 2. Text extraction only. PDFs, images and video are refused by content type rather than half-parsed.
 3. The field mapping is a heuristic over the capability's schema (a required string field, preferring names
    like `text`, `content`, `body`, `markdown`, `html`, `input`).
-4. No caching and no per-host rate limiting yet; a caller can make the surface fetch the same URL repeatedly.
+4. ~~No caching and no per-host rate limiting yet; a caller can make the surface fetch the same URL repeatedly.~~
+   **Closed 2026-12-07.** Both live in `input_fetch.mjs` and are on by default:
+   - Per host, a sliding window: `NEXUS_FETCH_PER_HOST_PER_MIN` (default 10 per 60 s), one token per hop, taken
+     before any socket opens, refused `HOST_RATE_LIMITED` with `retry_after_s`. `0` turns the bucket off, the
+     same convention the core's limiter uses. The map is bounded (`NEXUS_FETCH_LIMITER_MAX_KEYS`, default 5000),
+     dropping the oldest-touched host rather than growing.
+   - A text cache keyed by the URL the caller asked for: `NEXUS_FETCH_CACHE_TTL_MS` (default 60 s) and
+     `NEXUS_FETCH_CACHE_MAX` (default 200, oldest-first eviction). Only successes are stored, never a refusal,
+     because the site may be up a minute later and a cached refusal would hide that. A hit skips the network and
+     the limiter, since it makes no request, and says so: the result carries `cached: true` and the job's
+     `input_source.cached` records it, so a reader can tell a fresh fetch from a remembered one.
+   - Both are **per process**, the same constraint ADR-038 records for the core's limiter: two instances keep two
+     windows and two caches. The re-review trigger is ADR-038's: more than one replica, or the first paying
+     customer, and this has to become shared.
 5. A hop tries up to four validated addresses, in the order the resolver returned them, and only a failure to
    reach an address (refused, unreachable, reset, timed out) moves on to the next. Pinning stops a new
    resolution; it does not stop using another address that was checked in the same breath, so one dead address
    does not read as "the site is down". Every address tried was validated first, and the record carries how many
    were tried.
+6. The per-host window and the cache were added 2026-12-07 and are proven in the same suite: one host stops at
+   its limit while another host in the same window still fetches, a drained window allows the host again, the
+   same URL twice is one request, an expired entry refetches, a refusal is never cached, and the cache stays
+   under its cap. Removing the two lines that implement them makes three of those tests fail, which is how the
+   suite is known to measure the feature and not the file.

@@ -26,6 +26,70 @@ export const MAX_REDIRECTS = 3;
 // cannot turn one task into a long sequence of connection attempts.
 export const MAX_ADDRESS_ATTEMPTS = 4;
 export const MAX_TEXT_CHARS = 20_000;
+
+// ADR-034 limit 4, closed 2026-12-07: one host cannot be hammered through this gate, and a URL asked for twice
+// inside a short window is answered from memory instead of fetched again. Both are per process, the same
+// constraint ADR-038 records for the core's limiter: two instances keep two maps and two caches.
+export const PER_HOST_PER_MIN = Number(process.env.NEXUS_FETCH_PER_HOST_PER_MIN || 10);
+export const CACHE_TTL_MS = Number(process.env.NEXUS_FETCH_CACHE_TTL_MS || 60_000);
+export const CACHE_MAX_ENTRIES = Number(process.env.NEXUS_FETCH_CACHE_MAX || 200);
+export const LIMITER_MAX_KEYS = Number(process.env.NEXUS_FETCH_LIMITER_MAX_KEYS || 5_000);
+
+/** A sliding one-minute window per host. `limit <= 0` turns the bucket off, the convention the core's limiter uses. */
+export function createHostLimiter({ limit = PER_HOST_PER_MIN, windowMs = 60_000, maxKeys = LIMITER_MAX_KEYS } = {}) {
+  const seen = new Map();                            // host -> timestamps, oldest first
+  return {
+    limit,
+    windowMs,
+    take(host, now = Date.now()) {
+      if (limit <= 0) return { ok: true };
+      const cutoff = now - windowMs;
+      let q = seen.get(host);
+      if (q) { while (q.length && q[0] <= cutoff) q.shift(); } else { q = []; seen.set(host, q); }
+      if (q.length >= limit) {
+        return {
+          ok: false,
+          code: 'HOST_RATE_LIMITED',
+          reason: `${host} is over ${limit} fetches per ${Math.round(windowMs / 1000)}s`,
+          retry_after_s: Math.max(1, Math.ceil((q[0] + windowMs - now) / 1000)),
+        };
+      }
+      q.push(now);
+      // Bounded, like the core's limiter: the oldest-touched host is dropped rather than the map growing forever.
+      if (seen.size > maxKeys) { const oldest = seen.keys().next().value; if (oldest !== host) seen.delete(oldest); }
+      return { ok: true };
+    },
+    size: () => seen.size,
+    clear: () => seen.clear(),
+  };
+}
+
+/** Successful fetches only, keyed by the URL the caller asked for, evicted oldest-first past `max`. */
+export function createCache({ ttlMs = CACHE_TTL_MS, max = CACHE_MAX_ENTRIES } = {}) {
+  const entries = new Map();
+  return {
+    ttlMs,
+    max,
+    get(url, now = Date.now()) {
+      const e = entries.get(url);
+      if (!e) return null;
+      if (now - e.at >= ttlMs) { entries.delete(url); return null; }
+      entries.delete(url); entries.set(url, e);      // a hit moves the entry to the back
+      return e.value;
+    },
+    set(url, value, now = Date.now()) {
+      if (ttlMs <= 0 || max <= 0) return;
+      entries.delete(url);
+      entries.set(url, { value, at: now });
+      while (entries.size > max) entries.delete(entries.keys().next().value);
+    },
+    size: () => entries.size,
+    clear: () => entries.clear(),
+  };
+}
+
+export const fetchHostLimiter = createHostLimiter();
+export const fetchTextCache = createCache();
 const ALLOWED_PORTS = new Set(['', '80', '443']);
 const ALLOWED_TYPES = [/^text\/html\b/i, /^text\/plain\b/i, /^text\/markdown\b/i, /^application\/json\b/i, /^application\/xhtml\+xml\b/i];
 
@@ -155,9 +219,12 @@ export function nodeRequest(url, { pinnedIp, family = 4, timeoutMs = TIMEOUT_MS,
  * @returns {{ok:true, text:string, final_url:string, content_type:string, bytes:number, hops:number, pinned_ip:string}
  *          | {ok:false, code:string, reason:string}}
  */
-export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dns.lookup, maxBytes = MAX_BYTES, timeoutMs = TIMEOUT_MS } = {}) {
+export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dns.lookup, maxBytes = MAX_BYTES, timeoutMs = TIMEOUT_MS, limiter = fetchHostLimiter, cache = fetchTextCache, now = Date.now } = {}) {
   const first = checkUrl(raw);
   if (!first.ok) return first;
+  const cacheKey = first.url.toString();
+  const hit = cache.get(cacheKey, now());
+  if (hit) return { ...hit, cached: true };
   const deadline = Date.now() + timeoutMs;
   let current = first.url;
   let hops = 0;
@@ -166,6 +233,9 @@ export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dn
     const host = current.hostname.replace(/^\[|\]$/g, '');
     const hostCheck = await checkHost(host, lookup);
     if (!hostCheck.ok) return hostCheck;
+    // One token per hop, before any socket is opened. A cache hit never reaches here, because it makes no request.
+    const gate = limiter.take(host, now());
+    if (!gate.ok) return gate;
     // Every answer was validated, so every one of them is safe to try. Pinning stops a new resolution; it does
     // not stop trying another address that was checked in the same breath. A refused or unreachable address is
     // a dead endpoint, not a reason to fail a task whose site is up on its other address.
@@ -231,7 +301,11 @@ export async function fetchUrlText(raw, { requestImpl = nodeRequest, lookup = dn
     }
 
     const rawBody = Buffer.concat(chunks).toString('utf8');
-    return { ok: true, text: sanitizeText(rawBody, contentType), final_url: current.toString(), content_type: contentType.split(';')[0], bytes: size, hops, pinned_ip: tried[tried.length - 1], attempts: tried.length };
+    const out = { ok: true, text: sanitizeText(rawBody, contentType), final_url: current.toString(), content_type: contentType.split(';')[0], bytes: size, hops, pinned_ip: tried[tried.length - 1], attempts: tried.length };
+    // Only a success is stored. A refusal is never cached: the site may be up in a minute, and a cached refusal
+    // would hide that.
+    cache.set(cacheKey, out, now());
+    return out;
   }
   return { ok: false, code: 'TOO_MANY_REDIRECTS', reason: `more than ${MAX_REDIRECTS} redirects` };
 }
