@@ -18,7 +18,7 @@ const TOOLS = [
 ];
 const text = (o, err) => ({ content: [{ type: 'text', text: JSON.stringify(o, null, 2) }], isError: !!err });
 async function call(name, a) {
-  if (name === 'find_capability') return text(gw.search(a));
+  if (name === 'find_capability') return text(await gw.search(a));
   if (name === 'describe_capability') return text(gw.describe(a.key));
   if (name === 'invoke_capability') { const r = await gw.invoke(a.key, a.input); return text(r, !r.ok); }
   if (name === 'run_plan') { const r = await planner.run(a.steps); return text(r, !r.ok); }
