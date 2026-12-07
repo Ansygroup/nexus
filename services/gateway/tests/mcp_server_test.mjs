@@ -6,10 +6,11 @@
 // NEXUS is the server: any MCP client can list its tools, search capabilities by trust level, read a contract,
 // and invoke one - and nothing runs before the gateway has verified the capability.
 //
-// Known limit, pinned rather than hidden: mcp.mjs builds its gateway with the GitHub-Actions runtime, so a
-// capability whose own runtime is http/mcp_stdio is dispatched to the wrong runtime if it is invoked from this
-// entry. The test therefore does not invoke an http capability here; it proves the gates that make that safe
-// today (nothing unverified ever executes) and leaves the routing gap as a named finding, not a silent one.
+// Formerly a known limit, closed 2026-12-07: mcp.mjs built its gateway with the GitHub-Actions runtime and used it
+// for every capability, so an http/mcp_stdio capability would have been dispatched to Actions. The gateway now picks
+// the runtime named in the capability's runtime.kinds and refuses with runtime_unavailable when it cannot serve it
+// (services/gateway/tests/runtime_routing_test.mjs). This test still does not invoke an http capability here, because
+// what it proves is the gates, not the routing.
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
