@@ -747,13 +747,18 @@ pub async fn local_proof(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: He
     let cap = visible_cap(&st, id, org).await?;
     if cap.get::<String, _>("status") != "active" { return Err(ApiError::conflict("CAPABILITY_RETIRED", "capability is retired")); }
     let entry: Value = cap.get("entrypoint");
-    if entry["kind"] != "mock" {
-        return Err(ApiError::unprocessable("NOT_A_LOCAL_HANDLER",
-            "locally_proved covers a built-in mock handler only: nothing third-party runs on this machine"));
-    }
+    // Two kinds of built-in handler can be proved here: `mock` (pure, no socket) and `local` (a real HTTPS GET
+    // that touches something outside). A project entrypoint can be neither: nothing third-party runs here.
+    let kind = entry["kind"].as_str().unwrap_or("");
+    let allowed: &[&str] = match kind {
+        "mock" => &crate::manifest::MOCK_HANDLERS[..],
+        "local" => &crate::manifest::LOCAL_HANDLERS[..],
+        _ => return Err(ApiError::unprocessable("NOT_A_LOCAL_HANDLER",
+            "locally_proved covers a built-in handler only (mock or local): nothing third-party runs on this machine")),
+    };
     let handler = entry["handler"].as_str().unwrap_or("").to_string();
-    if !crate::manifest::MOCK_HANDLERS.contains(&handler.as_str()) {
-        return Err(ApiError::unprocessable("NOT_A_LOCAL_HANDLER", format!("unknown mock handler `{}`", handler)));
+    if !allowed.contains(&handler.as_str()) {
+        return Err(ApiError::unprocessable("NOT_A_LOCAL_HANDLER", format!("unknown {} handler `{}`", kind, handler)));
     }
     let script_path = b.get("script_path").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if !script_path.starts_with("scripts/") || script_path.contains("..") {
@@ -766,7 +771,12 @@ pub async fn local_proof(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: He
 
     // Run it now, through the same registry the job surface uses: the proof is what this core saw, not a claim.
     use crate::runtime::RuntimeAdapter as _;
-    let mock = crate::runtime::MockRuntime::default();
+    let mock: Box<dyn crate::runtime::RuntimeAdapter> = if kind == "local" {
+        Box::new(crate::runtime::LocalRuntime::default())
+    } else {
+        Box::new(crate::runtime::MockRuntime::default())
+    };
+    let mock = mock.as_ref();
     let eid = Uuid::new_v4();
     let spec = crate::runtime::JobSpec {
         execution_id: eid, capability_key: cap.get("key"), entrypoint: entry.clone(), input: input.clone(),
@@ -784,15 +794,15 @@ pub async fn local_proof(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: He
     let details = json!({
         "script_path": script_path, "core_version": env!("CARGO_PKG_VERSION"),
         "proved_at": chrono::Utc::now().to_rfc3339(), "handler": handler,
-        "input": input, "output": output, "output_sha256": artifact, "runtime": "mock",
+        "input": input, "output": output, "output_sha256": artifact, "runtime": kind,
         "note": "proved on this machine, not executed in an isolated runtime",
     });
     let (atype, aid) = caller_actor(&caller);
     let mut tx = st.pool.begin().await?;
-    sqlx::query("INSERT INTO executions(id, org_id, capability_id, adapter, provider_execution_id, idempotency_key, request_hash, input, timeout_seconds, status, result, estimated_cost_micro, routing) VALUES ($1,$2,$3,'mock',$4,$5,$6,$7,60,'succeeded',$8,0,$9)")
-        .bind(eid).bind(org).bind(id).bind(&receipt.provider_execution_id)
+    sqlx::query("INSERT INTO executions(id, org_id, capability_id, adapter, provider_execution_id, idempotency_key, request_hash, input, timeout_seconds, status, result, estimated_cost_micro, routing) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,60,'succeeded',$9,0,$10)")
+        .bind(eid).bind(org).bind(id).bind(kind).bind(&receipt.provider_execution_id)
         .bind(format!("local-proof:{}", eid)).bind(&artifact).bind(&input).bind(&output)
-        .bind(json!({"local_proof": true, "runtime": "mock"})).execute(&mut *tx).await?;
+        .bind(json!({"local_proof": true, "runtime": kind})).execute(&mut *tx).await?;
     sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by) VALUES ($1,$2,'locally_proved','local_proof',$3,$4,$5,$6)")
         .bind(id).bind(org).bind(eid).bind(&artifact).bind(&details).bind("local-run").execute(&mut *tx).await?;
     sqlx::query("UPDATE capabilities SET evidence_level='locally_proved' WHERE id=$1 AND evidence_rank(evidence_level) < evidence_rank('locally_proved')")

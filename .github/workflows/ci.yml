@@ -126,6 +126,9 @@ jobs:
           echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== locally_proved (proved on this machine; never counted as executed)"; node sim/capability_local_proof.mjs 2>&1 | tee /tmp/local_proof.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== fetch_url: a real GET, the hash of the bytes that came back, and both limits"
+          start 1 NEXUS_LOCAL_FETCH_ALLOW_LOOPBACK=1 || exit 1
+          node sim/fetch_url_capability.mjs 2>&1 | tee /tmp/fetch_url.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== gateway -> Rust registry bridge"; node sim/gateway_bridge.mjs 2>&1 | tee /tmp/gateway_bridge.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== evidence import refused without trusted-runner keys"; CAP_MODE=disabled node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import_disabled.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
@@ -427,6 +430,11 @@ jobs:
           grep -q 'goal answered with a real result -> PASS' /tmp/goal_positive.log
           bash scripts/goal.sh --negative | tee /tmp/goal_negative.log
           grep -q 'negative control: words == 0 -> PASS' /tmp/goal_negative.log
+          echo "== scripts/goal-url.sh: a real public URL, on the local runtime (no mock badge)"
+          bash scripts/goal-url.sh https://example.com/ | tee /tmp/goal_url_positive.log
+          grep -q 'goal answered from a real public URL, on the local runtime -> PASS' /tmp/goal_url_positive.log
+          bash scripts/goal-url.sh --negative | tee /tmp/goal_url_negative.log
+          grep -q 'negative control: a host that does not exist is a network error -> PASS' /tmp/goal_url_negative.log
 
   quickstart:
     # The user's path from a clean checkout: scripts/up.sh, then scripts/first-task.sh, with memory measured.

@@ -2,10 +2,13 @@
 //! that picks a runtime profile by hard constraints first (requirements, policy, budget, region,
 //! availability) and only then by cost.
 //!
-//! Round 1 safety line: only `MockRuntime` is enabled. It runs a handful of NEXUS's OWN built-in handlers
-//! (word count, sha256, uppercase, hold) on the caller's input; it never runs project code, never clones a
-//! repository and never opens a network connection. The GitHub Actions, container, GPU and local adapters
-//! are stubs: `validate` refuses with `RUNTIME_NOT_ENABLED` and nothing is ever submitted to a provider.
+//! Round 1 safety line: two adapters are enabled, and neither runs project code.
+//! - `MockRuntime` runs NEXUS's OWN pure handlers (word count, sha256, uppercase, hold) and never opens a socket.
+//! - `LocalRuntime` runs NEXUS's OWN `fetch_url` handler, which performs one real HTTPS GET from this machine
+//!   (owner decision 2026-12-07: the first capability that touches something outside). It never runs project
+//!   code, never clones a repository, follows no redirects and refuses any non-public target.
+//! The GitHub Actions, container and GPU adapters are stubs: `validate` refuses with `RUNTIME_NOT_ENABLED` and
+//! nothing is ever submitted to a provider.
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -137,6 +140,193 @@ impl RuntimeAdapter for MockRuntime {
     }
 }
 
+// ---------------------------------------------------------------- local runtime (enabled: one handler that goes outside)
+//
+// The first capability that touches something outside this machine (owner decision 2026-12-07): a real HTTPS
+// GET, and a hash of the bytes the server actually sent. The limits are numbers, not intentions:
+//   10s default timeout, 30s maximum   -> past it: UPSTREAM_TIMEOUT, never a hang
+//   1 MiB default read cap, 4 MiB max  -> past it: BODY_TOO_LARGE with the byte count, never a silent truncation
+//   public https only                  -> http:// is accepted only for loopback with NEXUS_LOCAL_FETCH_ALLOW_LOOPBACK=1
+//   no redirects followed              -> a redirect is a way to reach a host the URL never named
+//   a 4xx/5xx is a failure             -> UPSTREAM_STATUS carrying the status; an error page is not a result
+// The hash is over the raw bytes (never over a cleaned-up string), so the same URL checked twice gives the same
+// number until the server changes the bytes.
+pub const FETCH_TIMEOUT_SECS_DEFAULT: u64 = 10;
+pub const FETCH_TIMEOUT_SECS_MAX: u64 = 30;
+pub const FETCH_MAX_BYTES_DEFAULT: u64 = 1024 * 1024;
+pub const FETCH_MAX_BYTES_CAP: u64 = 4 * 1024 * 1024;
+
+fn fetch_allowed_loopback() -> bool {
+    std::env::var("NEXUS_LOCAL_FETCH_ALLOW_LOOPBACK").map(|v| v == "1").unwrap_or(false)
+}
+
+fn host_of(url: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = if let Some(r) = url.strip_prefix("https://") { ("https", r) }
+        else if let Some(r) = url.strip_prefix("http://") { ("http", r) } else { return None };
+    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host_port.is_empty() { return None; }
+    let host = match host_port.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|c| c.is_ascii_digit()) => h,
+        _ => host_port,
+    };
+    Some((scheme, host))
+}
+
+fn is_loopback(host: &str) -> bool { matches!(host, "127.0.0.1" | "localhost" | "[::1]" | "::1") }
+
+fn is_private(host: &str) -> bool {
+    if is_loopback(host) { return true; }
+    let h = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => v6.is_loopback() || v6.is_unspecified(),
+        };
+    }
+    // A single-label name ("intranet", "db") resolves inside somebody's network, not on the public internet.
+    !h.contains('.')
+}
+
+/// The cheap refusal, before any socket is opened.
+fn check_fetch_target(url: &str) -> Result<(), Value> {
+    let (scheme, host) = host_of(url).ok_or_else(|| json!({
+        "code": "URL_NOT_PUBLIC",
+        "message": "url must be an absolute https URL; the capability fetches public pages only"}))?;
+    if scheme == "http" {
+        if is_loopback(host) && fetch_allowed_loopback() { return Ok(()); }
+        return Err(json!({
+            "code": "URL_NOT_PUBLIC",
+            "message": "url must be https: a plain-http fetch is refused (http:// is allowed only for loopback in the test suite)"}));
+    }
+    if is_private(host) && !(is_loopback(host) && fetch_allowed_loopback()) {
+        return Err(json!({
+            "code": "URL_NOT_PUBLIC",
+            "message": format!("host `{}` is loopback or private; this capability fetches public hosts only", host)}));
+    }
+    Ok(())
+}
+
+/// The hosts this capability may reach, declared in its own entrypoint. A generic "fetch anything" capability is
+/// not offered: the allowlist is what makes "no credentials, no side effects" checkable by someone else.
+fn allow_hosts_of(entrypoint: &Value) -> Vec<String> {
+    entrypoint["allow_hosts"].as_array().map(|a| a.iter().filter_map(|h| h.as_str()).map(|h| h.to_ascii_lowercase()).collect()).unwrap_or_default()
+}
+
+fn fetch_url(entrypoint: &Value, input: &Value) -> Result<Value, Value> {
+    let url = input["url"].as_str().unwrap_or("");
+    check_fetch_target(url)?;
+    let host = host_of(url).map(|(_, h)| h.to_ascii_lowercase()).unwrap_or_default();
+    let allow = allow_hosts_of(entrypoint);
+    if !allow.iter().any(|h| *h == host) {
+        return Err(json!({"code": "URL_NOT_ALLOWED", "host": host, "allow_hosts": allow,
+            "message": format!("host `{}` is not on this capability's allowlist", host)}));
+    }
+    let timeout = input["timeout_seconds"].as_u64().unwrap_or(FETCH_TIMEOUT_SECS_DEFAULT)
+        .clamp(1, FETCH_TIMEOUT_SECS_MAX);
+    let max_bytes = input["max_bytes"].as_u64().unwrap_or(FETCH_MAX_BYTES_DEFAULT)
+        .clamp(1024, FETCH_MAX_BYTES_CAP);
+    use std::io::Read as _;
+    let agent = ureq::AgentBuilder::new()
+        .timeout(std::time::Duration::from_secs(timeout))
+        .redirects(0)
+        .build();
+    match agent.get(url).call() {
+        Ok(resp) => {
+            let status = resp.status();
+            let ctype = resp.header("content-type").unwrap_or("").to_string();
+            let mut buf: Vec<u8> = Vec::new();
+            resp.into_reader().take(max_bytes + 1).read_to_end(&mut buf)
+                .map_err(|e| json!({"code": "UPSTREAM_READ_FAILED", "message": format!("the response could not be read: {}", e)}))?;
+            if buf.len() as u64 > max_bytes {
+                return Err(json!({"code": "BODY_TOO_LARGE", "status": status, "max_bytes": max_bytes,
+                    "message": format!("the response is larger than the {} byte cap; nothing was hashed", max_bytes)}));
+            }
+            Ok(json!({
+                "status": status,
+                "bytes": buf.len(),
+                "sha256": crate::canon::sha256_hex(&buf),
+                "content_type": ctype,
+                "limits": {"timeout_seconds": timeout, "max_bytes": max_bytes},
+            }))
+        }
+        Err(ureq::Error::Status(status, _resp)) => Err(json!({
+            "code": "UPSTREAM_STATUS", "status": status,
+            "message": format!("the URL answered HTTP {}; a 4xx/5xx is not a successful fetch", status)})),
+        Err(ureq::Error::Transport(t)) => {
+            // A timeout and a dead host are different failures to the caller, so they get different codes.
+            let timed_out = t.to_string().to_lowercase().contains("timed out") || format!("{:?}", t.kind()).contains("Timeout");
+            Err(if timed_out {
+                json!({"code": "UPSTREAM_TIMEOUT", "timeout_seconds": timeout,
+                    "message": format!("the URL did not answer within {}s; nothing was hashed", timeout)})
+            } else {
+                json!({"code": "UPSTREAM_UNREACHABLE",
+                    "message": format!("the URL could not be reached: {:?}", t.kind())})
+            })
+        }
+    }
+}
+
+pub fn local_handler_output(entrypoint: &Value, handler: &str, input: &Value) -> Option<Result<Value, Value>> {
+    match handler {
+        "fetch_url" => Some(fetch_url(entrypoint, input)),
+        _ => None,
+    }
+}
+
+pub struct LocalJob { result: RuntimeResult }
+
+#[derive(Default)]
+pub struct LocalRuntime { jobs: Mutex<HashMap<String, LocalJob>> }
+
+#[async_trait]
+impl RuntimeAdapter for LocalRuntime {
+    fn name(&self) -> &'static str { "local" }
+    fn enabled(&self) -> bool { true }
+    async fn validate(&self, job: &JobSpec) -> RtResult<()> {
+        if job.entrypoint["kind"] != "local" {
+            return Err(RuntimeError::Invalid("the local runtime runs built-in local handlers only (fetch_url); a project entrypoint needs an isolated runtime".into()));
+        }
+        let h = job.entrypoint["handler"].as_str().unwrap_or("");
+        if !crate::manifest::LOCAL_HANDLERS.contains(&h) {
+            return Err(RuntimeError::Invalid(format!("unknown local handler `{}`", h)));
+        }
+        Ok(())
+    }
+    async fn submit(&self, job: JobSpec) -> RtResult<SubmitReceipt> {
+        self.validate(&job).await?;
+        let started = Instant::now();
+        let h = job.entrypoint["handler"].as_str().unwrap_or("").to_string();
+        let id = format!("local-{}", job.execution_id);
+        let usage = |ms: u128| json!({"duration_ms": ms, "memory_mb_peak": null, "capability": job.capability_key,
+            "timeout_seconds": job.timeout_seconds, "note": "local runtime; one real HTTPS GET, no third-party code"});
+        let result = match local_handler_output(&job.entrypoint, &h, &job.input) {
+            Some(Ok(out)) => {
+                let errs = crate::manifest::validate_value(&job.output_schema, &out);
+                if errs.is_empty() {
+                    RuntimeResult { status: RunStatus::Succeeded, output: Some(out), error: None, usage: usage(started.elapsed().as_millis()) }
+                } else {
+                    RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "OUTPUT_SCHEMA_MISMATCH", "errors": errs})), usage: usage(started.elapsed().as_millis()) }
+                }
+            }
+            Some(Err(e)) => RuntimeResult { status: RunStatus::Failed, output: None, error: Some(e), usage: usage(started.elapsed().as_millis()) },
+            None => RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "UNKNOWN_LOCAL_HANDLER"})), usage: usage(started.elapsed().as_millis()) },
+        };
+        let status = result.status.clone();
+        self.jobs.lock().unwrap().insert(id.clone(), LocalJob { result });
+        Ok(SubmitReceipt { provider_execution_id: id, status })
+    }
+    async fn status(&self, id: &str) -> RtResult<RuntimeResult> {
+        self.jobs.lock().unwrap().get(id).map(|j| j.result.clone()).ok_or(RuntimeError::NotFound)
+    }
+    async fn cancel(&self, id: &str) -> RtResult<()> {
+        let mut m = self.jobs.lock().unwrap();
+        let j = m.get_mut(id).ok_or(RuntimeError::NotFound)?;
+        if j.result.status.terminal() { return Err(RuntimeError::AlreadyFinished); }
+        j.result.status = RunStatus::Cancelled;
+        Ok(())
+    }
+}
+
 // ---------------------------------------------------------------- stubs (not enabled)
 pub struct StubRuntime { pub kind: &'static str }
 
@@ -171,7 +361,9 @@ impl Registry {
         } else {
             adapters.insert("mock", Box::new(MockRuntime::default()));
         }
-        for k in ["github_actions", "container", "gpu", "local"] {
+        // `local` is enabled: it runs one built-in handler that makes a real HTTPS GET (see LocalRuntime).
+        adapters.insert("local", Box::new(LocalRuntime::default()));
+        for k in ["github_actions", "container", "gpu"] {
             adapters.insert(k, Box::new(StubRuntime { kind: k }));
         }
         Registry { adapters, submits: std::sync::atomic::AtomicU64::new(0) }
@@ -340,11 +532,20 @@ mod tests {
         let reg = Registry::new(false);
         let job = |ep: Value| JobSpec { execution_id: Uuid::new_v4(), capability_key: "text.word_count".into(), entrypoint: ep,
             input: json!({"text": "one two three"}), output_schema: json!({"type":"object"}), timeout_seconds: 10, org_id: None, project_id: None };
-        for k in ["github_actions", "container", "gpu", "local"] {
+        for k in ["github_actions", "container", "gpu"] {
             let e = reg.get(k).unwrap().validate(&job(json!({"kind":"mock","handler":"word_count"}))).await.unwrap_err();
             assert_eq!(e.code(), "RUNTIME_NOT_ENABLED");
             assert!(reg.get(k).unwrap().submit(job(json!({"kind":"mock","handler":"word_count"}))).await.is_err());
         }
+        // `local` is enabled, and it runs exactly one handler: fetch_url. Everything else is refused before any
+        // socket opens, including a loopback target when the test switch is off.
+        let l = reg.get("local").unwrap();
+        assert!(l.validate(&job(json!({"kind":"mock","handler":"word_count"}))).await.is_err());
+        assert!(l.validate(&job(json!({"kind":"local","handler":"word_count"}))).await.is_err());
+        let private = l.submit(job(json!({"kind":"local","handler":"fetch_url"}))).await.unwrap();
+        assert_eq!(private.status, RunStatus::Failed);
+        let err = l.status(&private.provider_execution_id).await.unwrap().error.unwrap();
+        assert_eq!(err["code"], "URL_NOT_PUBLIC");
         let m = reg.get("mock").unwrap();
         assert!(m.validate(&job(json!({"kind":"command","argv":["sh","-c","id"]}))).await.is_err());
         let r = m.submit(job(json!({"kind":"mock","handler":"word_count"}))).await.unwrap();
