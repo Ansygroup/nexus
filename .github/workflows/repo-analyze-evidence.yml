@@ -74,7 +74,12 @@ jobs:
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
             ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
-          for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health > /dev/null && break; sleep 1; done
+          if ! curl -sf http://127.0.0.1:18080/v1/health > /dev/null; then
+            echo "the core did not start; refusing to run the suite against nothing"
+            tail -60 /tmp/nexus-core.log || true
+            exit 1
+          fi
       - name: import the signed evidence and verify the trust climb
         env:
           NEXUS_RUNNER_PRIV_JWK_FILE: /tmp/runner_priv.json

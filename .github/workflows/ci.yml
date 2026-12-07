@@ -327,6 +327,7 @@ jobs:
           echo "== api.surface entry tests (fixtures, offline)"; node services/analyzer/tests/surface_entry_test.mjs || FAILS=$((FAILS+1))
           echo "== secrets rule: a report says where a secret is, never what it is (fixtures, offline)"; node services/analyzer/tests/secrets_redaction_test.mjs || FAILS=$((FAILS+1))
           echo "== push.notify entrypoint (loopback stub, nothing published to a real server)"; node capabilities/push-notify/tests/entrypoint_test.mjs || FAILS=$((FAILS+1))
+          echo "== every service wait can fail (a step that cannot fail is not a check)"; node scripts/check_wait_loops.mjs --self-test && node scripts/check_wait_loops.mjs || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
           echo "== job record catches up with a run that outlived the surface wait"; node --test services/gateway/tests/job_resume_test.mjs || FAILS=$((FAILS+1))
           # The core is the only source of the trust level: a passing contract test records evidence and raises nothing.
