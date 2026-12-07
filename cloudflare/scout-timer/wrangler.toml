@@ -1,0 +1,10 @@
+name = "nexus-scout-timer"
+main = "src/index.js"
+compatibility_date = "2026-12-07"
+
+# ADR-030: GitHub's own scheduler is not honoured on time, so this Cron Trigger dispatches the
+# guard, which is the only thing that decides whether scout runs today. The trigger fires after
+# GitHub's own 04:23 UTC attempt, so a normal day is already covered and the guard dispatches
+# nothing; a missed day gets a dispatch hours late instead of never.
+[triggers]
+crons = ["17 6 * * *"]

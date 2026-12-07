@@ -107,6 +107,7 @@ Decided 2026-12-07 by the owner: the timer is a Cloudflare Cron Trigger on the e
 No new service and no cost; it is the platform the project already runs on, so no separate timer server is
 needed. Still open, and it is the work and not the choice: the cron itself is not defined yet. That means a
 worker with a `scheduled` handler calling `workflow_dispatch` on `scout.yml`, the credential it uses, and the
-schedule in its `wrangler.toml`; the trigger has to be deployed to the owner's account, which is the one step
-that touches his Cloudflare account. Until it exists the daily list depends on the guard and on the stand-in
+schedule in its `wrangler.toml`. The worker is written and tested in `cloudflare/scout-timer/` (5/5, both
+failure cases proven by breaking the code first); what is left is deploying it to the owner's account, which is
+the one step that touches his Cloudflare account. Until it exists the daily list depends on the guard and on the stand-in
 dispatch being reported honestly as one.
