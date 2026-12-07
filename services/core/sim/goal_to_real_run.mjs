@@ -107,7 +107,9 @@ const api = async (method, path, body) => {
 };
 
 console.log(`GOAL ${JSON.stringify(GOAL)}`);
-const started = await api('POST', '/v1/jobs', { goal: GOAL, input: { pattern: PATTERN }, timeout_seconds: 1500 });
+// The capability's own policy caps this at 1200 s (TIMEOUT_ABOVE_POLICY, 400). The dispatch rebuilds ripgrep on a
+// fresh runner, so ask for the whole budget the policy allows rather than a number above it.
+const started = await api('POST', '/v1/jobs', { goal: GOAL, input: { pattern: PATTERN }, timeout_seconds: 1200 });
 if (started.status !== 201 && started.status !== 202) {
   console.error('job refused', started.status, started.text.slice(0, 500));
   process.exit(1);
