@@ -59,9 +59,9 @@ const man = {
       sha256: { type: 'string', minLength: 64, maxLength: 64 },
       content_type: { type: 'string' } } },
     runtime: { kinds: ['local'], gpu: false, vram_mb: 0, memory_mb: 128, region: 'any' },
-    permissions: { network: 'egress_allowlist', secrets: [], filesystem: 'none' },
+    permissions: { network: 'egress_allowlist', egress_allowlist: ['127.0.0.1', 'nexus-no-such-host.invalid'], secrets: [], filesystem: 'none' },
     execution_policy: { max_timeout_seconds: 60, max_cost_micro: 0, idempotent: true },
-    entrypoint: { kind: 'local', handler: 'fetch_url' },
+    entrypoint: { kind: 'local', handler: 'fetch_url', allow_hosts: ['127.0.0.1', 'nexus-no-such-host.invalid'] },
   }],
 };
 
@@ -121,6 +121,13 @@ check('F-10 a server that never answers ends in UPSTREAM_TIMEOUT within the cap'
 const plain = await run({ url: 'http://example.com/' });
 check('F-11 plain http on a public host is refused (URL_NOT_PUBLIC)',
   plain.json?.status === 'failed' && plain.json?.error?.code === 'URL_NOT_PUBLIC', j(plain));
+
+// F-12: the capability is not a generic fetcher. A host it never declared is refused, with the allowlist in the
+// error, so the limit travels with the capability instead of living in a wiki page.
+const off = await run({ url: 'https://example.org/' });
+check('F-12 a host outside the capability allowlist is refused (URL_NOT_ALLOWED)',
+  off.json?.status === 'failed' && off.json?.error?.code === 'URL_NOT_ALLOWED'
+    && Array.isArray(off.json?.error?.allow_hosts), j(off));
 
 srv.close();
 console.log(`RESULT ${n - f}/${n} checks passed, ${f} failed`);

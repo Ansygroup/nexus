@@ -206,9 +206,21 @@ fn check_fetch_target(url: &str) -> Result<(), Value> {
     Ok(())
 }
 
-fn fetch_url(input: &Value) -> Result<Value, Value> {
+/// The hosts this capability may reach, declared in its own entrypoint. A generic "fetch anything" capability is
+/// not offered: the allowlist is what makes "no credentials, no side effects" checkable by someone else.
+fn allow_hosts_of(entrypoint: &Value) -> Vec<String> {
+    entrypoint["allow_hosts"].as_array().map(|a| a.iter().filter_map(|h| h.as_str()).map(|h| h.to_ascii_lowercase()).collect()).unwrap_or_default()
+}
+
+fn fetch_url(entrypoint: &Value, input: &Value) -> Result<Value, Value> {
     let url = input["url"].as_str().unwrap_or("");
     check_fetch_target(url)?;
+    let host = host_of(url).map(|(_, h)| h.to_ascii_lowercase()).unwrap_or_default();
+    let allow = allow_hosts_of(entrypoint);
+    if !allow.iter().any(|h| *h == host) {
+        return Err(json!({"code": "URL_NOT_ALLOWED", "host": host, "allow_hosts": allow,
+            "message": format!("host `{}` is not on this capability's allowlist", host)}));
+    }
     let timeout = input["timeout_seconds"].as_u64().unwrap_or(FETCH_TIMEOUT_SECS_DEFAULT)
         .clamp(1, FETCH_TIMEOUT_SECS_MAX);
     let max_bytes = input["max_bytes"].as_u64().unwrap_or(FETCH_MAX_BYTES_DEFAULT)
@@ -254,9 +266,9 @@ fn fetch_url(input: &Value) -> Result<Value, Value> {
     }
 }
 
-pub fn local_handler_output(handler: &str, input: &Value) -> Option<Result<Value, Value>> {
+pub fn local_handler_output(entrypoint: &Value, handler: &str, input: &Value) -> Option<Result<Value, Value>> {
     match handler {
-        "fetch_url" => Some(fetch_url(input)),
+        "fetch_url" => Some(fetch_url(entrypoint, input)),
         _ => None,
     }
 }
@@ -287,7 +299,7 @@ impl RuntimeAdapter for LocalRuntime {
         let id = format!("local-{}", job.execution_id);
         let usage = |ms: u128| json!({"duration_ms": ms, "memory_mb_peak": null, "capability": job.capability_key,
             "timeout_seconds": job.timeout_seconds, "note": "local runtime; one real HTTPS GET, no third-party code"});
-        let result = match local_handler_output(&h, &job.input) {
+        let result = match local_handler_output(&job.entrypoint, &h, &job.input) {
             Some(Ok(out)) => {
                 let errs = crate::manifest::validate_value(&job.output_schema, &out);
                 if errs.is_empty() {

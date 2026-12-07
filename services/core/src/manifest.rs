@@ -261,9 +261,16 @@ pub fn validate_manifest(m: &Value, expected_sha: &str) -> Vec<Issue> {
                 }
             }
             Some("local") => {
-                only_keys(e, &epn, &["kind", "handler"], &mut out);
+                only_keys(e, &epn, &["kind", "handler", "allow_hosts"], &mut out);
                 if !e["handler"].as_str().map(|h| LOCAL_HANDLERS.contains(&h)).unwrap_or(false) {
                     out.push(Issue::new(format!("{}/handler", epn), "unknown_handler", format!("local handler must be one of {:?}", LOCAL_HANDLERS)));
+                }
+                // The hosts the handler may reach, named here so the limit travels with the capability.
+                match e["allow_hosts"].as_array() {
+                    Some(a) if !a.is_empty() && a.len() <= 20
+                        && a.iter().all(|h| h.as_str().map(|x| !x.is_empty() && !x.contains('/') && !x.contains('*')).unwrap_or(false)) => {}
+                    _ => out.push(Issue::new(format!("{}/allow_hosts", epn), "bad_allowlist",
+                        "a local handler needs 1..20 plain host names it may reach (no wildcards, no paths)")),
                 }
             }
             Some("command") => {
