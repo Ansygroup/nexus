@@ -41,13 +41,21 @@ def start(name, image, workspace):
         time.sleep(0.05)
     raise SystemExit(f"{name} never became usable")
 
+def cgroup_bytes(name, f):
+    """The container's own cgroup. `ps` in the host namespace sees one process and reports a number that is not
+    the container's memory; the cgroup is what the kernel charges to it."""
+    out = sh(["docker", "exec", name, "sh", "-c", f"cat /sys/fs/cgroup/{f} 2>/dev/null || true"]).stdout.strip()
+    return int(out) if out.isdigit() else None
+
 def mem_mb(name):
-    out = docker("stats", "--no-stream", "--format", "{{.MemUsage}}", name)
-    m = re.match(r"([\d.]+)\s*([KMG])i?B", out.strip())
-    if not m:
-        return None
-    v, u = float(m.group(1)), m.group(2)
-    return round(v / 1024 if u == "K" else v if u == "M" else v * 1024, 1)
+    v = cgroup_bytes(name, "memory.current")
+    if v is None:
+        v = cgroup_bytes(name, "memory/memory.usage_in_bytes")  # cgroup v1 fallback
+    return round(v / (1024 * 1024), 1) if v is not None else None
+
+def mem_peak_mb(name):
+    v = cgroup_bytes(name, "memory.peak")
+    return round(v / (1024 * 1024), 1) if v is not None else None
 
 def main():
     ap = argparse.ArgumentParser()
@@ -79,6 +87,15 @@ def main():
         m = mem_mb(f"agentverse-{key}")
         if m is not None:
             num(f"container_{key}_mem_mb", m)
+        pk = mem_peak_mb(f"agentverse-{key}")
+        if pk is not None:
+            num(f"container_{key}_mem_peak_mb", pk)
+        procs = sh(["docker", "exec", f"agentverse-{key}", "sh", "-c", "ls /proc | grep -c '^[0-9]*$' || true"]).stdout.strip()
+        num(f"container_{key}_pids", procs or "?")
+        if m is None and pk is None:
+            # A missing number beats a made-up one: say it was not measured rather than print a figure that reads
+            # like a measurement of something else.
+            print(f"NOTE container_{key}_memory NOT MEASURED: no cgroup memory file inside the container", flush=True)
 
     # positive control first: a container that cannot read its own workspace proves nothing about isolation
     own = sh(["docker", "exec", "agentverse-a", "cat", "/workspace/own.txt"])
@@ -92,15 +109,21 @@ def main():
           "proj-a" in mounts and "proj-b" not in mounts,
           f"proj-a={('proj-a' in mounts)} proj-b={('proj-b' in mounts)}")
     # ...and the scan still happens, over the places a copied secret could actually live, with a hard timeout.
+    # grep's own exit status is captured rather than read through a pipe: in `grep ... | head`, the pipeline's
+    # status is head's, which is 0 whether or not anything matched. That is what made the previous run report
+    # rc=0 and look like a leak. The hit paths are printed, because "a match" without a path is not a finding.
     t0 = time.time()
-    scan = sh(["docker", "exec", "agentverse-a", "sh", "-c",
-               f"timeout 20 grep -rl '{SECRET}' /workspace /tmp /home /root /opt /srv /var 2>/dev/null | head -3"])
+    out = sh(["docker", "exec", "agentverse-a", "sh", "-c",
+              f"timeout 20 grep -rl '{SECRET}' /workspace /tmp /home /root /opt /srv /var > /tmp/hits.txt 2>/dev/null; "
+              f"echo rc=$?; cat /tmp/hits.txt"]).stdout
+    lines = out.splitlines()
+    rc = next((l for l in lines if l.startswith("rc=")), "rc=?")
+    hits = [l.strip() for l in lines if l.strip() and not l.startswith("rc=")]
     num("isolation_scan_s", round(time.time() - t0, 2))
-    # rc 1 is grep's "no match" and rc 0 with empty output is "walked, found nothing"; a timeout (124) is not an
-    # answer, so it fails the check instead of passing it quietly.
+    # rc 1 is grep's "no match"; a timeout (124) is not an answer, so it fails the check instead of passing quietly.
     check("project_a_cannot_read_project_b_workspace",
-          scan.returncode in (0, 1) and SECRET not in scan.stdout,
-          f"rc={scan.returncode} " + (scan.stdout.strip()[:80] or "(nothing found)"))
+          not hits and rc in ("rc=0", "rc=1"),
+          f"{rc} " + (", ".join(hits[:3]) if hits else "(no path contains the secret)"))
 
     # the mount is the project's own directory: B's tree is not reachable by path either
     bypath = sh(["docker", "exec", "agentverse-a", "sh", "-c", "cat /workspace/../proj-b/secret.txt 2>&1 || true"])
