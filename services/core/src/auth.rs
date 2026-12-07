@@ -360,10 +360,20 @@ impl ReceiptSigner {
         }
     }
 
-    /// A fresh random key of the named algorithm.
+    /// A fresh Ed25519 key. ed25519-dalek 3 takes a `CryptoRng` from rand_core 0.9 and `rand::rngs::OsRng` is a
+/// `TryRng` there, so the 32 bytes are drawn here and the key is built from them; `from_bytes` accepts any 32-byte
+/// string, which is the same space `generate` drew from.
+fn fresh_ed25519() -> SigningKey {
+    use rand::RngCore;
+    let mut seed = [0u8; 32];
+    rand::rngs::OsRng.fill_bytes(&mut seed);
+    SigningKey::from_bytes(&seed)
+}
+
+/// A fresh random key of the named algorithm.
     pub fn generate(alg: &str) -> Result<ReceiptSigner, String> {
         match alg {
-            "EdDSA" => Ok(ReceiptSigner::Ed(SigningKey::generate(&mut rand::rngs::OsRng))),
+            "EdDSA" => Ok(ReceiptSigner::Ed(Self::fresh_ed25519())),
             "ES256" => {
                 use rand::RngCore;
                 for _ in 0..16 {
@@ -433,7 +443,7 @@ pub fn receipt_key_from_env() -> Result<ReceiptKey, String> {
     match signer_from_env("NEXUS_RECEIPT_KEY", "NEXUS_RECEIPT_KEY_ALG")? {
         Some(key) => { let kid = key.kid(); Ok(ReceiptKey { key, kid, persistent: true }) }
         None => {
-            let key = ReceiptSigner::Ed(SigningKey::generate(&mut rand::rngs::OsRng));
+            let key = ReceiptSigner::Ed(ReceiptSigner::fresh_ed25519());
             let kid = key.kid();
             Ok(ReceiptKey { key, kid, persistent: false })
         }

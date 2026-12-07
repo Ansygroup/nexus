@@ -64,7 +64,10 @@ pub async fn apply(pool: &PgPool, migrations: &[(&str, &str)]) -> Result<(), sql
             }
             continue;
         }
-        sqlx::raw_sql(sql).execute(&mut *tx).await?;
+        // The migration text is this crate's own, embedded at compile time in the `migrations` slice the caller passes -
+        // it is never built from a request. sqlx 0.9 asks for that audit explicitly, so it is stated here rather than
+        // silenced by wrapping every query in the file.
+        sqlx::raw_sql(sqlx::AssertSqlSafe((*sql).to_string())).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO schema_migrations(name, checksum) VALUES ($1,$2)")
             .bind(*name)
             .bind(&checksum)

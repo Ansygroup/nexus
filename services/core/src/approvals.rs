@@ -38,7 +38,10 @@ pub async fn request_approval(st: &AppState, org: Option<Uuid>, kind: &str, payl
     Ok(id)
 }
 
-const COLS: &str = "id, org_id, action_kind, action_payload, status, requested_by_type, requested_by, decided_by, decision_notes, created_at, decided_at, expires_at";
+// A macro rather than a `const`: sqlx 0.9 refuses a string built at runtime unless it is explicitly asserted safe,
+// and that check is only worth having if it stays on. `concat!` over literals gives every query below a
+// `&'static str`, so the audit sqlx asks for is a fact about the code, not a promise in a comment.
+macro_rules! cols { () => { "id, org_id, action_kind, action_payload, status, requested_by_type, requested_by, decided_by, decision_notes, created_at, decided_at, expires_at" }; }
 
 fn row_json(r: &sqlx::postgres::PgRow) -> Value {
     json!({
@@ -66,9 +69,9 @@ pub async fn list_approvals(st: S, h: HeaderMap, Query(q): Query<HashMap<String,
             if !["pending", "approved", "denied", "expired"].contains(&filter.as_str()) {
                 return Err(ApiError::bad("BAD_FIELD", "status must be pending|approved|denied|expired"));
             }
-            sqlx::query(&format!("SELECT {COLS} FROM approvals WHERE status=$1 ORDER BY created_at DESC LIMIT 200")).bind(filter).fetch_all(&st.pool).await?
+            sqlx::query(concat!("SELECT ", cols!(), " FROM approvals WHERE status=$1 ORDER BY created_at DESC LIMIT 200")).bind(filter).fetch_all(&st.pool).await?
         }
-        None => sqlx::query(&format!("SELECT {COLS} FROM approvals ORDER BY created_at DESC LIMIT 200")).fetch_all(&st.pool).await?,
+        None => sqlx::query(concat!("SELECT ", cols!(), " FROM approvals ORDER BY created_at DESC LIMIT 200")).fetch_all(&st.pool).await?,
     };
     Ok(reply(StatusCode::OK, json!({"approvals": rows.iter().map(row_json).collect::<Vec<_>>()})))
 }
@@ -86,7 +89,7 @@ pub async fn decide_approval(st: S, Path(id): Path<Uuid>, uri: Uri, h: HeaderMap
     let notes = b["notes"].as_str().unwrap_or("").to_string();
     let reviewer = b["reviewer"].as_str().unwrap_or("root").to_string();
     idem_tx!(st, NEXUS_ORG, h, uri, body, |tx| {
-        let r = sqlx::query(&format!("SELECT {COLS} FROM approvals WHERE id=$1 FOR UPDATE")).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let r = sqlx::query(concat!("SELECT ", cols!(), " FROM approvals WHERE id=$1 FOR UPDATE")).bind(id).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
         let status: String = r.get("status");
         if status == "pending" && r.get::<chrono::DateTime<chrono::Utc>, _>("expires_at") < chrono::Utc::now() {
             sqlx::query("UPDATE approvals SET status='expired' WHERE id=$1").bind(id).execute(&mut *tx).await?;
