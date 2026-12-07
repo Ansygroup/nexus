@@ -12,8 +12,8 @@ export const LEVELS = ['claimed', 'detected', 'tested', 'executed'];
 const rank = (l) => LEVELS.indexOf(l);
 
 export class Gateway {
-  constructor({ dataDir, runtime, levelOf = null }) {
-    this.dir = dataDir; this.runtime = runtime; this._levelOf = levelOf; fs.mkdirSync(dataDir, { recursive: true });
+  constructor({ dataDir, runtime, runtimes = null, levelOf = null }) {
+    this.dir = dataDir; this.runtime = runtime; this._runtimes = runtimes; this._levelOf = levelOf; fs.mkdirSync(dataDir, { recursive: true });
     this.regFile = path.join(dataDir, 'registry.json'); this.execFile = path.join(dataDir, 'executions.jsonl');
     this.reg = fs.existsSync(this.regFile) ? JSON.parse(fs.readFileSync(this.regFile, 'utf8')) : { capabilities: {} };
   }
@@ -77,18 +77,32 @@ export class Gateway {
     return out;
   }
   logExec(rec) { fs.appendFileSync(this.execFile, JSON.stringify(rec) + '\n'); }
+  // A capability declares the runtime it needs. Sending it to a different one is how it silently runs somewhere it was
+  // never tested, so when the declared kind is not configured the answer is a refusal, not the nearest runtime.
+  runtimeFor(c) {
+    const kinds = c.runtime?.kinds ?? [];
+    if (!this._runtimes) return { kind: kinds[0] ?? 'github_actions', runtime: this.runtime };
+    for (const k of kinds) if (this._runtimes[k]) return { kind: k, runtime: this._runtimes[k] };
+    return null;
+  }
   async run(c, input, { purpose }) {
     const ierr = validate(c.input_schema, input);
     if (ierr.length) return { ok: false, error: { code: 'invalid_input', details: ierr } };
+    const picked = this.runtimeFor(c);
+    if (!picked) {
+      const declared = (c.runtime?.kinds ?? []).join('|') || 'none';
+      const served = Object.keys(this._runtimes || {}).join('|') || 'none';
+      return { ok: false, error: { code: 'runtime_unavailable', message: `capability ${c.key} declares runtime ${declared}; this gateway serves ${served}`, details: [] } };
+    }
     const executionId = crypto.randomUUID(); const started = new Date().toISOString();
-    const res = await this.runtime.execute({ executionId, capability: c.key, commitSha: c.commit_sha, input });
+    const res = await picked.runtime.execute({ executionId, capability: c.key, commitSha: c.commit_sha, input });
     let verdict = { ok: false, error: { code: res.status } };
     if (res.status === 'succeeded') {
       const oerr = validate(c.output_schema, res.output);
       const shaOk = res.meta?.pinned_commit_sha === c.commit_sha;
       verdict = oerr.length ? { ok: false, error: { code: 'invalid_output', details: oerr } } : !shaOk ? { ok: false, error: { code: 'sha_mismatch' } } : { ok: true, output: res.output };
     }
-    const rec = { execution_id: executionId, capability: c.key, purpose, repo: c.repo, pinned_commit_sha: c.commit_sha, started_at: started, finished_at: new Date().toISOString(), runtime: 'github_actions', run_id: res.run_id ?? null, run_url: res.run_url ?? null, run_commit_sha: res.run_head_sha ?? null, runtime_status: res.status, duration_ms: res.duration_ms, events: res.events, ok: verdict.ok, error: verdict.error ?? null, input_sha256: crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex'), output_sha256: verdict.ok ? crypto.createHash('sha256').update(JSON.stringify(res.output)).digest('hex') : null };
+    const rec = { execution_id: executionId, capability: c.key, purpose, repo: c.repo, pinned_commit_sha: c.commit_sha, started_at: started, finished_at: new Date().toISOString(), runtime: picked.kind, run_id: res.run_id ?? null, run_url: res.run_url ?? null, run_commit_sha: res.run_head_sha ?? null, runtime_status: res.status, duration_ms: res.duration_ms, events: res.events, ok: verdict.ok, error: verdict.error ?? null, input_sha256: crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex'), output_sha256: verdict.ok ? crypto.createHash('sha256').update(JSON.stringify(res.output)).digest('hex') : null };
     this.logExec(rec);
     return { ...verdict, execution: rec };
   }
