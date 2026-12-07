@@ -7,6 +7,9 @@ use std::collections::HashSet;
 
 pub const RUNTIME_KINDS: [&str; 5] = ["mock", "github_actions", "container", "gpu", "local"];
 pub const MOCK_HANDLERS: [&str; 4] = ["word_count", "sha256", "uppercase", "hold_until_cancel"];
+/// Built-in handlers that run on this machine and touch something outside it. One entry, deliberately: a real
+/// HTTPS GET with a hash of the bytes the server sent (owner decision 2026-12-07).
+pub const LOCAL_HANDLERS: [&str; 1] = ["fetch_url"];
 /// Licences the marketplace may list publicly in round 1 (SPDX ids). Others stay private with a warning.
 pub const PERMISSIVE_LICENSES: [&str; 6] = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0"];
 const SCHEMA_KEYWORDS: [&str; 13] = [
@@ -255,6 +258,12 @@ pub fn validate_manifest(m: &Value, expected_sha: &str) -> Vec<Issue> {
                 only_keys(e, &epn, &["kind", "handler"], &mut out);
                 if !e["handler"].as_str().map(|h| MOCK_HANDLERS.contains(&h)).unwrap_or(false) {
                     out.push(Issue::new(format!("{}/handler", epn), "unknown_handler", format!("mock handler must be one of {:?}", MOCK_HANDLERS)));
+                }
+            }
+            Some("local") => {
+                only_keys(e, &epn, &["kind", "handler"], &mut out);
+                if !e["handler"].as_str().map(|h| LOCAL_HANDLERS.contains(&h)).unwrap_or(false) {
+                    out.push(Issue::new(format!("{}/handler", epn), "unknown_handler", format!("local handler must be one of {:?}", LOCAL_HANDLERS)));
                 }
             }
             Some("command") => {

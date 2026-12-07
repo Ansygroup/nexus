@@ -42,7 +42,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 21] = [
+const MIGRATIONS: [(&str, &str); 22] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -72,6 +72,7 @@ const MIGRATIONS: [(&str, &str); 21] = [
     ("0019_public_evidence_verification", include_str!("../migrations/0019_public_evidence_verification.sql")),
     ("0020_runtime_profile_container_us", include_str!("../migrations/0020_runtime_profile_container_us.sql")),
     ("0021_locally_proved_level", include_str!("../migrations/0021_locally_proved_level.sql")),
+    ("0022_local_probe_runtime_profile", include_str!("../migrations/0022_local_probe_runtime_profile.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
