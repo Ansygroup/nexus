@@ -1,6 +1,8 @@
-// NEXUS gateway (MVP-2..4 spine): registry + trust transitions + invocation. File-backed, dependency-free.
-// Trust ladder per capability: claimed -> detected -> tested -> executed. A level only rises with recorded evidence
-// (run URL, pinned SHA, timestamps). Invocation by other agents requires level >= tested.
+// NEXUS gateway (MVP-2..4 spine): registry + evidence recording + invocation. File-backed, dependency-free.
+// Trust ladder per capability: claimed -> detected -> tested -> executed. The core's registry is the single source
+// of that level (decision 2026-12-07): this gateway records evidence and stores the level the core last reported
+// (applyCoreLevels), and never raises a level on its own. A passing contract test is evidence, not a level.
+// Invocation by other agents requires level >= tested, read through levelOf() at call time.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -10,8 +12,8 @@ export const LEVELS = ['claimed', 'detected', 'tested', 'executed'];
 const rank = (l) => LEVELS.indexOf(l);
 
 export class Gateway {
-  constructor({ dataDir, runtime }) {
-    this.dir = dataDir; this.runtime = runtime; fs.mkdirSync(dataDir, { recursive: true });
+  constructor({ dataDir, runtime, levelOf = null }) {
+    this.dir = dataDir; this.runtime = runtime; this._levelOf = levelOf; fs.mkdirSync(dataDir, { recursive: true });
     this.regFile = path.join(dataDir, 'registry.json'); this.execFile = path.join(dataDir, 'executions.jsonl');
     this.reg = fs.existsSync(this.regFile) ? JSON.parse(fs.readFileSync(this.regFile, 'utf8')) : { capabilities: {} };
   }
@@ -36,6 +38,23 @@ export class Gateway {
     this.save(); return out;
   }
   describe(key) { const c = this.reg.capabilities[key]; if (!c) throw new Error('unknown capability ' + key); return c; }
+  // The one writer of a capability's level: what the core's registry reported. Nothing local raises it.
+  applyCoreLevels(items) {
+    let changed = 0;
+    for (const it of items || []) {
+      const c = this.reg.capabilities[it?.key];
+      if (!c || !LEVELS.includes(it?.evidence_level)) continue;
+      if (c.level !== it.evidence_level) { c.level = it.evidence_level; changed++; }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+  // The level used to decide callability. With a resolver wired in (RustRegistry), it is read live from the core;
+  // otherwise it is the level the core last reported, which is the only thing this file ever stores.
+  async levelOf(c) {
+    if (this._levelOf) { const l = await this._levelOf(c); return LEVELS.includes(l) ? l : 'claimed'; }
+    return c.level ?? 'claimed';
+  }
   // Discovery: keyword match on key/description; filter by minimum trust level. Never returns input_schema internals beyond the contract.
   search({ query = '', min_level = 'claimed' } = {}) {
     const q = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -66,15 +85,18 @@ export class Gateway {
     const r = await this.run(c, ex.input, { purpose: 'contract_test' });
     const ev = { type: 'contract_test', ok: r.ok, execution_id: r.execution?.execution_id, run_url: r.execution?.run_url, pinned_commit_sha: c.commit_sha, at: new Date().toISOString(), error: r.error ?? null };
     c.evidence.push(ev);
-    if (r.ok && rank(c.level) < rank('tested')) c.level = 'tested';
-    this.save(); return { ok: r.ok, level: c.level, evidence: ev };
+    this.save();
+    // Evidence only. A passing contract test is not a level: the core decides that, and it needs a published artifact.
+    return { ok: r.ok, level: await this.levelOf(c), evidence: ev };
   }
-  // Invocation by an external agent. Level >= tested is required; a successful real invocation records `executed` evidence.
+  // Invocation by an external agent. Level >= tested, as the core reports it, is required; a successful real
+  // invocation records invocation evidence and claims no level of its own.
   async invoke(key, input) {
     const c = this.describe(key);
-    if (rank(c.level) < rank('tested')) return { ok: false, error: { code: 'not_verified', message: `capability is ${c.level}; only tested or executed capabilities are callable` } };
+    const level = await this.levelOf(c);
+    if (rank(level) < rank('tested')) return { ok: false, error: { code: 'not_verified', message: `capability is ${level}; only tested or executed capabilities are callable` } };
     const r = await this.run(c, input, { purpose: 'invocation' });
-    if (r.ok) { c.evidence.push({ type: 'invocation', execution_id: r.execution.execution_id, run_url: r.execution.run_url, pinned_commit_sha: c.commit_sha, at: new Date().toISOString() }); if (rank(c.level) < rank('executed')) c.level = 'executed'; this.save(); }
-    return { ok: r.ok, output: r.output, error: r.error, level: c.level, execution: r.execution };
+    if (r.ok) { c.evidence.push({ type: 'invocation', execution_id: r.execution.execution_id, run_url: r.execution.run_url, pinned_commit_sha: c.commit_sha, at: new Date().toISOString() }); this.save(); }
+    return { ok: r.ok, output: r.output, error: r.error, level: await this.levelOf(c), execution: r.execution };
   }
 }

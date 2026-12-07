@@ -22,9 +22,15 @@ t('refuses invoke when claimed, no runtime call', !(await gw.invoke('x.y', { q: 
 mode = 'fail'; t('failed contract test keeps level', !(await gw.verify('x.y')).ok && gw.describe('x.y').level === 'claimed');
 mode = 'badout'; t('output violating schema is not accepted', !(await gw.verify('x.y')).ok && gw.describe('x.y').level === 'claimed');
 mode = 'shamismatch'; t('run on a different SHA is not accepted', !(await gw.verify('x.y')).ok);
-mode = 'ok'; t('contract test success -> tested', (await gw.verify('x.y')).level === 'tested');
+mode = 'ok';
+t('a passing contract test records evidence and raises nothing: the level is the core\'s',
+  (await gw.verify('x.y')).level === 'claimed' && gw.describe('x.y').level === 'claimed' && gw.describe('x.y').evidence.some((e) => e.type === 'contract_test'));
+gw.applyCoreLevels([{ key: 'x.y', evidence_level: 'tested' }]);
+t('the level the core reports is the level the gateway uses', gw.describe('x.y').level === 'tested');
 t('search honours min_level', gw.search({ query: 'x', min_level: 'executed' }).length === 0 && gw.search({ query: 'x', min_level: 'tested' }).length === 1);
-const r = await gw.invoke('x.y', { q: 'a' }); t('invoke -> executed with run evidence', r.ok && r.level === 'executed' && gw.describe('x.y').evidence.some((e) => e.type === 'invocation'));
+const r = await gw.invoke('x.y', { q: 'a' });
+t('invoke at the core level records invocation evidence and claims no level of its own',
+  r.ok && r.level === 'tested' && gw.describe('x.y').level === 'tested' && gw.describe('x.y').evidence.some((e) => e.type === 'invocation'));
 t('invalid input refused', (await gw.invoke('x.y', { q: 5 })).error.code === 'invalid_input');
 gw.register({ manifest: man, repo: 'o/r', commitSha: SHA2 });
 t('source commit change resets trust and logs why', gw.describe('x.y').level === 'claimed' && gw.describe('x.y').evidence.some((e) => e.type === 'reset'));

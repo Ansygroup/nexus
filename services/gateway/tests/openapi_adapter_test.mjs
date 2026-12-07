@@ -27,10 +27,12 @@ t('registered as claimed', keys.length === 5 && keys.every((k) => gw.describe(k)
 t('invoke refused while claimed', (await gw.invoke('api.ref.getpet', { 'path:id': 1 })).error?.code === 'not_verified');
 const reqBefore = fx.state.requests;
 const v1 = await gw.verify('api.ref.getpet'); const v2 = await gw.verify('api.ref.listpets'); const v3 = await gw.verify('api.ref.createpet');
-t('contract tests issued REAL HTTP requests -> tested', v1.ok && v2.ok && v3.ok && fx.state.requests === reqBefore + 3, JSON.stringify([v1, v2, v3]).slice(0, 300));
+t('contract tests issued REAL HTTP requests, and the level stays the core\'s', v1.ok && v2.ok && v3.ok && fx.state.requests === reqBefore + 3 && v1.level === 'claimed' && gw.describe('api.ref.getpet').level === 'claimed', JSON.stringify([v1, v2, v3]).slice(0, 300));
+gw.applyCoreLevels(['api.ref.getpet', 'api.ref.listpets', 'api.ref.createpet'].map((key) => ({ key, evidence_level: 'tested' }))); // the core reporting tested is what makes them callable
+t('the core reporting tested makes them callable', gw.describe('api.ref.getpet').level === 'tested' && gw.describe('api.ref.createpet').level === 'tested');
 const r = await gw.invoke('api.ref.getpet', { 'path:id': 7 });
-t('real invoke: path substitution, 200 + real body, executed level, real run_url',
-  r.ok && r.output.status === 200 && r.output.body.id === 7 && r.output.body.name === 'pet-7' && gw.describe('api.ref.getpet').level === 'executed' && (r.execution.run_url || '').endsWith('/pets/7'), JSON.stringify(r).slice(0, 300));
+t('real invoke: path substitution, 200 + real body, level still the core\'s, real run_url',
+  r.ok && r.output.status === 200 && r.output.body.id === 7 && r.output.body.name === 'pet-7' && gw.describe('api.ref.getpet').level === 'tested' && (r.execution.run_url || '').endsWith('/pets/7'), JSON.stringify(r).slice(0, 300));
 const r2 = await gw.invoke('api.ref.listpets', { 'query:limit': 3 });
 t('query param reaches the server for real (limit=3 -> 3 items)', r2.ok && r2.output.body.items.length === 3 && r2.output.body.limit === 3, JSON.stringify(r2).slice(0, 200));
 const r3 = await gw.invoke('api.ref.createpet', { body: { name: 'rex', tag: 'dog' } });

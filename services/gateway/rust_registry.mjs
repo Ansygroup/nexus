@@ -26,9 +26,17 @@ export class RustRegistry {
       const already = an.status === 409 && (an.json?.code || an.json?.error?.code) === 'VERSION_EXISTS';
       results.push({ repo, sha, ok: an.status === 201 || already, status: an.status, already_synced: already, project_id: p.id, capabilities: an.json?.capabilities?.map((c) => c.key), error: an.status === 201 || already ? null : an.text.slice(0, 400) });
     }
+    // The core's level is the level (decision 2026-12-07): mirror back what it reports instead of keeping a second one.
+    await this.applyCoreLevels(gw);
     return results;
   }
   async list() { return (await this.call('GET', '/v1/capabilities')).json?.items ?? []; }
+  // Pull the core's evidence level into the gateway's own record. The gateway never computes a level; this is the
+  // only path that writes one.
+  async applyCoreLevels(gw) {
+    const items = await this.list();
+    return gw.applyCoreLevels(items.map((c) => ({ key: c.key, evidence_level: c.evidence_level })));
+  }
   // Push gateway evidence the core can verify structurally. The core keeps its own rules: a level only rises with a stored evidence record.
   // `tested` is pushed as test_run (artifact = sha256 of the gateway evidence record). `executed` goes only through the signed
   // import endpoint (pushExecuted below): the core refuses unsigned executed evidence outright. The runner key may be

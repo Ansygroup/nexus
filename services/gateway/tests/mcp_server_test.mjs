@@ -26,7 +26,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcpsrv-'));
 const gw = new Gateway({ dataDir: dir, runtime: ad.runtime() });
 ad.register(gw, { 'api.ref.getpet': [{ input: { 'path:id': 1 } }], 'api.ref.listpets': [{ input: { 'query:limit': 2 } }], 'api.ref.boom': [{ input: {} }] });
 const v1 = await gw.verify('api.ref.getpet'); const v2 = await gw.verify('api.ref.listpets');
-t('seed: two capabilities contract-tested to `tested`, one left `claimed`',
+gw.applyCoreLevels([{ key: 'api.ref.getpet', evidence_level: 'tested' }, { key: 'api.ref.listpets', evidence_level: 'tested' }]);
+t('seed: two capabilities contract-tested and reported `tested` by the core, one left `claimed`',
   v1.ok && v2.ok && gw.describe('api.ref.getpet').level === 'tested' && gw.describe('api.ref.boom').level === 'claimed');
 
 // 2. the real server process
