@@ -31,6 +31,8 @@ const IN_JOB = ADAPTER === 'container';
 const TIMEOUT = IN_JOB ? 60 : 1200;
 const privJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK);
 const PATTERN = process.env.NEXUS_GOAL_PATTERN || 'hello';
+// A string the corpus cannot contain: the negative control for G2R-11.
+const NEG_PATTERN = process.env.NEXUS_NEGATIVE_PATTERN || 'zzz_absent_9f3c1';
 
 // The goal a person would type. It names no capability key: no "text.search", no dot-key of any kind. If the
 // router needs the key to work, that is the defect this run exists to expose.
@@ -140,6 +142,7 @@ while (job?.status === 'running' && Date.now() < deadline) {
 const endToEndMs = Date.now() - t0;
 
 console.log('JOB ' + JSON.stringify(job));
+console.log('ROUTING ' + JSON.stringify(job?.routing));
 const providerId = String(job?.provider_execution_id ?? '');
 const runUrl = IN_JOB ? (process.env.NEXUS_RUN_URL ?? '') : `https://github.com/Ansygroup/nexus/actions/runs/${providerId}`;
 
@@ -160,8 +163,27 @@ check('G2R-10', IN_JOB
 check('G2R-11', 'the result is real work, not an empty success: match_count >= 1 at the pinned sha',
   Number(job?.result?.match_count) >= 1 && job?.result?.commit_sha === SHA
   && String(job?.result?.version ?? '').startsWith('ripgrep 14.1.1'), j(job?.result));
-check('G2R-12', 'the run used the runtime the manifest asks for first', String(job?.runtime ?? job?.adapter ?? '') === ADAPTER
-  || j(job?.routing).includes(ADAPTER), j({ runtime: job?.runtime, routing: job?.routing }));
+const EXPECT_PROFILE = IN_JOB ? 'container-eu' : 'gha-standard';
+check('G2R-12', `the router chose ${EXPECT_PROFILE} (the manifest's first kind that is enabled here)`,
+  job?.routing?.chosen?.profile === EXPECT_PROFILE && job?.routing?.chosen?.adapter === ADAPTER,
+  j({ runtime: job?.runtime, routing: job?.routing }));
+
+// Negative control, same run, same surface: an absent pattern must come back match_count 0 - exactly what would
+// turn G2R-11 red. Without it, "match_count >= 1" says nothing about the wiring being real.
+const negT0 = Date.now();
+const negStarted = await api('POST', '/v1/jobs', {
+  goal: `search the sandbox corpus for ${NEG_PATTERN}`, input: { pattern: NEG_PATTERN }, timeout_seconds: TIMEOUT,
+});
+let negJob = negStarted.json;
+const negDeadline = Date.now() + 5 * 60 * 1000;
+while (negJob?.status === 'running' && Date.now() < negDeadline) {
+  await new Promise((r) => setTimeout(r, pollMs));
+  const got = await api('GET', `/v1/jobs/${negJob.job_id}`);
+  if (got.status === 200) negJob = got.json;
+}
+console.log('NEGATIVE_CONTROL ' + JSON.stringify({ status: negJob?.status, pattern: negJob?.result?.pattern, match_count: negJob?.result?.match_count, ms: Date.now() - negT0 }));
+check('G2R-13', 'negative control: an absent pattern finishes with match_count 0, so G2R-11 can fail',
+  negJob?.status === 'succeeded' && Number(negJob?.result?.match_count) === 0 && negJob?.result?.pattern === NEG_PATTERN, j(negJob?.result));
 
 // The four numbers. end_to_end = the whole job request; dispatch = POST -> the surface accepting it;
 // tool_ms = ripgrep itself, measured inside the container; overhead = everything else in the run.

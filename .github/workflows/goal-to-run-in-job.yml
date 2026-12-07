@@ -108,6 +108,7 @@ jobs:
           NEXUS_MANIFEST: ${{ github.workspace }}/capabilities/ripgrep-search/nexus.manifest.json
           NEXUS_GOAL_PATTERN: ${{ inputs.pattern || 'hello' }}
           NEXUS_EXPECT_ADAPTER: container
+          NEXUS_NEGATIVE_PATTERN: zzz_absent_9f3c1
         working-directory: services/core
         run: |
           set -o pipefail
