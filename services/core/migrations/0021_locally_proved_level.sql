@@ -17,6 +17,8 @@ BEGIN
   FOR c IN SELECT conname FROM pg_constraint
            WHERE conrelid = 'capability_evidence'::regclass AND contype = 'c'
              AND (pg_get_constraintdef(oid) LIKE '%level%' OR pg_get_constraintdef(oid) LIKE '%kind%')
+             -- 0019's guard also names `level`; it is not about the level list and must survive this rewrite.
+             AND conname <> 'capability_evidence_public_verification'
   LOOP EXECUTE format('ALTER TABLE capability_evidence DROP CONSTRAINT %I', c.conname); END LOOP;
 END $$;
 
