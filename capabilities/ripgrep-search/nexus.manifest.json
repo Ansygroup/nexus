@@ -82,7 +82,9 @@
         "kind": "command",
         "image": "ghcr.io/ansygroup/nexus-rg@sha256:fabb88ee2dfe2f9f6d022be4bdaa5f098f6f922f16ec8146d7f474e1f8e9307e",
         "argv": [
-          "/work/input.json"
+          "/work/input.json",
+          "/corpus",
+          "4649aa9700619f94cf9c66876e9549d83420e16c"
         ]
       }
     },
@@ -162,7 +164,9 @@
         "kind": "command",
         "image": "ghcr.io/ansygroup/nexus-rg@sha256:fabb88ee2dfe2f9f6d022be4bdaa5f098f6f922f16ec8146d7f474e1f8e9307e",
         "argv": [
-          "/work/input.json"
+          "/work/input.json",
+          "/corpus",
+          "4649aa9700619f94cf9c66876e9549d83420e16c"
         ]
       }
     }
