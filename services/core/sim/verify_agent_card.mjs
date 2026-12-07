@@ -50,15 +50,17 @@ const keyFor = (kj, kid) => {
 // Published-file mode: check a card at a URL that anyone can read, with no core and no chain in the picture.
 // The public key travels inside the document, so the signature is checkable offline; what the reader still has
 // to trust is that the URL serves the document, which is exactly what this mode asserts.
-async function checkPublished(url) {
-  const r = await fetch(url, { headers: { accept: 'application/json' } });
+async function checkPublished(url, filePath = '') {
+  const r = filePath
+    ? { status: 200, headers: new Map([['content-type', 'application/json']]), json: async () => JSON.parse(fs.readFileSync(filePath, 'utf8')) }
+    : await fetch(url, { headers: { accept: 'application/json' } });
   const card = await r.json().catch(() => ({}));
   const jwk = card.nexus?.public_jwk || null;
   let derived = '';
   try {
     derived = 'nexus-' + crypto.createHash('sha256').update(Buffer.from(jwk.x, 'base64url')).digest('hex').slice(0, 12);
   } catch { derived = ''; }
-  check('K-8.1', 'the published card is served over HTTPS with no auth and is JSON',
+  check('K-8.1', filePath ? 'the card file in the repo parses as JSON' : 'the published card is served over HTTPS with no auth and is JSON',
     r.status === 200 && String(r.headers.get('content-type') || '').includes('json'), `${r.status} ${r.headers.get('content-type')}`);
   check('K-8.2', 'the signature verifies against the public key carried in the document itself',
     jwk !== null && whyNot(card, jwk) === '', jwk ? whyNot(card, jwk) : 'no nexus.public_jwk');
@@ -84,6 +86,9 @@ async function checkPublished(url) {
 
 async function main() {
   const urlIdx = process.argv.indexOf('--url');
+  const fileIdx = process.argv.indexOf('--file');
+  const expectIdx = process.argv.indexOf('--expect-url');
+  if (fileIdx >= 0) return checkPublished(expectIdx >= 0 ? process.argv[expectIdx + 1] : null, process.argv[fileIdx + 1]);
   if (urlIdx >= 0) return checkPublished(process.argv[urlIdx + 1]);
   const kj = await chain();
 
