@@ -337,6 +337,14 @@ jobs:
       - name: scripts/up.sh from a clean checkout
         run: |
           trap 'docker compose logs --tail 80; docker compose down -v' EXIT
+          # Every assertion goes through check(), which exits non-zero. "cmd && echo ok" does not fail
+          # a step when cmd fails, so it reports success either way: that is decoration, not a check.
+          check() { local d="$1"; shift; if eval "$@"; then echo "PASS: $d"; else echo "FAIL: $d"; exit 1; fi; }
+          echo "== self-test: this assertion mechanism must be able to fail"
+          if ( check "a false condition" 'test 1 = 2' ) >/dev/null 2>&1; then echo "FAIL: check() accepted a false condition"; exit 1; fi
+          echo "self-test: check() exits non-zero on a false condition"
+          check "a true condition" 'test 1 = 1'
+
           free -m | sed -n 2p | awk '{print $3}' > /tmp/base_used.txt
           U0=$(date +%s.%N)
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API'
@@ -353,8 +361,9 @@ jobs:
           U1=$(date +%s.%N)
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
           echo "second up.sh seconds (images cached): $(python3 -c "import time;print(round(time.time()-$U1,1))")"
-          test "$H1" = "$(sha256sum .nexus.env | cut -d' ' -f1)" && echo ".nexus.env unchanged by the second run"
-          curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after second up.sh"
+          H2=$(sha256sum .nexus.env | cut -d' ' -f1)
+          check ".nexus.env unchanged by the second run" 'test "$H1" = "$H2"'
+          check "core healthy after second up.sh" 'curl -sf http://127.0.0.1:18080/v1/health >/dev/null'
           echo "== first-task a second time on the same database (full output)"
           scripts/first-task.sh 2>&1 | tee /tmp/ft2.log | grep -E 'RESULT|FAIL|rror' ; grep -q 'RESULT 13/13 passed' /tmp/ft2.log
           echo "== the settled task shows on the dashboard"
@@ -375,8 +384,135 @@ jobs:
           kill %1 2>/dev/null || true
           docker compose stop
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
-          curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after stop/start"
+          check "core healthy after stop/start" 'curl -sf http://127.0.0.1:18080/v1/health >/dev/null'
           scripts/first-task.sh 2>&1 | grep -E 'RESULT|FAIL|rror'
+          # Random per run and never written in this file, so a scan of the whole checkout can find a real leak.
+          rtok() { printf '%09d:%s' $(( (RANDOM*32768+RANDOM) % 1000000000 )) "$(head -c 27 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"; }
+          TGTOKEN=$(rtok); WRONGTOKEN=$(rtok)
+          echo "== telegram: every message the script can print is produced in the case it describes"
+          if scripts/telegram.sh test > /tmp/t0.log 2>&1; then echo "FAIL: test passed with the channel off"; exit 1; fi
+          cat /tmp/t0.log; grep -q 'Run scripts/telegram.sh to set the bot token and chat id' /tmp/t0.log
+          if NEXUS_TELEGRAM_BOT_TOKEN=not-a-token NEXUS_TELEGRAM_CHAT_ID=424242 scripts/telegram.sh --no-test > /tmp/t1.log 2>&1; then echo "FAIL: a bad token was accepted"; exit 1; fi
+          cat /tmp/t1.log; grep -q 'does not look like a bot token' /tmp/t1.log
+          if NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=abc scripts/telegram.sh --no-test > /tmp/t2.log 2>&1; then echo "FAIL: a bad chat id was accepted"; exit 1; fi
+          cat /tmp/t2.log; grep -q 'chat id must be a number' /tmp/t2.log
+          check "nothing saved after refused inputs" '! grep -q "^NEXUS_TELEGRAM" .nexus.env'
+          echo "== telegram: configure, then prove delivery against a stand-in Telegram API inside the core's network namespace"
+          cat > /tmp/standin.py <<'PY'
+          import http.server, os, time
+          EXPECT = os.environ['EXPECT_TOKEN']
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  n = int(self.headers.get('content-length', 0)); b = self.rfile.read(n).decode()
+                  time.sleep(2)
+                  ok = self.path == '/bot%s/sendMessage' % EXPECT
+                  print('STANDIN', 'PATH' if ok else 'REJECT', self.path if ok else '(wrong token)', 'BODY', b.replace(chr(10), ' '), flush=True)
+                  r = b'{"ok":true,"result":{"message_id":1}}' if ok else b'{"ok":false,"error_code":401,"description":"Unauthorized"}'
+                  self.send_response(200 if ok else 401); self.send_header('content-type', 'application/json')
+                  self.send_header('content-length', str(len(r))); self.end_headers(); self.wfile.write(r)
+              def log_message(self, *a): pass
+          http.server.HTTPServer(('127.0.0.1', 19999), H).serve_forever()
+          PY
+          NEXUS_TELEGRAM_BOT_TOKEN=$WRONGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 NEXUS_TELEGRAM_API_BASE=http://127.0.0.1:19999 scripts/telegram.sh --no-test
+          docker run -d --name tg-standin -e EXPECT_TOKEN=$TGTOKEN --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
+          sleep 3
+          echo "== telegram: a wrong token produces a clear failure that does not echo the token"
+          if scripts/telegram.sh test > /tmp/w1.log 2>&1; then echo "FAIL: a wrong token was reported delivered"; exit 1; fi
+          cat /tmp/w1.log; grep -q 'failed: TELEGRAM_SEND_FAILED' /tmp/w1.log
+          if grep -q "$WRONGTOKEN" /tmp/w1.log; then echo "FAIL: the wrong token is in the error message"; exit 1; fi
+          if docker compose logs core | grep -q "$WRONGTOKEN"; then echo "FAIL: the wrong token is in the core logs"; exit 1; fi
+          echo "wrong token: refused, token absent from the error message and the core logs"
+          # reconfigure with the right token recreates the core, so restart the stand-in inside its new namespace
+          docker rm -f tg-standin >/dev/null
+          NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 NEXUS_TELEGRAM_API_BASE=http://127.0.0.1:19999 scripts/telegram.sh --no-test
+          docker run -d --name tg-standin -e EXPECT_TOKEN=$TGTOKEN --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
+          sleep 3
+          scripts/telegram.sh test | tee /tmp/t3.log; grep -q 'delivered' /tmp/t3.log
+          docker logs tg-standin | tee /tmp/tg.log
+          check "stand-in received the test message with the right chat id" 'grep -q "STANDIN PATH /bot$TGTOKEN/sendMessage" /tmp/tg.log && grep -q "\"chat_id\":\"-100424242\"" /tmp/tg.log'
+          echo "== telegram: digest sends one message, a second digest sends nothing"
+          scripts/telegram.sh digest | tee /tmp/d1.log; grep -q 'digest sent' /tmp/d1.log
+          scripts/telegram.sh digest | tee /tmp/d2.log; grep -q 'nothing to report' /tmp/d2.log
+          check "stand-in saw exactly 2 messages (test + one digest)" 'test "$(docker logs tg-standin | grep -c "STANDIN PATH")" = 2'
+          echo "== telegram: the token appears nowhere it should not"
+          if docker compose logs core | grep -q "$TGTOKEN"; then echo "FAIL: token in core logs"; exit 1; fi
+          if cat /tmp/t3.log /tmp/d1.log /tmp/d2.log | grep -q "$TGTOKEN"; then echo "FAIL: token in script output"; exit 1; fi
+          set -a; . ./.nexus.env; set +a
+          STATUS=$(curl -s -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" http://127.0.0.1:18080/v1/sandbox/notifications/status); echo "$STATUS"
+          if echo "$STATUS" | grep -q "$TGTOKEN"; then echo "FAIL: token in status response"; exit 1; fi
+          echo "no token in core logs, script output or the status response"
+          stat -c '%a' .nexus.env | grep -qx 600
+          echo "== telegram: the token is in .nexus.env and nowhere else that was written"
+          if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
+          if docker compose exec -T db pg_dump -U nexus nexus | grep -q "$TGTOKEN"; then echo "FAIL: token stored in the database"; exit 1; fi
+          if grep -l "$TGTOKEN" /tmp/t0.log /tmp/t1.log /tmp/t2.log /tmp/t3.log /tmp/w1.log /tmp/d1.log /tmp/d2.log /tmp/r1.log /tmp/r2.log 2>/dev/null | grep .; then echo "FAIL: token in a script log above"; exit 1; fi
+          echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
+          echo "== digest schedule: install twice gives one entry, other cron lines stay, uninstall removes only ours"
+          sudo apt-get install -y -qq cron >/dev/null 2>&1
+          # "|| true" matters: under bash -e a failing 'crontab -l' (no crontab yet) aborts the subshell
+          # before the echoes run, so the seed wrote an empty table and the check below had nothing to keep.
+          ( crontab -l 2>/dev/null || true; echo "5 4 * * * echo unrelated-ci-line"; echo "0 3 * * * /usr/bin/backup.sh" ) | crontab -
+          echo "crontab after seeding:"; crontab -l | sed 's/^/  /' 
+          scripts/digest-cron.sh install >/dev/null; scripts/digest-cron.sh install | tee /tmp/c1.log
+          echo "crontab after installing twice:"; crontab -l | sed 's/^/  /' 
+          check "exactly one nexus-digest entry after installing twice" 'test "$(crontab -l | grep -c nexus-digest)" = 1'
+          check "unrelated cron lines preserved (two of them)" 'test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
+          scripts/digest-cron.sh uninstall
+          check "uninstall removed only ours" 'test "$(crontab -l | grep -c nexus-digest)" = 0 && test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
+          echo "== digest schedule: a crontab that cannot be read is refused, not overwritten"
+          mkdir -p /tmp/fakebin
+          printf '#!/bin/sh\necho "crontab: permission denied" >&2\nexit 1\n' > /tmp/fakebin/crontab
+          chmod +x /tmp/fakebin/crontab
+          if PATH=/tmp/fakebin:$PATH scripts/digest-cron.sh install > /tmp/cd.log 2>&1; then echo "FAIL: install wrote a crontab it could not read"; exit 1; fi
+          cat /tmp/cd.log
+          check "an unreadable crontab is refused with the reason" 'grep -q "could not read the current crontab" /tmp/cd.log'
+          check "the real crontab was not touched by the refused install" 'test "$(crontab -l | grep -c nexus-digest)" = 0'
+          if PATH=/tmp/fakebin:$PATH scripts/digest-cron.sh uninstall > /tmp/cu.log 2>&1; then echo "FAIL: uninstall acted on a crontab it could not read"; exit 1; fi
+          check "an unreadable crontab is refused by uninstall too" 'grep -q "could not read the current crontab" /tmp/cu.log'
+          echo "== digest schedule: two runs at the same moment send one message"
+          scripts/first-task.sh 2>&1 | grep -E 'RESULT'
+          BEFORE=$(docker logs tg-standin | grep -c 'STANDIN PATH')
+          ( scripts/digest-cron.sh run > /tmp/r1.log 2>&1 & scripts/digest-cron.sh run > /tmp/r2.log 2>&1 & wait )
+          cat /tmp/r1.log /tmp/r2.log
+          check "exactly one run sent the digest" 'test "$(cat /tmp/r1.log /tmp/r2.log | grep -c "digest sent")" = 1'
+          check "the other run was skipped by the lock" 'grep -h -q "another digest run is in progress" /tmp/r1.log /tmp/r2.log'
+          AFTER=$(docker logs tg-standin | grep -c 'STANDIN PATH')
+          echo "stand-in messages: $BEFORE -> $AFTER"
+          check "the stand-in received exactly one more message" 'test "$AFTER" = "$((BEFORE+1))"'
+          check "lock released after the run" 'test ! -L .nexus.digest.lock'
+          echo "== digest lock: a live lock is respected; a dead or hung one is taken over"
+          sleep 300 & LP=$!
+          ln -s "$LP:$(date +%s)" .nexus.digest.lock
+          L0=$(docker logs tg-standin | grep -c 'STANDIN PATH')
+          scripts/digest-cron.sh run > /tmp/r3.log 2>&1 || true
+          cat /tmp/r3.log
+          check "a live lock makes the next run skip" 'grep -q "another digest run is in progress" /tmp/r3.log && ! grep -q "digest sent" /tmp/r3.log'
+          check "the live run's lock is left alone" 'test -L .nexus.digest.lock'
+          check "the skipped run sent nothing to the stand-in" 'test "$(docker logs tg-standin | grep -c "STANDIN PATH")" = "$L0"'
+          rm -f .nexus.digest.lock; kill $LP 2>/dev/null || true
+          check "a new task settled for the dead-lock digest" 'scripts/first-task.sh 2>&1 | grep -q "RESULT 13/13 passed"'
+          ln -s "999999:$(date +%s)" .nexus.digest.lock
+          scripts/digest-cron.sh run > /tmp/r4.log 2>&1 || true
+          cat /tmp/r4.log
+          check "a lock left by a dead pid is taken over and the digest is sent" 'grep -q "digest sent" /tmp/r4.log'
+          check "the taken-over lock is released" 'test ! -L .nexus.digest.lock'
+          check "a new task settled for the hung-lock digest" 'scripts/first-task.sh 2>&1 | grep -q "RESULT 13/13 passed"'
+          sleep 300 & LP=$!
+          ln -s "$LP:$(( $(date +%s) - 3600 ))" .nexus.digest.lock
+          scripts/digest-cron.sh run > /tmp/r5.log 2>&1 || true
+          cat /tmp/r5.log
+          check "a lock older than a whole run is taken over even though its pid is alive" 'grep -q "digest sent" /tmp/r5.log'
+          check "the hung run's lock is released" 'test ! -L .nexus.digest.lock'
+          kill $LP 2>/dev/null || true; rm -f .nexus.digest.lock
+          echo "== telegram: a file that is not a NEXUS env file is refused and left alone"
+          printf 'JUST_A_LINE=1\n' > /tmp/notnexus.env
+          if NEXUS_ENV_FILE=/tmp/notnexus.env NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 scripts/telegram.sh --no-test > /tmp/n1.log 2>&1; then echo "FAIL: telegram.sh rewrote a file that is not a NEXUS env file"; exit 1; fi
+          cat /tmp/n1.log
+          check "a file without an admin token is refused" 'grep -q "does not look like a NEXUS env file" /tmp/n1.log'
+          check "the refused file is left exactly as it was" 'test "$(cat /tmp/notnexus.env)" = "JUST_A_LINE=1"'
+          docker rm -f tg-standin >/dev/null
+          unset NEXUS_TELEGRAM_BOT_TOKEN NEXUS_TELEGRAM_CHAT_ID NEXUS_TELEGRAM_API_BASE
+
           echo "== stale .nexus.env after 'docker compose down -v' must be refused with a clear message"
           docker compose down -v
           if scripts/up.sh > /tmp/stale.log 2>&1; then echo "FAIL: up.sh accepted a stale .nexus.env"; exit 1; fi

@@ -6,17 +6,19 @@ set -euo pipefail
 PG_BIN="${PG_BIN:-$HOME/.local/nexora-tools/pgserver/pginstall/bin}"
 DATA="${PGDATA_DIR:-/tmp/nexus-p1-pg}"
 PORT="${PGPORT:-55432}"
+# rm -rf runs on $DATA below, so refuse anything that is not a throwaway directory.
+case "$DATA" in /|""|/tmp|"$HOME") echo "refusing to use '$DATA' as the database directory: set PGDATA_DIR to a throwaway path"; exit 1;; esac
 AS=()
 if [ "$(id -u)" = 0 ]; then
   AS=(runuser -u nobody --)
   # `nobody` can't execute from $HOME here, so use a world-readable copy in /tmp.
   # Keep the pgserver layout so the binaries' RPATH ($ORIGIN/../../../pgserver.libs) still resolves.
   C=/tmp/nexus-pgbin
-  if [ ! -x $C/pgserver/pginstall/bin/postgres ]; then
-    mkdir -p $C/pgserver
-    cp -r "$(dirname "$PG_BIN")" $C/pgserver/pginstall
-    cp -r "$(dirname "$(dirname "$(dirname "$PG_BIN")")")/pgserver.libs" $C/pgserver.libs
-    chmod -R a+rX $C
+  if [ ! -x "$C/pgserver/pginstall/bin/postgres" ]; then
+    mkdir -p "$C/pgserver"
+    cp -r "$(dirname "$PG_BIN")" "$C/pgserver/pginstall"
+    cp -r "$(dirname "$(dirname "$(dirname "$PG_BIN")")")/pgserver.libs" "$C/pgserver.libs"
+    chmod -R a+rX "$C"
   fi
   PG_BIN=$C/pgserver/pginstall/bin
 fi
