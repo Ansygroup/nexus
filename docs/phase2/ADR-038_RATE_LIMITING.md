@@ -1,6 +1,6 @@
 # ADR-038: rate limiting that names its limits (path A, step 3)
 
-- Status: Proposed (design; implementation follows)
+- Status: accepted. Designed 2026-12-04; implementation verified in code 2026-12-07 at e940695.
 - Date: 2026-12-04
 - Depends on: ADR-037 (real accounts). Extends the limiter in `services/core/src/auth.rs`.
 
@@ -11,6 +11,20 @@ drops entries older than 60s on each call, and returns 429 `RATE_LIMITED` with `
 bucket is full. Two buckets: `write` (`NEXUS_RL_WRITES`, default 60/min) and `discovery`
 (`NEXUS_RL_DISCOVERY`, default 30/min). It is keyed by the **org**, and it is only called by handlers
 that already know the caller.
+
+Four gaps, in the order they matter. Three of them are closed as of 2026-12-07; the fourth is not, and
+the status line above would otherwise read as if none of this were built yet:
+
+- Gap 1 (no limiter on the unauthenticated surface) is **closed**: `services/core/src/accounts.rs:123`
+  limits signup per client IP and `:171` limits login per client IP, before any work; proven by `T-RL-1`
+  and `T-RL-5` in `services/core/sim/auth_rate_limit_e2e.mjs` (3 signups allowed, the 4th is 429 with
+  `Retry-After`; 5 logins from one address allowed, the 6th is 429).
+- Gap 2 (no per-IP dimension) is **closed** by the same two calls. The org limiter is untouched and still
+  the one an authenticated caller meets: `AppState::rate` is still keyed by org (`auth.rs:254`).
+- Gap 3 (unbounded map) is **closed**: `rl_max_keys` (`auth.rs:28`) evicts the oldest-touched entry past
+  `NEXUS_RL_MAX_KEYS` (default 50,000, `main.rs:210`) instead of growing.
+- Gap 4 (per process) is **still open**. The limits are per instance and there is no shared store. This is
+  the only line below that a reader should act on.
 
 Four gaps, in the order they matter:
 
