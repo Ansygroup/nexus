@@ -24,7 +24,9 @@ function coreLevelResolver(url) {
   };
 }
 const coreUrl = process.env.NEXUS_CORE_URL;
-const gw = new Gateway({ dataDir: process.env.NEXUS_GATEWAY_DATA || new URL('./data', import.meta.url).pathname, levelOf: coreUrl ? coreLevelResolver(coreUrl) : null, runtime: new ActionsRuntime({ owner: process.env.NEXUS_RUNNER_OWNER || 'Ansygroup', repo: process.env.NEXUS_RUNNER_REPO || 'nexus', token }) });
+// This server can serve GitHub Actions and nothing else. A capability that declares http or mcp_stdio is refused with
+// runtime_unavailable instead of being dispatched to Actions, where it would run somewhere it was never tested.
+const gw = new Gateway({ dataDir: process.env.NEXUS_GATEWAY_DATA || new URL('./data', import.meta.url).pathname, levelOf: coreUrl ? coreLevelResolver(coreUrl) : null, runtimes: { github_actions: new ActionsRuntime({ owner: process.env.NEXUS_RUNNER_OWNER || 'Ansygroup', repo: process.env.NEXUS_RUNNER_REPO || 'nexus', token }) } });
 const planner = new Planner(gw);
 const TOOLS = [
   { name: 'run_plan', description: 'Run a multi-capability plan: steps [{id, capability, input}], input values may be {"$ref":"stepId.field"}. Validated before any execution; only tested/executed capabilities.', inputSchema: { type: 'object', required: ['steps'], properties: { steps: { type: 'array', items: { type: 'object' } } } } },

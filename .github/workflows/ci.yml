@@ -334,6 +334,9 @@ jobs:
           # The wiring, not the rule: mcp.mjs answers with the level a real HTTP core reports, fails closed when the
           # core is unreachable, and the same data file answers `tested` when no core is configured (negative control).
           echo "== MCP server reads the level from the core over HTTP"; node services/gateway/tests/mcp_live_level_test.mjs || FAILS=$((FAILS+1))
+          # A capability declares its runtime; the gateway serves it or refuses. Dispatching an http capability to
+          # Actions is how it runs somewhere it was never tested (the fake Actions runtime counts calls, so zero is measurable).
+          echo "== gateway runtime routing (serve the declared runtime or refuse)"; node services/gateway/tests/runtime_routing_test.mjs || FAILS=$((FAILS+1))
           echo "== planner tests"; node services/gateway/tests/planner_test.mjs || FAILS=$((FAILS+1))
           echo "== MCP adapter tests (real stdio JSON-RPC vs our reference server)"; node services/gateway/tests/mcp_adapter_test.mjs || FAILS=$((FAILS+1))
           # The other direction: NEXUS as an MCP server. mcp.mjs is a real child process spoken to over stdio
