@@ -167,9 +167,14 @@ check('G2R-11', 'the result is real work, not an empty success: match_count >= 1
   && String(job?.result?.version ?? '').startsWith('ripgrep 14.1.1'), j(job?.result));
 // The goal router picks the capability; the runtime router picks the profile, and that decision is on the
 // execution record (`routing` = Decision::to_json). Read it there: the job record's routing is the goal's.
-const exec = job?.execution_id ? await nx.adminCall('GET', `/v1/executions/${job.execution_id}`) : { status: 0, json: null };
+// The core reads it with the caller's own scope: try the root token, then the org token, and say which answered.
+let exec = { status: 0, json: null, text: 'no execution id' };
+if (job?.execution_id) {
+  exec = await nx.adminCall('GET', `/v1/executions/${job.execution_id}`);
+  if (exec.status !== 200) exec = await nx.orgCall(orgToken, 'GET', `/v1/executions/${job.execution_id}`);
+}
 const execRouting = exec.json?.routing;
-console.log('EXECUTION_ROUTING ' + JSON.stringify(execRouting));
+console.log(`EXECUTION_ROUTING status=${exec.status} ` + JSON.stringify(execRouting ?? exec.text?.slice(0, 300)));
 const EXPECT_PROFILE = IN_JOB ? 'container-eu' : 'gha-standard';
 check('G2R-12', `the runtime router chose ${EXPECT_PROFILE} (the manifest's first kind that is enabled here)`,
   execRouting?.chosen?.profile === EXPECT_PROFILE && execRouting?.chosen?.adapter === ADAPTER,
