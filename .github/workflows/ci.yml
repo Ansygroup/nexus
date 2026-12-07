@@ -337,6 +337,14 @@ jobs:
       - name: scripts/up.sh from a clean checkout
         run: |
           trap 'docker compose logs --tail 80; docker compose down -v' EXIT
+          # Every assertion goes through check(), which exits non-zero. "cmd && echo ok" does not fail
+          # a step when cmd fails, so it reports success either way: that is decoration, not a check.
+          check() { local d="$1"; shift; if eval "$@"; then echo "PASS: $d"; else echo "FAIL: $d"; exit 1; fi; }
+          echo "== self-test: this assertion mechanism must be able to fail"
+          if ( check "a false condition" 'test 1 = 2' ) >/dev/null 2>&1; then echo "FAIL: check() accepted a false condition"; exit 1; fi
+          echo "self-test: check() exits non-zero on a false condition"
+          check "a true condition" 'test 1 = 1'
+
           free -m | sed -n 2p | awk '{print $3}' > /tmp/base_used.txt
           U0=$(date +%s.%N)
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API'
@@ -353,8 +361,9 @@ jobs:
           U1=$(date +%s.%N)
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
           echo "second up.sh seconds (images cached): $(python3 -c "import time;print(round(time.time()-$U1,1))")"
-          test "$H1" = "$(sha256sum .nexus.env | cut -d' ' -f1)" && echo ".nexus.env unchanged by the second run"
-          curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after second up.sh"
+          H2=$(sha256sum .nexus.env | cut -d' ' -f1)
+          check ".nexus.env unchanged by the second run" 'test "$H1" = "$H2"'
+          check "core healthy after second up.sh" 'curl -sf http://127.0.0.1:18080/v1/health >/dev/null'
           echo "== first-task a second time on the same database (full output)"
           scripts/first-task.sh 2>&1 | tee /tmp/ft2.log | grep -E 'RESULT|FAIL|rror' ; grep -q 'RESULT 13/13 passed' /tmp/ft2.log
           echo "== the settled task shows on the dashboard"
@@ -375,7 +384,7 @@ jobs:
           kill %1 2>/dev/null || true
           docker compose stop
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
-          curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after stop/start"
+          check "core healthy after stop/start" 'curl -sf http://127.0.0.1:18080/v1/health >/dev/null'
           scripts/first-task.sh 2>&1 | grep -E 'RESULT|FAIL|rror'
           # Random per run and never written in this file, so a scan of the whole checkout can find a real leak.
           rtok() { printf '%09d:%s' $(( (RANDOM*32768+RANDOM) % 1000000000 )) "$(head -c 27 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"; }
@@ -387,7 +396,7 @@ jobs:
           cat /tmp/t1.log; grep -q 'does not look like a bot token' /tmp/t1.log
           if NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=abc scripts/telegram.sh --no-test > /tmp/t2.log 2>&1; then echo "FAIL: a bad chat id was accepted"; exit 1; fi
           cat /tmp/t2.log; grep -q 'chat id must be a number' /tmp/t2.log
-          grep -q '^NEXUS_TELEGRAM' .nexus.env && { echo "FAIL: a refused input was saved"; exit 1; } || echo "nothing saved after refused inputs"
+          check "nothing saved after refused inputs" '! grep -q "^NEXUS_TELEGRAM" .nexus.env'
           echo "== telegram: configure, then prove delivery against a stand-in Telegram API inside the core's network namespace"
           cat > /tmp/standin.py <<'PY'
           import http.server, os, time
@@ -420,11 +429,11 @@ jobs:
           sleep 3
           scripts/telegram.sh test | tee /tmp/t3.log; grep -q 'delivered' /tmp/t3.log
           docker logs tg-standin | tee /tmp/tg.log
-          grep -q "STANDIN PATH /bot$TGTOKEN/sendMessage" /tmp/tg.log && grep -q '"chat_id": "-100424242"' /tmp/tg.log && echo "stand-in received the test message with the right chat id"
+          check "stand-in received the test message with the right chat id" 'grep -q "STANDIN PATH /bot$TGTOKEN/sendMessage" /tmp/tg.log && grep -q "\"chat_id\": \"-100424242\"" /tmp/tg.log'
           echo "== telegram: digest sends one message, a second digest sends nothing"
           scripts/telegram.sh digest | tee /tmp/d1.log; grep -q 'digest sent' /tmp/d1.log
           scripts/telegram.sh digest | tee /tmp/d2.log; grep -q 'nothing to report' /tmp/d2.log
-          test "$(docker logs tg-standin | grep -c 'STANDIN PATH')" = "2" && echo "stand-in saw exactly 2 messages (test + one digest)"
+          check "stand-in saw exactly 2 messages (test + one digest)" 'test "$(docker logs tg-standin | grep -c "STANDIN PATH")" = 2'
           echo "== telegram: the token appears nowhere it should not"
           if docker compose logs core | grep -q "$TGTOKEN"; then echo "FAIL: token in core logs"; exit 1; fi
           if cat /tmp/t3.log /tmp/d1.log /tmp/d2.log | grep -q "$TGTOKEN"; then echo "FAIL: token in script output"; exit 1; fi
@@ -442,20 +451,45 @@ jobs:
           sudo apt-get install -y -qq cron >/dev/null 2>&1
           ( crontab -l 2>/dev/null; echo "5 4 * * * echo unrelated-ci-line" ) | crontab -
           scripts/digest-cron.sh install >/dev/null; scripts/digest-cron.sh install | tee /tmp/c1.log
-          test "$(crontab -l | grep -c 'nexus-digest')" = "1" && echo "exactly one nexus-digest entry after installing twice"
-          crontab -l | grep -q 'unrelated-ci-line' && echo "unrelated cron line preserved"
+          check "exactly one nexus-digest entry after installing twice" 'test "$(crontab -l | grep -c nexus-digest)" = 1'
+          check "unrelated cron line preserved" 'crontab -l | grep -q unrelated-ci-line'
           scripts/digest-cron.sh uninstall
-          test "$(crontab -l | grep -c 'nexus-digest')" = "0" && crontab -l | grep -q 'unrelated-ci-line' && echo "uninstall removed only ours"
+          check "uninstall removed only ours" 'test "$(crontab -l | grep -c nexus-digest)" = 0 && crontab -l | grep -q unrelated-ci-line'
           echo "== digest schedule: two runs at the same moment send one message"
           scripts/first-task.sh 2>&1 | grep -E 'RESULT'
           BEFORE=$(docker logs tg-standin | grep -c 'STANDIN PATH')
           ( scripts/digest-cron.sh run > /tmp/r1.log 2>&1 & scripts/digest-cron.sh run > /tmp/r2.log 2>&1 & wait )
           cat /tmp/r1.log /tmp/r2.log
-          test "$(cat /tmp/r1.log /tmp/r2.log | grep -c 'digest sent')" = "1" && echo "exactly one run sent the digest"
-          grep -h -q 'another digest run is in progress' /tmp/r1.log /tmp/r2.log && echo "the other run was skipped by the lock"
+          check "exactly one run sent the digest" 'test "$(cat /tmp/r1.log /tmp/r2.log | grep -c "digest sent")" = 1'
+          check "the other run was skipped by the lock" 'grep -h -q "another digest run is in progress" /tmp/r1.log /tmp/r2.log'
           AFTER=$(docker logs tg-standin | grep -c 'STANDIN PATH')
-          test "$AFTER" = "$((BEFORE+1))" && echo "the stand-in received exactly one more message ($BEFORE -> $AFTER)"
-          test ! -d .nexus.digest.lock.d && echo "lock released after the run"
+          echo "stand-in messages: $BEFORE -> $AFTER"
+          check "the stand-in received exactly one more message" 'test "$AFTER" = "$((BEFORE+1))"'
+          check "lock released after the run" 'test ! -L .nexus.digest.lock'
+          echo "== digest lock: a live lock is respected; a dead or hung one is taken over"
+          sleep 300 & LP=$!
+          ln -s "$LP:$(date +%s)" .nexus.digest.lock
+          L0=$(docker logs tg-standin | grep -c 'STANDIN PATH')
+          scripts/digest-cron.sh run > /tmp/r3.log 2>&1 || true
+          cat /tmp/r3.log
+          check "a live lock makes the next run skip" 'grep -q "another digest run is in progress" /tmp/r3.log && ! grep -q "digest sent" /tmp/r3.log'
+          check "the live run's lock is left alone" 'test -L .nexus.digest.lock'
+          check "the skipped run sent nothing to the stand-in" 'test "$(docker logs tg-standin | grep -c "STANDIN PATH")" = "$L0"'
+          rm -f .nexus.digest.lock; kill $LP 2>/dev/null || true
+          check "a new task settled for the dead-lock digest" 'scripts/first-task.sh 2>&1 | grep -q "RESULT 13/13 passed"'
+          ln -s "999999:$(date +%s)" .nexus.digest.lock
+          scripts/digest-cron.sh run > /tmp/r4.log 2>&1 || true
+          cat /tmp/r4.log
+          check "a lock left by a dead pid is taken over and the digest is sent" 'grep -q "digest sent" /tmp/r4.log'
+          check "the taken-over lock is released" 'test ! -L .nexus.digest.lock'
+          check "a new task settled for the hung-lock digest" 'scripts/first-task.sh 2>&1 | grep -q "RESULT 13/13 passed"'
+          sleep 300 & LP=$!
+          ln -s "$LP:$(( $(date +%s) - 3600 ))" .nexus.digest.lock
+          scripts/digest-cron.sh run > /tmp/r5.log 2>&1 || true
+          cat /tmp/r5.log
+          check "a lock older than a whole run is taken over even though its pid is alive" 'grep -q "digest sent" /tmp/r5.log'
+          check "the hung run's lock is released" 'test ! -L .nexus.digest.lock'
+          kill $LP 2>/dev/null || true; rm -f .nexus.digest.lock
           docker rm -f tg-standin >/dev/null
           unset NEXUS_TELEGRAM_BOT_TOKEN NEXUS_TELEGRAM_CHAT_ID NEXUS_TELEGRAM_API_BASE
 

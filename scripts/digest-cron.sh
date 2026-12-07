@@ -8,7 +8,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 TAG="# nexus-digest"
-LOCK="$ROOT/.nexus.digest.lock.d"
+LOCK="$ROOT/.nexus.digest.lock"
+# A run takes about a second. A lock held longer than this is treated as a crashed run, not a live one.
+STALE="${NEXUS_DIGEST_LOCK_STALE:-1800}"
 LINE="0 8 * * * cd $ROOT && scripts/digest-cron.sh run >> .nexus.digest.log 2>&1 $TAG"
 
 case "${1:-}" in
@@ -21,14 +23,30 @@ case "${1:-}" in
     { crontab -l 2>/dev/null | grep -v -F "$TAG" || true; } | crontab -
     echo "removed the nexus-digest cron entry" ;;
   run)
-    # mkdir is atomic on every platform; the pid file lets a crashed run's lock be taken over.
-    if ! mkdir "$LOCK" 2>/dev/null; then
-      OLD=$(cat "$LOCK/pid" 2>/dev/null || echo "")
-      if [ -n "$OLD" ] && kill -0 "$OLD" 2>/dev/null; then echo "another digest run is in progress (pid $OLD): skipped"; exit 0; fi
-      rm -rf "$LOCK"; mkdir "$LOCK" || { echo "another digest run is in progress: skipped"; exit 0; }
-    fi
-    echo $$ > "$LOCK/pid"
-    trap 'rm -rf "$LOCK"' EXIT
+    # The lock is a symlink, because creating a symlink is one atomic step. A directory plus a pid
+    # file written afterwards is not: the second run sees the directory before the pid exists,
+    # calls it stale, removes it, and both runs send. The link points at "pid:start-epoch".
+    ME="$$:$(date +%s)"
+    HELD=""
+    for _ in 1 2 3 4 5; do
+      if ln -s "$ME" "$LOCK" 2>/dev/null; then HELD=1; break; fi
+      CUR="$(readlink "$LOCK" 2>/dev/null || true)"
+      [ -n "$CUR" ] || continue          # released between the two calls: try to take it again
+      PID="${CUR%%:*}"; SINCE="${CUR##*:}"
+      NOW="$(date +%s)"; AGE=$(( NOW - SINCE ))
+      if kill -0 "$PID" 2>/dev/null && [ "$AGE" -lt "$STALE" ]; then
+        echo "another digest run is in progress (pid $PID, ${AGE}s): skipped"; exit 0
+      fi
+      # Take over only the exact lock just read, so a run that replaced it in between is not disturbed.
+      if [ "$(readlink "$LOCK" 2>/dev/null || true)" = "$CUR" ]; then
+        rm -f "$LOCK"
+        if kill -0 "$PID" 2>/dev/null; then echo "took over a digest lock held for ${AGE}s (pid $PID, past ${STALE}s)"
+        else echo "took over a digest lock left by pid $PID, which is gone"; fi
+      fi
+    done
+    if [ -z "$HELD" ]; then echo "another digest run is in progress: skipped"; exit 0; fi
+    # Remove only our own lock: a run that took ours over must keep its own.
+    trap '[ "$(readlink "$LOCK" 2>/dev/null || true)" = "$ME" ] && rm -f "$LOCK"' EXIT
     echo "$(date -u +%FT%TZ) digest run"
     scripts/telegram.sh digest ;;
   *) echo "usage: scripts/digest-cron.sh install|uninstall|run"; exit 2 ;;
