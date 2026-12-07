@@ -6,6 +6,31 @@ on:
 permissions:
   contents: read
 jobs:
+  lockfile:
+    # TEMPORARY: writes the Cargo.lock the new requirement needs and uploads it. Deleted after use.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: update the lock
+        run: |
+          set +e
+          cargo update 2>&1
+          echo "(cargo update exit $?)"
+          echo "== resolved"
+          for c in p256 elliptic-curve crypto-bigint ed25519-dalek curve25519-dalek sqlx rsa libsqlite3-sys chrono; do
+            printf '%-20s ' "$c"; grep -A1 "^name = \"$c\"$" Cargo.lock | grep '^version' | head -1
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cargo-lock
+          path: services/core/Cargo.lock
+
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 30
