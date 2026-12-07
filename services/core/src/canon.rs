@@ -133,7 +133,6 @@ mod tests {
     #[test]
     fn es256_jwk_roundtrip_and_tampering() {
         use p256::ecdsa::signature::Signer as _;
-        use p256::elliptic_curve::sec1::ToSec1Point;
         // A fixed key: the test needs a key, not freshness, and this keeps the RNG out of the signature path.
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).expect("es256 key");
         let pt = sk.verifying_key().to_sec1_point(false);
@@ -168,7 +167,6 @@ mod tests {
         // Rotation = the old and the new key are both configured during the window; each verifies its own
         // signatures and not the other's, regardless of algorithm.
         use p256::ecdsa::signature::Signer as _;
-        use p256::elliptic_curve::sec1::ToSec1Point;
         let old_ed = SigningKey::from_bytes(&[9u8; 32]);
         let new_es = p256::ecdsa::SigningKey::from_slice(&[10u8; 32]).expect("es256 key");
         let pt = new_es.verifying_key().to_sec1_point(false);
