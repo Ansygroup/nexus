@@ -1,7 +1,3 @@
-// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
-// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
-// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
-// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // REAL 3-capability E2E: one task in (a repo name), one composed result out. All three capabilities execute
 // on GitHub Actions at a pinned commit: s1 repo.analyze -> layer 2: s2 manifest.draft + s3 deps.audit,
 // both consuming s1's pinned commit_sha through the ref alias. Static analysis only; no third-party code runs.
@@ -25,7 +21,9 @@ if (STAGE !== 'invoke') {
   const steps = [{ id: 's1', capability: 'repo.analyze', input: { repo: TARGET } }, { id: 's2', capability: 'manifest.draft', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }, { id: 's3', capability: 'deps.audit', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }];
   const early = P.plan(steps); check('3-step plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 3);
   const v1 = await gw.verify('repo.analyze'); const v2 = await gw.verify('manifest.draft'); const v3 = await gw.verify('deps.audit');
-  check('all three contract tests passed on Actions (-> tested)', v1.ok && v2.ok && v3.ok, JSON.stringify([v1.ok, v2.ok, v3.ok]));
+  check('all three contract tests passed on Actions and recorded evidence, and the levels stay the core\'s', v1.ok && v2.ok && v3.ok && [v1, v2, v3].every((v) => v.level === 'claimed'), JSON.stringify([v1.ok, v2.ok, v3.ok]));
+  gw.applyCoreLevels([{ key: 'repo.analyze', evidence_level: 'tested' }, { key: 'manifest.draft', evidence_level: 'tested' }, { key: 'deps.audit', evidence_level: 'tested' }]); // the core reporting tested is what makes them callable
+  check('the core reporting tested is what makes all three callable', ['repo.analyze', 'manifest.draft', 'deps.audit'].every((k) => gw.describe(k).level === 'tested'));
   fs.writeFileSync(chk, JSON.stringify(checks));
 }
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
@@ -37,7 +35,7 @@ check('plan executed: 3/3 steps succeeded on Actions', r.ok && r.executed === 3,
 check('s2 and s3 both consumed s1 pinned commit', r.ok && r.outputs.s2.commit_sha === r.outputs.s1.commit_sha && r.outputs.s3.commit_sha === r.outputs.s1.commit_sha);
 check('s3 produced a real dependency inventory of the target', r.ok && r.outputs.s3.total_dependencies > 0 && r.outputs.s3.code_executed === false);
 check('three distinct Actions run URLs in the trace', r.ok && new Set(r.trace.map((t) => t.run_url)).size === 3);
-check('all three capabilities now executed', ['repo.analyze', 'manifest.draft', 'deps.audit'].every((k) => gw.describe(k).level === 'executed'));
+check('all three are still at the core level after real runs (no local executed claim)', ['repo.analyze', 'manifest.draft', 'deps.audit'].every((k) => gw.describe(k).level === 'tested'));
 // goal planning on the REAL registry: give only the target capability and the user field; the planner derives the chain
 const ap = P.autoplan({ target: 'deps.audit', provided: { repo: TARGET } });
 check('autoplan keeps deps.audit single-step when repo is provided (no unneeded producer added)', ap.ok && ap.steps.length === 1 && ap.steps[0].capability === 'deps.audit', JSON.stringify(ap).slice(0, 300));

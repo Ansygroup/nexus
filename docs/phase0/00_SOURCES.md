@@ -56,6 +56,6 @@ Closed on 2026-11-30:
 
 - x402 HTTP transport (row 7): `specs/transports-v2/http.md` (https://raw.githubusercontent.com/x402-foundation/x402/main/specs/transports-v2/http.md, Apache-2.0), fetched by Ansy 2026-11-30 as data. It confirms `PAYMENT-REQUIRED` / `PAYMENT-SIGNATURE` / `PAYMENT-RESPONSE` (base64; the response header is sent on 200 and on 402), the status map, the CORS rules and the v1 names `X-PAYMENT` / `X-PAYMENT-RESPONSE`. Facts are in `third_party/x402_transports-v2_http.EXCERPT.md` (no verbatim quotes).
 
-Still open. Ansy can fetch these and paste them as data (the GitHub connector reads Ansygroup repos only):
+Still open (checked 2026-12-07: `docs/phase0/third_party/` still holds only the A2A proto and the two x402 documents, and nothing in it mentions any item below). Ansy can fetch these and paste them as data (the GitHub connector reads Ansygroup repos only):
 - **Others:** the official Agentverse docs, Agent.ai docs, the MCP governance page, the full W3C/GS1 workshop report (if one is published), and the OKX AI marketplace page and APP licence.
 - **Unverified claims:** the AP2 → FIDO Alliance move, the x402 Foundation / LF date, the OWASP 2026 edition, and every competitor number (all self-reported).

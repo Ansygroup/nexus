@@ -226,9 +226,11 @@ canonical payload, never by trusting the server's own answer.
 
 Still open, and not claimed as passing:
 
-- **K-4 no leak in the server log.** K-0 asserts the seed does not appear in `/v1/nexus/keys`, but
-  nothing yet greps the server log for it. The code never formats the seed into a line; a test that
-  greps `/tmp/nexus-core.log` after each phase is the missing half.
+- ~~**K-4 no leak in the server log.**~~ Built, checked against the code 2026-12-07:
+  `services/core/scripts/run_keychain_e2e.sh:212-233` greps the log all four starts wrote for every seed
+  (K-4.1, including the ES256 seed when the rotation produced one), and proves the grep can fail by planting
+  a seed in a copy of the same log and finding it. It is one pass over the whole log at the end, not a grep
+  after each phase; the assertion K-4 asked for is there.
 - **K-5 honest fallback, and a defect it exposes.** With no seed the core generates an ephemeral key and
   warns, as designed. But `receipt_chain_sync` still inserts that key's row, and an ephemeral key has no
   predecessor to be attested by, so one start without the seed writes an unattested row into an
