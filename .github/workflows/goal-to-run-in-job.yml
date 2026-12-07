@@ -58,13 +58,11 @@ jobs:
           python-version: '3.12'
       - name: approval log gate (exact commit; a log, not an authority)
         run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
-      - name: sandbox negative test first (the container runtime refuses to boot without a passing log)
+      - name: the sandbox negative test's image, ready for the build step to run it alongside
         run: |
           set -euo pipefail
           docker pull -q python:3.12-slim
-          IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
-          python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
-          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
+          echo "NEG_IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)" >> "$GITHUB_ENV"
       - name: pull the manifest's own image and approve that exact digest for this job
         # The approval unit is the digest on images.allowlist (ADR-025). This job appends it at run time and
         # never commits it: a digest belongs in the manifest and on the allowlist after a human has read it.
@@ -86,9 +84,20 @@ jobs:
           # hashes Cargo.lock and the rust environment, so the key follows what is actually built.
           shared-key: core-live-github
           cache-on-failure: false
-      - name: build the core with live GitHub
+      - name: build the core with live GitHub, and run the sandbox negative test alongside it
+        # Both are needed before the core boots and neither needs the other, so they run at the same time:
+        # the negative test (16 s of docker probes) used to sit in front of a 35 s build. Its verdict is
+        # still a hard gate - a failing or missing log stops the job here, before anything boots.
         working-directory: services/core
-        run: cargo build --locked --features live-github
+        run: |
+          set -euo pipefail
+          ( cd "$GITHUB_WORKSPACE" && python3 sandbox/tests/negative_test.py "$NEG_IMG" > /tmp/negative_test.out 2>&1; echo $? > /tmp/negative_test.rc ) &
+          NEG=$!
+          cargo build --locked --features live-github
+          wait "$NEG" || true
+          grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out || { tail -40 /tmp/negative_test.out; exit 1; }
+          [ "$(cat /tmp/negative_test.rc)" = "0" ] || { tail -40 /tmp/negative_test.out; exit 1; }
+          echo "negative test: $(grep -c '^PASS' /tmp/negative_test.out) probes passed, alongside the build"
       - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
         run: |
           node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ed25519');const fs=require('node:fs');fs.writeFileSync('/tmp/runner_pub.json',JSON.stringify([k.publicKey.export({format:'jwk'})]));fs.writeFileSync('/tmp/runner_priv.json',JSON.stringify(k.privateKey.export({format:'jwk'})));"
