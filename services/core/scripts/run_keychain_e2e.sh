@@ -125,6 +125,31 @@ restart 0 NEXUS_RECEIPT_KEY="$SEED3" || exit 2
 export KC_ROTATED_SEED_FILE="$ROT_OUT"
 phase 7 "the key the subcommand added is active, attested by its predecessor, and the chain still verifies"
 
+# K-7: the public agent card. The core serves it at the well-known path, and export-agent-card writes the same
+# signed document as a static file for a domain served by a static host. Both must verify with the public key only.
+echo "== K phase 8: the public agent card verifies with the published key only"
+CARD_FILE=/tmp/agent-card.$$.json; rm -f "$CARD_FILE"
+if NEXUS_RECEIPT_KEY="$SEED3" ./target/debug/nexus-core export-agent-card --out "$CARD_FILE" --public-url https://agent.operatorsignalai.com > /tmp/card-export.log 2>&1; then
+  echo "PASS [K-7.0] export-agent-card wrote the signed card"; sed 's/^/  /' /tmp/card-export.log
+else
+  echo "FAIL [K-7.0] export-agent-card failed"; cat /tmp/card-export.log; FAILS=$((FAILS + 1))
+fi
+if NEXUS_RECEIPT_KEY="$SEED3" ./target/debug/nexus-core export-agent-card --out "$CARD_FILE" > /tmp/card-export2.log 2>&1; then
+  echo "FAIL [K-7.6] a second export overwrote the card file"; cat /tmp/card-export2.log; FAILS=$((FAILS + 1))
+else
+  if grep -qF "already exists" /tmp/card-export2.log; then
+    echo "PASS [K-7.6] a second export refuses to overwrite the card file"
+  else
+    echo "FAIL [K-7.6] refused without the overwrite message"; cat /tmp/card-export2.log; FAILS=$((FAILS + 1))
+  fi
+fi
+export KC_CARD_FILE="$CARD_FILE"
+if node sim/verify_agent_card.mjs; then
+  echo "PASS [K-7.x] the served card and the exported file verify, and edited cards do not"
+else
+  echo "FAIL [K-7.x] agent card verification failed"; FAILS=$((FAILS + 1))
+fi
+
 # K-4: neither seed may appear anywhere in the server log the four starts wrote.
 echo "== K phase 6: the seeds never reach the server log"
 if grep -qF -e "$SEED1" -e "$SEED2" -e "$SEED3" "$NEXUS_SERVER_LOG"; then
