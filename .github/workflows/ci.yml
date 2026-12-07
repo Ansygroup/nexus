@@ -110,6 +110,10 @@ jobs:
           # refusal leaves nothing stored.
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== A2A agent card import/export through the DB"; node sim/a2a_card_e2e.mjs 2>&1 | tee /tmp/a2a_card.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # T-X402-SIM-1: the escrow flow NEXUS already runs, proven in x402 terms against the real worker. The
+          # settlement worker is off for this server so only the explicit runs below move a task.
+          start 1 NEXUS_RL_WRITES=100000 NEXUS_SETTLE_INTERVAL_MS=0 || exit 1
+          echo "== x402 escrow mapping (reserve -> deliver -> final settle, settlement_pending)"; node sim/x402_escrow_e2e.mjs 2>&1 | tee /tmp/x402_escrow.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== job surface E2E (one job in, one finished result out)"; node sim/jobs_http_e2e.mjs 2>&1 | tee /tmp/jobs_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== goal router unit tests"; node --test ../gateway/tests/goal_router_test.mjs ../gateway/tests/input_fetch_test.mjs 2>&1 | tee /tmp/goal_router.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== goal routing E2E (a task in, the capability picked, a result out)"; node sim/goal_route_e2e.mjs 2>&1 | tee /tmp/goal_route.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
@@ -172,6 +176,7 @@ jobs:
             /tmp/x402_sim.log
             /tmp/x402_sim_v1.log
             /tmp/a2a_card.log
+            /tmp/x402_escrow.log
             /tmp/jobs_e2e.log
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log
