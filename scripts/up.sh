@@ -42,6 +42,14 @@ if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "authorization: Bearer $NEXUS_
 fi
 mint() { curl -sf -X POST -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" -H 'content-type: application/json' -d "$1" \
   http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
+if ! grep -q '^NEXUS_JOBS_ORG_TOKEN=' "$ENVF"; then
+  # One org for the local job surface, minted once: scripts/goal.sh registers its demo capability in this org.
+  ORG=$(curl -sf -X POST -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" -H 'content-type: application/json' \
+    -H 'idempotency-key: local-org-bootstrap-0001' -d '{"name":"local"}' http://127.0.0.1:18080/v1/sandbox/orgs \
+    | python3 -c 'import json,sys;print(json.load(sys.stdin).get("dev_token",""))')
+  case "$ORG" in ""|None) echo "could not create the local org for the job surface"; exit 1;; esac
+  echo "NEXUS_JOBS_ORG_TOKEN=$ORG" >> "$ENVF"
+fi
 if ! grep -q '^NEXUS_DASHBOARD_TOKEN=' "$ENVF"; then
   echo "NEXUS_DASHBOARD_TOKEN=$(mint '{"name":"dashboard-read","scopes":["read"],"expires_in_days":90}')" >> "$ENVF"
   echo "NEXUS_CORE_TOKEN=$(mint '{"name":"jobs-surface","scopes":["registry:write","read","capabilities:write"],"expires_in_days":90}')" >> "$ENVF"
@@ -53,4 +61,5 @@ curl -sf http://127.0.0.1:18080/v1/health >/dev/null
 echo "NEXUS is up."
 echo "  core API:  http://127.0.0.1:18080/v1/health"
 echo "  dashboard: http://127.0.0.1:3900  (user ops, password in $ENVF as DASH_PASSWORD)"
-echo "  next:      scripts/first-task.sh"
+echo "  next:      scripts/first-task.sh   (a full sandbox task through the SDK)"
+echo "             scripts/goal.sh \"count the words in this sentence\"   (a goal in words -> a result)"

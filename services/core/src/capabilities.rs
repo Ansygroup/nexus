@@ -232,6 +232,9 @@ fn cap_json(r: &sqlx::postgres::PgRow, reg: &crate::runtime::Registry) -> Value 
         "execution_policy": r.get::<Value,_>("execution_policy"), "visibility": r.get::<String,_>("visibility"), "status": r.get::<String,_>("status"),
         // ADR-020: only `executed` (ran in an isolated runtime, with stored evidence) is shown as runnable.
         "evidence_level": level, "runnable": level == "executed",
+        // A separate flag, never a replacement: `runnable` keeps meaning "executed evidence", this one only says
+        // the handler ran here. No gate reads it as `executed`.
+        "locally_proved": level == "locally_proved",
         "dispatchable": dispatchable, "dispatch_note": dispatch_note,
     })
 }
@@ -728,5 +731,77 @@ pub async fn sweep_workspaces(st: S, _m: Method, _uri: Uri, h: HeaderMap, body: 
         "ttl_days": ttl,
         "removed": removed.iter().map(|(p, o, s)| json!({"project_id": p, "org_id": o, "bytes": s})).collect::<Vec<_>>(),
         "bytes_freed": freed,
+    })))
+}
+
+/// `locally_proved` (owner decision 2026-12-07): the capability's own built-in handler runs HERE, through the
+/// core's mock runtime, and the core stores what it saw. It is not `executed` and never becomes it: `executed`
+/// keeps meaning "ran in an isolated runtime, with evidence a trusted runner signed", and every gate that asks
+/// for `executed` keeps asking for it. This level only lets the local job surface answer a goal on this machine.
+pub async fn local_proof(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let b = jbody(&body).unwrap_or_else(|_| json!({}));
+    let cap = visible_cap(&st, id, org).await?;
+    if cap.get::<String, _>("status") != "active" { return Err(ApiError::conflict("CAPABILITY_RETIRED", "capability is retired")); }
+    let entry: Value = cap.get("entrypoint");
+    if entry["kind"] != "mock" {
+        return Err(ApiError::unprocessable("NOT_A_LOCAL_HANDLER",
+            "locally_proved covers a built-in mock handler only: nothing third-party runs on this machine"));
+    }
+    let handler = entry["handler"].as_str().unwrap_or("").to_string();
+    if !crate::manifest::MOCK_HANDLERS.contains(&handler.as_str()) {
+        return Err(ApiError::unprocessable("NOT_A_LOCAL_HANDLER", format!("unknown mock handler `{}`", handler)));
+    }
+    let script_path = b.get("script_path").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if !script_path.starts_with("scripts/") || script_path.contains("..") {
+        return Err(ApiError::unprocessable("SCRIPT_PATH_REQUIRED",
+            "script_path must name the script that asked for the proof, under scripts/"));
+    }
+    let input = b.get("input").cloned().unwrap_or_else(|| json!({}));
+    let errs = crate::manifest::validate_value(&cap.get::<Value, _>("input_schema"), &input);
+    if !errs.is_empty() { return Err(ApiError::unprocessable("INPUT_SCHEMA_MISMATCH", errs.join("; "))); }
+
+    // Run it now, through the same registry the job surface uses: the proof is what this core saw, not a claim.
+    use crate::runtime::RuntimeAdapter as _;
+    let mock = crate::runtime::MockRuntime::default();
+    let eid = Uuid::new_v4();
+    let spec = crate::runtime::JobSpec {
+        execution_id: eid, capability_key: cap.get("key"), entrypoint: entry.clone(), input: input.clone(),
+        output_schema: cap.get("output_schema"), timeout_seconds: 60, org_id: Some(org), project_id: None,
+    };
+    let receipt = mock.submit(spec).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
+    let res = schema_checked(&cap.get::<Value, _>("output_schema"),
+        mock.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?);
+    if res.status != crate::runtime::RunStatus::Succeeded {
+        return Err(ApiError::unprocessable("LOCAL_PROOF_FAILED", format!(
+            "the handler did not succeed on this machine: {}", res.error.map(|e| e.to_string()).unwrap_or_default())));
+    }
+    let output = res.output.clone().unwrap_or(Value::Null);
+    let artifact = crate::canon::sha256_hex(&serde_json::to_vec(&output).unwrap_or_default());
+    let details = json!({
+        "script_path": script_path, "core_version": env!("CARGO_PKG_VERSION"),
+        "proved_at": chrono::Utc::now().to_rfc3339(), "handler": handler,
+        "input": input, "output": output, "output_sha256": artifact, "runtime": "mock",
+        "note": "proved on this machine, not executed in an isolated runtime",
+    });
+    let (atype, aid) = caller_actor(&caller);
+    let mut tx = st.pool.begin().await?;
+    sqlx::query("INSERT INTO executions(id, org_id, capability_id, adapter, provider_execution_id, idempotency_key, request_hash, input, timeout_seconds, status, result, estimated_cost_micro, routing) VALUES ($1,$2,$3,'mock',$4,$5,$6,$7,60,'succeeded',$8,0,$9)")
+        .bind(eid).bind(org).bind(id).bind(&receipt.provider_execution_id)
+        .bind(format!("local-proof:{}", eid)).bind(&artifact).bind(&input).bind(&output)
+        .bind(json!({"local_proof": true, "runtime": "mock"})).execute(&mut *tx).await?;
+    sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by) VALUES ($1,$2,'locally_proved','local_proof',$3,$4,$5,$6)")
+        .bind(id).bind(org).bind(eid).bind(&artifact).bind(&details).bind("local-run").execute(&mut *tx).await?;
+    sqlx::query("UPDATE capabilities SET evidence_level='locally_proved' WHERE id=$1 AND evidence_rank(evidence_level) < evidence_rank('locally_proved')")
+        .bind(id).execute(&mut *tx).await?;
+    db::audit(&mut tx, Some(org), atype, &aid, "capability.locally_proved", &id.to_string(), details.clone()).await?;
+    outbox(&mut tx, Some(org), "capability", &id.to_string(), "capability.locally_proved", json!({"level": "locally_proved"})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::CREATED, json!({
+        "capability_id": id, "level": "locally_proved", "execution_id": eid, "details": details,
+        "note": "proved on this machine; this is not `executed` evidence and no gate treats it as such",
     })))
 }

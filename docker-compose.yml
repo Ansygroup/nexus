@@ -63,6 +63,9 @@ services:
       NEXUS_CORE_TOKEN: ${NEXUS_CORE_TOKEN:-}
       # One tenant per surface process for now; per-customer keys arrive with the paid-service work.
       NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:-}
+      # One tenant for the local stack, minted once by up.sh, so scripts/goal.sh can register the demo
+      # capability in the same org the surface routes in.
+      NEXUS_JOBS_ORG_TOKEN: ${NEXUS_JOBS_ORG_TOKEN:-}
       NEXUS_JOBS_HOST: "0.0.0.0"
       NEXUS_JOBS_PORT: "18090"
     ports:

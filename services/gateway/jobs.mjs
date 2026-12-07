@@ -201,6 +201,7 @@ export class JobService {
         matched_terms: routed.chosen.matched_terms,
         evidence_level: routed.chosen.evidence_level,
         runnable: routed.chosen.runnable,
+        locally_proved: routed.chosen.locally_proved === true,
         warning: routed.warning ?? null,
         candidates: routed.candidates,
       },

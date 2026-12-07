@@ -50,6 +50,8 @@ const asCandidate = (cap, scored) => ({
   score: Number(scored.score.toFixed(4)),
   matched_terms: scored.matched_terms,
   runnable: cap.runnable === true,
+  // A separate flag: `runnable` stays "executed evidence". This one only says the handler ran on this machine.
+  locally_proved: cap.locally_proved === true,
   evidence_level: cap.evidence_level ?? cap.trust_level ?? null,
 });
 
@@ -93,6 +95,8 @@ export function routeGoal(goal, capabilities) {
   // runs on the mock runtime must not be presented as evidence-backed, so the choice carries the warning.
   const warning = top.runnable
     ? null
-    : `${top.key} is at evidence level "${top.evidence_level}", not "executed": its result is not evidence-backed`;
+    : top.locally_proved
+      ? `${top.key} is at evidence level "locally_proved": proved on this machine, not by CI. Its result is not evidence-backed.`
+      : `${top.key} is at evidence level "${top.evidence_level}", not "executed": its result is not evidence-backed`;
   return { ok: true, chosen: top, candidates: named, warning };
 }
