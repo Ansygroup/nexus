@@ -436,7 +436,7 @@ jobs:
           echo "== telegram: the token is in .nexus.env and nowhere else that was written"
           if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
           if docker compose exec -T db pg_dump -U nexus nexus | grep -q "$TGTOKEN"; then echo "FAIL: token stored in the database"; exit 1; fi
-          if grep -l "$TGTOKEN" /tmp/t*.log /tmp/w*.log /tmp/d*.log 2>/dev/null | grep .; then echo "FAIL: token in a script log above"; exit 1; fi
+          if grep -l "$TGTOKEN" /tmp/t0.log /tmp/t1.log /tmp/t2.log /tmp/t3.log /tmp/w1.log /tmp/d1.log /tmp/d2.log /tmp/r1.log /tmp/r2.log 2>/dev/null | grep .; then echo "FAIL: token in a script log above"; exit 1; fi
           echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
           echo "== digest schedule: install twice gives one entry, other cron lines stay, uninstall removes only ours"
           sudo apt-get install -y -qq cron >/dev/null 2>&1
