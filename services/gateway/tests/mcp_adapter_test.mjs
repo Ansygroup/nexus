@@ -19,10 +19,12 @@ const keys = ad.register(gw, { 'mcp.ref.echo': [{ input: { text: 'hello' } }], '
 t('registered as claimed', keys.length === 3 && keys.every((k) => gw.describe(k).level === 'claimed'));
 t('invoke refused while claimed', (await gw.invoke('mcp.ref.echo', { text: 'hi' })).error?.code === 'not_verified');
 const v1 = await gw.verify('mcp.ref.echo'); const v2 = await gw.verify('mcp.ref.add');
-t('contract tests ran REAL tools/call over stdio -> tested', v1.ok && v2.ok && v1.level === 'tested' && v2.level === 'tested', JSON.stringify([v1, v2]).slice(0, 300));
+t('contract tests ran REAL tools/call over stdio, and the level stays the core\'s', v1.ok && v2.ok && v1.level === 'claimed' && v2.level === 'claimed' && gw.describe('mcp.ref.echo').evidence.some((e) => e.type === 'contract_test'), JSON.stringify([v1, v2]).slice(0, 300));
+gw.applyCoreLevels([{ key: 'mcp.ref.echo', evidence_level: 'tested' }, { key: 'mcp.ref.add', evidence_level: 'tested' }]);
+t('the core reporting tested is what makes them callable', gw.describe('mcp.ref.echo').level === 'tested' && gw.describe('mcp.ref.add').level === 'tested');
 const callsBefore = ad.client.calls;
 const r = await gw.invoke('mcp.ref.echo', { text: 'hello world' });
-t('real invoke: echo output, executed level, stdio run ref', r.ok && r.output.echo === 'hello world' && r.output.length === 11 && gw.describe('mcp.ref.echo').level === 'executed' && (r.execution.run_url || '').startsWith('mcp+stdio://ref/echo'), JSON.stringify(r).slice(0, 300));
+t('real invoke: echo output, level still the core\'s, stdio run ref', r.ok && r.output.echo === 'hello world' && r.output.length === 11 && gw.describe('mcp.ref.echo').level === 'tested' && (r.execution.run_url || '').startsWith('mcp+stdio://ref/echo'), JSON.stringify(r).slice(0, 300));
 const r2 = await gw.invoke('mcp.ref.add', { a: 40, b: 2 });
 t('structuredContent output works (sum=42)', r2.ok && r2.output.sum === 42, JSON.stringify(r2).slice(0, 200));
 const bad = await gw.invoke('mcp.ref.echo', { text: 5 });

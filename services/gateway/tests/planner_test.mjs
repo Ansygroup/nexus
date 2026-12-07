@@ -12,6 +12,7 @@ const rt = { async execute({ capability, commitSha, input }) { log.push(capabili
 const gw = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pl-')), runtime: rt });
 gw.register({ manifest: man, repo: 'o/r', commitSha: SHA, examples: { 'a.fetch': [{ input: { q: 'x' } }], 'b.count': [{ input: { text: 'xy' } }], 'd.typed': [{ input: { code: 'a'.repeat(40) } }], 'e.numb': [{ input: {} }], 'f.hasher': [{ input: { digest: 'a'.repeat(64) } }], 'g.hash': [{ input: {} }] } });
 await gw.verify('a.fetch'); await gw.verify('b.count'); await gw.verify('d.typed'); await gw.verify('e.numb'); await gw.verify('f.hasher'); await gw.verify('g.hash'); // c.lowtrust stays claimed
+gw.applyCoreLevels(['a.fetch', 'b.count', 'd.typed', 'e.numb', 'f.hasher', 'g.hash'].map((key) => ({ key, evidence_level: 'tested' }))); // the core is what makes them callable
 const P = new Planner(gw); const chain = [{ id: 's1', capability: 'a.fetch', input: { q: 'world' } }, { id: 's2', capability: 'b.count', input: { text: { $ref: 's1.text' } } }];
 log.length = 0; const r = await P.run(chain);
 t('chain runs in order, ref wired (hello world = 11)', r.ok && r.outputs.s2.n === 11 && log.join() === 'a.fetch,b.count');
@@ -48,7 +49,7 @@ t('autoplan refuses a same-named field of the wrong type (d.typed.code string vs
 const aph = P.autoplan({ target: 'f.hasher', provided: {} });
 t('autoplan wires a uniquely shape-compatible field (f.hasher.digest <- g.hash.hex)', aph.ok && aph.steps.length === 2 && aph.steps[0].capability === 'g.hash' && aph.steps[1].input.digest.$ref === 's1.hex');
 gw.register({ manifest: { capabilities: [cap('h.hash2', {}, { hex2: { type: 'string', minLength: 64, maxLength: 64 } })] }, repo: 'o/r', commitSha: SHA, examples: { 'h.hash2': [{ input: {} }] } });
-await gw.verify('h.hash2');
+await gw.verify('h.hash2'); gw.applyCoreLevels([{ key: 'h.hash2', evidence_level: 'tested' }]);
 const amb = P.autoplan({ target: 'f.hasher', provided: {} });
 t('autoplan refuses an ambiguous shape match instead of guessing', !amb.ok && /refusing to guess/.test(amb.errors[0]));
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
