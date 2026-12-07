@@ -205,6 +205,11 @@ pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes
         return Err(ApiError::forbidden("EVIDENCE_IMPORT_REQUIRED", "`executed` evidence is only accepted through the signed import endpoint (/evidence/import); unsigned records can never raise a capability to executed"));
     }
     let kind = s(&b, "kind")?;
+    // Refused here as well as by the table CHECK, and before the public fetch: a mismatched pair is not worth a
+    // network round trip, and the answer stays the same 409 the database would produce.
+    if !matches!((level.as_str(), kind.as_str()), ("detected", "static_analysis") | ("tested", "test_run")) {
+        return Err(ApiError::conflict("EVIDENCE_REJECTED", format!("evidence kind `{}` does not match level `{}`: detected needs static_analysis, tested needs test_run", kind, level)));
+    }
     let art = s(&b, "artifact_sha256")?;
     // Fetched before the transaction opens: a slow public URL must not hold a database connection. The
     // outcome is stored with the row, so the check runs once and the record carries its result.
