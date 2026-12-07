@@ -33,7 +33,7 @@ const stripRefs = (v) => isRef(v) ? undefined : Array.isArray(v) ? v.map(stripRe
 
 export class Planner {
   constructor(gw, { minLevel = 'tested' } = {}) { this.gw = gw; this.minLevel = minLevel; }
-  plan(steps) {
+  async plan(steps) {
     const errors = []; const ids = new Set(); const byId = {};
     if (!Array.isArray(steps) || !steps.length) return { ok: false, errors: ['plan needs at least one step'] };
     if (steps.length > MAX_STEPS) return { ok: false, errors: [`plan has ${steps.length} steps; max ${MAX_STEPS}`] };
@@ -41,7 +41,8 @@ export class Planner {
     const deps = {};
     for (const s of steps) {
       let c; try { c = this.gw.describe(s.capability); } catch { errors.push(`${s.id}: unknown capability ${s.capability}`); continue; }
-      if (LEVELS.indexOf(c.level) < LEVELS.indexOf(this.minLevel)) errors.push(`${s.id}: ${s.capability} is ${c.level}; needs ${this.minLevel}+`);
+      const lvl = await this.gw.levelOf(c); // the core's answer, not the gateway's copy of it
+      if (LEVELS.indexOf(lvl) < LEVELS.indexOf(this.minLevel)) errors.push(`${s.id}: ${s.capability} is ${lvl}; needs ${this.minLevel}+`);
       deps[s.id] = new Set();
       for (const [at, ref] of refs(s.input ?? {})) {
         const [sid, ...path] = ref.split('.');
@@ -59,7 +60,7 @@ export class Planner {
     return errors.length ? { ok: false, errors } : { ok: true, layers, steps, deps: Object.fromEntries(Object.entries(deps).map(([k, v]) => [k, [...v]])) };
   }
   async run(steps) {
-    const p = this.plan(steps); if (!p.ok) return { ok: false, phase: 'plan', errors: p.errors, executed: 0 };
+    const p = await this.plan(steps); if (!p.ok) return { ok: false, phase: 'plan', errors: p.errors, executed: 0 };
     const byId = Object.fromEntries(steps.map((s) => [s.id, s])); const out = {}; const trace = []; let failed = null;
     for (const layer of p.layers) {
       for (let i = 0; i < layer.length; i += MAX_PARALLEL) {
@@ -79,7 +80,7 @@ export class Planner {
   }
   // Goal planning (deterministic, no LLM): to call `target`, every required input field must come from `provided` or from the output of a
   // verified (>= minLevel) capability that has a field with the same name (or an alias). Producers are chosen by key order; chains up to depth 3.
-  autoplan({ target, provided = {} }) {
+  async autoplan({ target, provided = {} }) { // async because it validates through plan(), which reads live levels
     const steps = []; const used = new Set(); let ctr = 0;
     const build = (key, depth) => {
       if (depth > 3) return { error: `dependency chain deeper than 3 at ${key}` };
@@ -114,6 +115,6 @@ export class Planner {
     const map = {}; steps.forEach((st, i) => { map[st.id] = `s${i + 1}`; });
     const fix = (v) => (v && typeof v === 'object' ? (v.$ref ? { $ref: v.$ref.replace(/^[^.]+/, (m) => map[m] || m) } : Array.isArray(v) ? v.map(fix) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)]))) : v);
     const out = steps.map((st) => ({ id: map[st.id], capability: st.capability, input: fix(st.input) }));
-    const v = this.plan(out); return v.ok ? { ok: true, steps: out } : { ok: false, errors: v.errors };
+    const v = await this.plan(out); return v.ok ? { ok: true, steps: out } : { ok: false, errors: v.errors };
   }
 }
