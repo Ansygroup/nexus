@@ -292,6 +292,9 @@ jobs:
           echo "== jsonschema parity (node validator vs python verdicts)"; node services/gateway/tests/jsonschema_parity.mjs || FAILS=$((FAILS+1))
           echo "== planner tests"; node services/gateway/tests/planner_test.mjs || FAILS=$((FAILS+1))
           echo "== MCP adapter tests (real stdio JSON-RPC vs our reference server)"; node services/gateway/tests/mcp_adapter_test.mjs || FAILS=$((FAILS+1))
+          # The other direction: NEXUS as an MCP server. mcp.mjs is a real child process spoken to over stdio
+          # pipes; the capability it discovers was contract-tested through a real HTTP fixture. Offline, no token.
+          echo "== MCP server tests (NEXUS as an MCP server, real stdio JSON-RPC)"; node services/gateway/tests/mcp_server_test.mjs || FAILS=$((FAILS+1))
           echo "== OpenAPI adapter tests (real HTTP vs our fixture service)"; node services/gateway/tests/openapi_adapter_test.mjs || FAILS=$((FAILS+1))
           echo "== runner signing tests (Ed25519 + ES256 JWS wire form)"; node services/gateway/tests/runner_sign_test.mjs || FAILS=$((FAILS+1))
           echo "== validator fuzz (44k seeded cases + deep-nesting guard)"; node services/gateway/tests/validate_fuzz_test.mjs || FAILS=$((FAILS+1))

@@ -7,7 +7,7 @@ reached it before the maintained list, so it read as the current state. It is no
 - Real domain proof (well-known file / signed Agent Card over HTTPS)
 - ES256 keys; key add/rotate
 - ~~A2A Agent Card import/export through the DB (T-A2A-1 DB path)~~ done 2026-12-07: `services/core/sim/a2a_card_e2e.mjs` 14/14 against the live core (import as a draft, lossless export, cross-org round trip, every refusal stores nothing). Cards from real A2A SDKs are still unbuilt.
-- MCP adapter
+- ~~MCP adapter~~ built before this list was written, so the line was stale: `services/gateway/mcp_adapter.mjs` + `mcp_client.mjs` (external MCP server -> capabilities, real stdio JSON-RPC), 13/13 in CI; and the other direction, `services/gateway/mcp.mjs` (NEXUS as an MCP server: find/describe/invoke/run_plan), 11/11 in CI (`services/gateway/tests/mcp_server_test.mjs`). Still open: `mcp.mjs` dispatches every capability through the Actions runtime, so a capability whose own runtime is http or mcp_stdio cannot be invoked from that entry.
 - ~~x402 simulation headers (T-X402-SIM-2)~~ done 2026-12-07: `services/core/sim/x402_sim_e2e.mjs` 18/18, twice in CI (v1 flag off and on). T-X402-SIM-1 (the escrow mapping) is done too: `services/core/sim/x402_escrow_e2e.mjs` 8/8.
 - Human-approval 202 path and `/approvals` (M3)
 - Full disputes (M3; simulated hooks exist since M2)

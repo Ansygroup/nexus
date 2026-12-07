@@ -15,11 +15,13 @@ Status codes: IV = IMPLEMENTED_AND_VERIFIED (test ran, result recorded), IU = IM
 | Secure sandbox (5.7) | PI, SB | sandbox/runner.py | docker run policy builder, dry-run, 3 gates, empty image allowlist | policy_test 26/26 (local); negative_test not run (no Docker host) | not production isolation; OWNER_APPROVED gate checks file existence only |
 | Registry engine (5.8) | PI | src/capabilities.rs, github_registry.rs, discovery/search route | projects, versions, capabilities, evidence levels, list/get | registry E2E 31/31 | no semantic search, no publish/unpublish/deprecate API |
 | Orchestration (5.9) | PI | src/tasks.rs (task quote/accept/deliver/verify) | task protocol exists | E2E | no planner, no multi-capability workflow, no fallback chain |
-| MCP/A2A interop (5.10) | MI | | | | no MCP endpoint, no A2A card export |
+| MCP/A2A interop (5.10) | IV | services/gateway/mcp_adapter.mjs, mcp_client.mjs, mcp.mjs; services/core/src/a2a.rs | MCP client adapter (an external MCP server's tools become capabilities), MCP server entry (find/describe/invoke/run_plan), A2A card import/export through the DB | mcp_adapter_test.mjs 13/13 and mcp_server_test.mjs 11/11 in CI; a2a_card_e2e.mjs 14/14 against the live core | no card produced by the real A2A SDKs; mcp.mjs dispatches every capability through the Actions runtime (RouterRuntime exists and is unused), so an http/mcp_stdio capability cannot be invoked from that entry |
 | Trust engine (5.11) | PI | capability_evidence, set_level route | levels claimed/detected/tested/executed, sandbox-only level setter | negative controls | level 'tested'/'executed' can only be set through sandbox endpoints; no re-verification on SHA change |
 | Observability (5.12) | PI | audit_logs hash chain | audit chain verified in E2E | T-AUD-1 | no metrics, tracing |
 | Async jobs / scale (9) | PI | analysis_jobs, outbox_events | tables + worker | | no queue, no backpressure measurements |
 | CI/CD (13) | PI | .github/workflows/ci.yml | core job + analyzer job | green on 61d5634 | no lint/format, no dependency or secret scanning, no migration check job, remaining suites (E2E-1 x100, HTTP workers, negative controls) not in CI |
 | Docs (16) | PI | docs/phase0, docs/phase1 | design docs | | most deliverable docs in section 16 do not exist yet |
 
-Counts: components assessed 17; IV 3, IU 1, PI 11, DO 1, MI 2 (SB overlaps the sandbox row).
+Counts as assessed on 2026-12-01: components assessed 17; IV 3, IU 1, PI 11, DO 1, MI 2 (SB overlaps the sandbox row).
+
+Corrected 2026-12-07: the MCP/A2A row above said both were missing, and both were already built when this matrix was written (the MCP adapter and its 13/13 test predate it, and the A2A card path landed in #186). With that row moved from MI to IV the counts are IV 4, IU 1, PI 11, DO 1, MI 1. Every other row still carries its 2026-12-01 assessment and has not been re-checked since.
