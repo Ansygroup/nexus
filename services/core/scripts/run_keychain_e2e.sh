@@ -98,6 +98,29 @@ if [ "$H1" = "$H2" ]; then
 else
   echo "FAIL [K-6.5] the refused run changed the seed file"; FAILS=$((FAILS + 1))
 fi
+# The refusals are part of the contract, so each one is exercised here, not only described.
+NO_SEED_OUT=/tmp/keychain-noseed.$$.seed; rm -f "$NO_SEED_OUT"
+if env -u NEXUS_RECEIPT_KEY NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --out "$NO_SEED_OUT" > /tmp/keychain-noseed.log 2>&1; then
+  echo "FAIL [K-6.9] rotation ran with no NEXUS_RECEIPT_KEY"; FAILS=$((FAILS + 1))
+else
+  if grep -qF "was never added to the chain" /tmp/keychain-noseed.log && [ ! -f "$NO_SEED_OUT" ]; then
+    echo "PASS [K-6.9] with no seed it refuses, says why, and writes no file"; sed 's/^/  /' /tmp/keychain-noseed.log
+  else
+    echo "FAIL [K-6.9] refused but the message or the missing file is wrong"; cat /tmp/keychain-noseed.log; FAILS=$((FAILS + 1))
+  fi
+fi
+STRANGER_SEED=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')
+STRANGER_OUT=/tmp/keychain-stranger.$$.seed; rm -f "$STRANGER_OUT"
+if NEXUS_RECEIPT_KEY="$STRANGER_SEED" NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --out "$STRANGER_OUT" > /tmp/keychain-stranger.log 2>&1; then
+  echo "FAIL [K-6.10] rotation ran for a key the chain has never seen"; FAILS=$((FAILS + 1))
+else
+  if grep -qF "is not in the published chain" /tmp/keychain-stranger.log && [ ! -f "$STRANGER_OUT" ]; then
+    echo "PASS [K-6.10] a key the chain has never seen is refused, with no file written"; sed 's/^/  /' /tmp/keychain-stranger.log
+  else
+    echo "FAIL [K-6.10] refused but the message or the missing file is wrong"; cat /tmp/keychain-stranger.log; FAILS=$((FAILS + 1))
+  fi
+fi
+
 restart 0 NEXUS_RECEIPT_KEY="$SEED3" || exit 2
 export KC_ROTATED_SEED_FILE="$ROT_OUT"
 phase 7 "the key the subcommand added is active, attested by its predecessor, and the chain still verifies"
