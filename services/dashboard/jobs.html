@@ -47,6 +47,11 @@
   .running, .queued { color: var(--run); border-color: var(--run); background: #58a6ff1a; }
   .failed, .cancelled { color: var(--bad); border-color: var(--bad); background: #f851491a; }
   .meta { color: var(--dim); font-size: 12.5px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 14px; }
+  .rt { font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+  /* A job whose evidence came from the mock runtime proves the path (goal -> route -> handler -> stored proof),
+     not a capability doing real work. That has to be readable at a glance, so it gets its own colour and
+     words, never dim grey text. */
+  .rt.mock { color: #d29922; border-color: #d29922; background: #d299221a; font-weight: 600; }
   .goal { margin-top: 8px; }
   .summary { margin-top: 6px; color: var(--ink); font-size: 13px; }
   .local-proof { margin-top: 8px; padding: 8px 10px; border-left: 3px solid #a371f7; background: #1f1730;
@@ -132,7 +137,8 @@ function render(jobs) {
       <div class="top">
         <span class="key">${esc(j.capability?.key)}</span>
         <span class="st ${esc(j.status)}">${esc(j.status)}</span>
-        <span class="meta" style="margin:0">${esc(j.runtime || 'runtime —')}</span>
+        <span class="rt ${j.runtime === 'mock' ? 'mock' : ''}">${j.runtime === 'mock'
+          ? 'mock runtime · proves the path, not a capability' : esc(j.runtime || 'runtime —')}</span>
       </div>
       ${j.goal ? `<div class="goal">${esc(j.goal)}</div>` : ''}
       ${j.routing && j.routing.locally_proved ? '<div class="local-proof">مُثبت على الجهاز — مش من الـCI · proved on this machine, not by CI</div>' : ''}

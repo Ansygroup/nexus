@@ -149,6 +149,7 @@ jobs:
           # re-run: both URLs fetched anonymously, the artifact hashed. The suite runs a local HTTP server, so the
           # four refusals and the one acceptance are proven offline.
           echo "== tested evidence needs public, re-runnable proof (local server)"; node sim/tested_evidence_public.mjs 2>&1 | tee /tmp/tested_public.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          echo "== the constraint rewrite kept 0019's guard (0021 must not drop what it does not own)"; node sim/migration_constraint_guard.mjs 2>&1 | tee /tmp/migration_guard.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== approvals (M3 human-approval 202 path)"; node sim/approvals_e2e.mjs 2>&1 | tee /tmp/approvals.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== reputation detail (M3)"; node sim/reputation_e2e.mjs 2>&1 | tee /tmp/reputation.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Live tier of the lifecycle E2E against the running core (real server + Postgres; mock runtime stand-in,
