@@ -87,7 +87,9 @@ async function sandboxTask() {
   // A task needs an active budget policy before it can be opened (POLICY_DENIED otherwise).
   const pol = await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(5_000_000), daily_max: money(50_000_000), monthly_max: money(100_000_000) });
   if (pol.status !== 201) throw new Error('policy ' + pol.text);
-  const a = new SandboxAgent(nx, 'kc-requester', 'Keychain Requester');
+  // The handle is unique per call: phases 1 and 9 both create a task against the same database, and a fixed
+  // handle makes the second registration a 409 HANDLE_TAKEN.
+  const a = new SandboxAgent(nx, 'kc-requester-' + crypto.randomUUID().slice(0, 8), 'Keychain Requester');
   await a.register(o.id, o.token);
   const v = await a.verifyEndpoint(); // an unverified agent cannot open a task (AGENT_NOT_ACTIVE)
   if (v.status !== 200) throw new Error('verify ' + v.text);
