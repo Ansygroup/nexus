@@ -19,7 +19,7 @@ if (STAGE !== 'invoke') {
   gw.register({ manifest: man('deps-audit'), repo: 'Ansygroup/nexus', commitSha: PIN, examples: { 'deps.audit': [{ input: { repo: 'BurntSushi/ripgrep', ref: RIP } }] } });
   const P = new Planner(gw);
   const steps = [{ id: 's1', capability: 'repo.analyze', input: { repo: TARGET } }, { id: 's2', capability: 'manifest.draft', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }, { id: 's3', capability: 'deps.audit', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }];
-  const early = P.plan(steps); check('3-step plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 3);
+  const early = await P.plan(steps); check('3-step plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 3);
   const v1 = await gw.verify('repo.analyze'); const v2 = await gw.verify('manifest.draft'); const v3 = await gw.verify('deps.audit');
   check('all three contract tests passed on Actions and recorded evidence, and the levels stay the core\'s', v1.ok && v2.ok && v3.ok && [v1, v2, v3].every((v) => v.level === 'claimed'), JSON.stringify([v1.ok, v2.ok, v3.ok]));
   gw.applyCoreLevels([{ key: 'repo.analyze', evidence_level: 'tested' }, { key: 'manifest.draft', evidence_level: 'tested' }, { key: 'deps.audit', evidence_level: 'tested' }]); // the core reporting tested is what makes them callable
@@ -29,7 +29,7 @@ if (STAGE !== 'invoke') {
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
 const P = new Planner(gw);
 const steps = [{ id: 's1', capability: 'repo.analyze', input: { repo: TARGET } }, { id: 's2', capability: 'manifest.draft', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }, { id: 's3', capability: 'deps.audit', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }];
-const pl = P.plan(steps); check('3-step plan validates into 2 layers (s2+s3 parallel)', pl.ok && pl.layers.length === 2 && pl.layers[1].length === 2);
+const pl = await P.plan(steps); check('3-step plan validates into 2 layers (s2+s3 parallel)', pl.ok && pl.layers.length === 2 && pl.layers[1].length === 2);
 const r = await P.run(steps);
 check('plan executed: 3/3 steps succeeded on Actions', r.ok && r.executed === 3, JSON.stringify(r).slice(0, 300));
 check('s2 and s3 both consumed s1 pinned commit', r.ok && r.outputs.s2.commit_sha === r.outputs.s1.commit_sha && r.outputs.s3.commit_sha === r.outputs.s1.commit_sha);
@@ -37,11 +37,11 @@ check('s3 produced a real dependency inventory of the target', r.ok && r.outputs
 check('three distinct Actions run URLs in the trace', r.ok && new Set(r.trace.map((t) => t.run_url)).size === 3);
 check('all three are still at the core level after real runs (no local executed claim)', ['repo.analyze', 'manifest.draft', 'deps.audit'].every((k) => gw.describe(k).level === 'tested'));
 // goal planning on the REAL registry: give only the target capability and the user field; the planner derives the chain
-const ap = P.autoplan({ target: 'deps.audit', provided: { repo: TARGET } });
+const ap = await P.autoplan({ target: 'deps.audit', provided: { repo: TARGET } });
 check('autoplan keeps deps.audit single-step when repo is provided (no unneeded producer added)', ap.ok && ap.steps.length === 1 && ap.steps[0].capability === 'deps.audit', JSON.stringify(ap).slice(0, 300));
 const ar = ap.ok ? await P.run(ap.steps) : { ok: false };
 check('autoplan single step ran for real on Actions with a real inventory', ar.ok && ar.executed === 1 && ar.outputs.s1.total_dependencies > 0, JSON.stringify(ar).slice(0, 300));
-const ap2 = P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
+const ap2 = await P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
 check('autoplan derives a 2-step chain into manifest.draft when ref is required (ref wired from a producer commit_sha)', ap2.ok && ap2.steps.length === 2 && ap2.steps[1].capability === 'manifest.draft' && ap2.steps[1].input.ref.$ref === 's1.commit_sha', JSON.stringify(ap2).slice(0, 300));
 const ev = { date: new Date().toISOString(), pinned_commit: PIN, target: TARGET, checks, passed: n - fail, total: n, plan_result: r, autoplan: { steps: ap.steps, result: ar } };
 fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify(ev, null, 2));

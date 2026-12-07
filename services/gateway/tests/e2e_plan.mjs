@@ -16,7 +16,7 @@ if (STAGE !== 'plans') gw.register({ manifest: man('manifest-draft'), repo: 'Ans
 const P = new Planner(gw);
 const steps = [{ id: 's1', capability: 'repo.analyze', input: { repo: TARGET } }, { id: 's2', capability: 'manifest.draft', input: { repo: { $ref: 's1.repo' }, ref: { $ref: 's1.commit_sha' } } }];
 if (STAGE !== 'plans') {
-const early = P.plan(steps); check('plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 2);
+const early = await P.plan(steps); check('plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 2);
 const v1 = await gw.verify('repo.analyze'); const v2 = await gw.verify('manifest.draft');
 check('both contract tests passed on Actions and recorded evidence, and the levels stay the core\'s', v1.ok && v2.ok && v1.level === 'claimed' && v2.level === 'claimed', JSON.stringify([v1, v2]));
 gw.applyCoreLevels([{ key: 'repo.analyze', evidence_level: 'tested' }, { key: 'manifest.draft', evidence_level: 'tested' }]); // the core reporting tested is what makes them callable
@@ -24,7 +24,7 @@ check('the core reporting tested is what makes both callable', gw.describe('repo
 fs.writeFileSync(chk, JSON.stringify(checks));
 }
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
-const pl = P.plan(steps); check('plan validates and has 2 layers', pl.ok && pl.layers.length === 2);
+const pl = await P.plan(steps); check('plan validates and has 2 layers', pl.ok && pl.layers.length === 2);
 const r = await P.run(steps);
 check('plan executed, 2/2 steps succeeded', r.ok && r.executed === 2, JSON.stringify(r));
 check('step 2 consumed step 1 output (same repo + commit)', r.ok && r.outputs.s2.commit_sha === r.outputs.s1.commit_sha && r.outputs.s2.repo === r.outputs.s1.repo);
@@ -32,7 +32,7 @@ check('no code executed, drafts stay unverified', r.ok && r.outputs.s1.code_exec
 check('each step has a distinct Actions run URL', r.ok && new Set(r.trace.map((t) => t.run_url)).size === 2 && r.trace.every((t) => /actions\/runs\/\d+/.test(t.run_url || '')));
 check('both capabilities are still at the core level after real runs (no local executed claim)', gw.describe('repo.analyze').level === 'tested' && gw.describe('manifest.draft').level === 'tested');
 // goal planning on the REAL registry: only a target and the user-provided field are given; the planner finds the producer itself
-const ap = P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
+const ap = await P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
 check('autoplan derives repo.analyze -> manifest.draft from the target alone', ap.ok && ap.steps.map((x) => x.capability).join() === 'repo.analyze,manifest.draft', JSON.stringify(ap));
 const ar = ap.ok ? await P.run(ap.steps) : { ok: false };
 check('autoplan plan ran for real on Actions (2/2)', ar.ok && ar.executed === 2 && ar.outputs.s2.commit_sha === ar.outputs.s1.commit_sha, JSON.stringify(ar).slice(0, 300));
