@@ -147,6 +147,12 @@ jobs:
           python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" --prepare-live /tmp/nexus-gh-live || exit 1
           start 1 NEXUS_GITHUB_FIXTURES=/tmp/nexus-gh-live || exit 1
           echo "== lifecycle E2E (offline + live tier vs running core)"; python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" 2>&1 | tee /tmp/lifecycle_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # ADR-046 left "cross-project file access was not tested" open. The API refuses another org's workspace,
+          # and the tree path is built from the caller's org rather than from the request; the test plants a file
+          # in the other project's tree, so a refusal that deleted it would be caught too.
+          export NEXUS_SANDBOX_WORKSPACES=/tmp/nexus-ws
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== workspace isolation (one project cannot read another project's workspace)"; node sim/workspace_isolation_e2e.mjs 2>&1 | tee /tmp/ws_iso.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Settlement atomicity, deterministically: a trap trigger refuses the SETTLED transition, so a settle
           # posting that survived the failed pass would be a half-posted settlement. No kill needed, so this one
           # fails whenever the posting and the state update are separated, on every run.
@@ -199,6 +205,7 @@ jobs:
             /tmp/lifecycle_live.log
             /tmp/chaos.log
             /tmp/atom.log
+            /tmp/ws_iso.log
             /tmp/nexus-core.log
 
   # ADR-039: the receipt key chain. Persistence, rotation and append-only history need process restarts and a
