@@ -377,16 +377,18 @@ jobs:
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
           curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after stop/start"
           scripts/first-task.sh 2>&1 | grep -E 'RESULT|FAIL|rror'
+          # Random per run and never written in this file, so a scan of the whole checkout can find a real leak.
+          rtok() { printf '%09d:%s' $(( (RANDOM*32768+RANDOM) % 1000000000 )) "$(head -c 27 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"; }
+          TGTOKEN=$(rtok); WRONGTOKEN=$(rtok)
           echo "== telegram: every message the script can print is produced in the case it describes"
           if scripts/telegram.sh test > /tmp/t0.log 2>&1; then echo "FAIL: test passed with the channel off"; exit 1; fi
           cat /tmp/t0.log; grep -q 'Run scripts/telegram.sh to set the bot token and chat id' /tmp/t0.log
           if NEXUS_TELEGRAM_BOT_TOKEN=not-a-token NEXUS_TELEGRAM_CHAT_ID=424242 scripts/telegram.sh --no-test > /tmp/t1.log 2>&1; then echo "FAIL: a bad token was accepted"; exit 1; fi
           cat /tmp/t1.log; grep -q 'does not look like a bot token' /tmp/t1.log
-          if NEXUS_TELEGRAM_BOT_TOKEN=123456789:AAH_ci_standin_token_0123456789abcdef NEXUS_TELEGRAM_CHAT_ID=abc scripts/telegram.sh --no-test > /tmp/t2.log 2>&1; then echo "FAIL: a bad chat id was accepted"; exit 1; fi
+          if NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=abc scripts/telegram.sh --no-test > /tmp/t2.log 2>&1; then echo "FAIL: a bad chat id was accepted"; exit 1; fi
           cat /tmp/t2.log; grep -q 'chat id must be a number' /tmp/t2.log
           grep -q '^NEXUS_TELEGRAM' .nexus.env && { echo "FAIL: a refused input was saved"; exit 1; } || echo "nothing saved after refused inputs"
           echo "== telegram: configure, then prove delivery against a stand-in Telegram API inside the core's network namespace"
-          TGTOKEN=123456789:AAH_ci_standin_token_0123456789abcdef
           cat > /tmp/standin.py <<'PY'
           import http.server, os, time
           EXPECT = os.environ['EXPECT_TOKEN']
@@ -402,15 +404,14 @@ jobs:
               def log_message(self, *a): pass
           http.server.HTTPServer(('127.0.0.1', 19999), H).serve_forever()
           PY
-          WRONGTOKEN=987654321:ZZZ_ci_wrong_token_0123456789abcdef
           NEXUS_TELEGRAM_BOT_TOKEN=$WRONGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 NEXUS_TELEGRAM_API_BASE=http://127.0.0.1:19999 scripts/telegram.sh --no-test
           docker run -d --name tg-standin -e EXPECT_TOKEN=$TGTOKEN --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
           sleep 3
           echo "== telegram: a wrong token produces a clear failure that does not echo the token"
           if scripts/telegram.sh test > /tmp/w1.log 2>&1; then echo "FAIL: a wrong token was reported delivered"; exit 1; fi
           cat /tmp/w1.log; grep -q 'failed: TELEGRAM_SEND_FAILED' /tmp/w1.log
-          if grep -q "987654321" /tmp/w1.log; then echo "FAIL: the wrong token is in the error message"; exit 1; fi
-          if docker compose logs core | grep -q "987654321"; then echo "FAIL: the wrong token is in the core logs"; exit 1; fi
+          if grep -q "$WRONGTOKEN" /tmp/w1.log; then echo "FAIL: the wrong token is in the error message"; exit 1; fi
+          if docker compose logs core | grep -q "$WRONGTOKEN"; then echo "FAIL: the wrong token is in the core logs"; exit 1; fi
           echo "wrong token: refused, token absent from the error message and the core logs"
           # reconfigure with the right token recreates the core, so restart the stand-in inside its new namespace
           docker rm -f tg-standin >/dev/null
@@ -433,7 +434,7 @@ jobs:
           echo "no token in core logs, script output or the status response"
           stat -c '%a' .nexus.env | grep -qx 600
           echo "== telegram: the token is in .nexus.env and nowhere else that was written"
-          if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git --exclude-dir=.github 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
+          if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
           if docker compose exec -T db pg_dump -U nexus nexus | grep -q "$TGTOKEN"; then echo "FAIL: token stored in the database"; exit 1; fi
           if grep -l "$TGTOKEN" /tmp/t*.log /tmp/w*.log /tmp/d*.log 2>/dev/null | grep .; then echo "FAIL: token in a script log above"; exit 1; fi
           echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
