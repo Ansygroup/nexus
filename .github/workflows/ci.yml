@@ -364,6 +364,13 @@ jobs:
           H2=$(sha256sum .nexus.env | cut -d' ' -f1)
           check ".nexus.env unchanged by the second run" 'test "$H1" = "$H2"'
           check "core healthy after second up.sh" 'curl -sf http://127.0.0.1:18080/v1/health >/dev/null'
+          echo "== status.sh on a healthy stack, before the channel and the schedule exist"
+          if ! scripts/status.sh > /tmp/st1.log 2>&1; then echo "FAIL: status.sh reported a problem on a healthy stack"; cat /tmp/st1.log; exit 1; fi
+          cat /tmp/st1.log
+          check "status says the core is up" 'grep -q "core  *up (" /tmp/st1.log'
+          check "status says the channel is off and how to turn it on" 'grep -q "channel  *off. To turn it on, run scripts/telegram.sh" /tmp/st1.log'
+          check "status says the digest is not scheduled yet" 'grep -q "digest-cron  *not installed" /tmp/st1.log'
+          check "status says no digest has run yet" 'grep -q "last-digest  *never" /tmp/st1.log'
           echo "== first-task a second time on the same database (full output)"
           scripts/first-task.sh 2>&1 | tee /tmp/ft2.log | grep -E 'RESULT|FAIL|rror' ; grep -q 'RESULT 13/13 passed' /tmp/ft2.log
           echo "== the settled task shows on the dashboard"
@@ -456,6 +463,10 @@ jobs:
           scripts/digest-cron.sh install >/dev/null; scripts/digest-cron.sh install | tee /tmp/c1.log
           echo "crontab after installing twice:"; crontab -l | sed 's/^/  /' 
           check "exactly one nexus-digest entry after installing twice" 'test "$(crontab -l | grep -c nexus-digest)" = 1'
+          scripts/status.sh > /tmp/st2.log 2>&1 || true
+          grep -E 'channel|digest-cron' /tmp/st2.log
+          check "status sees the schedule once it is installed" 'grep -q "digest-cron  *installed" /tmp/st2.log'
+          check "status sees the channel once it is configured" 'grep -q "channel  *on," /tmp/st2.log'
           check "unrelated cron lines preserved (two of them)" 'test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
           scripts/digest-cron.sh uninstall
           check "uninstall removed only ours" 'test "$(crontab -l | grep -c nexus-digest)" = 0 && test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
@@ -515,6 +526,10 @@ jobs:
 
           echo "== stale .nexus.env after 'docker compose down -v' must be refused with a clear message"
           docker compose down -v
+          if scripts/status.sh > /tmp/st3.log 2>&1; then echo "FAIL: status.sh said everything was fine with the stack down"; cat /tmp/st3.log; exit 1; fi
+          cat /tmp/st3.log
+          check "status reports the core as down when the stack is gone" 'grep -q "core  *NOT OK: the core is down" /tmp/st3.log'
+          check "status still exits non-zero when something is down" 'grep -q "need attention, above" /tmp/st3.log'
           if scripts/up.sh > /tmp/stale.log 2>&1; then echo "FAIL: up.sh accepted a stale .nexus.env"; exit 1; fi
           grep -E 'not accepted by this database' /tmp/stale.log | head -2
           echo "== a database exists but .nexus.env is gone: refused with a clear message"
