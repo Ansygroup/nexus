@@ -172,6 +172,23 @@ jobs:
 
   # ADR-039: the receipt key chain. Persistence, rotation and append-only history need process restarts and a
   # database that survives them, so this runs as its own job instead of inside the one-process suites above.
+  supply-chain:
+    # A known-vulnerable dependency is a real risk for a tool people install on their own machines.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo audit against Cargo.lock (RustSec advisories)
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+
   keychain:
     runs-on: ubuntu-latest
     timeout-minutes: 20
