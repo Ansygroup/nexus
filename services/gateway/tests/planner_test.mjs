@@ -59,4 +59,11 @@ gwL.applyCoreLevels([{ key: 'z.run', evidence_level: 'tested' }]);
 const gate = await new Planner(gwL).plan([{ id: 's1', capability: 'z.run', input: {} }]);
 t('plan refuses what the core calls claimed even when the cache says tested', !gate.ok && /needs tested/.test(gate.errors.join(' ')));
 
+// autoplan picks producers by the core's level too: the cache says tested, the core says claimed.
+const gwA = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'papl-')), runtime: rt, levelOf: async (c) => (c.key === 'p.prod' ? 'claimed' : 'tested') });
+gwA.register({ manifest: { capabilities: [cap('p.prod', {}, { q: { type: 'string' } }), cap('p.cons', { q: { type: 'string' } }, { ok: { type: 'boolean' } })] }, repo: 'o/r', commitSha: SHA, examples: { 'p.prod': [{ input: {} }], 'p.cons': [{ input: { q: 'x' } }] } });
+gwA.applyCoreLevels([{ key: 'p.prod', evidence_level: 'tested' }, { key: 'p.cons', evidence_level: 'tested' }]);
+const apc = await new Planner(gwA).autoplan({ target: 'p.cons', provided: {} });
+t('autoplan does not pick a producer the core calls claimed just because the cache says tested', !apc.ok && /no verified capability produces/.test((apc.errors || []).join(' ')), JSON.stringify(apc));
+
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);

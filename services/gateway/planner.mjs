@@ -82,14 +82,19 @@ export class Planner {
   // verified (>= minLevel) capability that has a field with the same name (or an alias). Producers are chosen by key order; chains up to depth 3.
   async autoplan({ target, provided = {} }) { // async because it validates through plan(), which reads live levels
     const steps = []; const used = new Set(); let ctr = 0;
-    const build = (key, depth) => {
+    const build = async (key, depth) => {
       if (depth > 3) return { error: `dependency chain deeper than 3 at ${key}` };
       const c = this.gw.describe(key); const input = {}; const need = c.input_schema.required || [];
       for (const f of need) {
         if (f in provided) { input[f] = provided[f]; continue; }
         const fSchema = c.input_schema.properties?.[f] || {};
         const names = [f, ...(ALIASES[f] || [])];
-        const producers = Object.values(this.gw.reg.capabilities).filter((p) => p.key !== key && LEVELS.indexOf(p.level) >= LEVELS.indexOf(this.minLevel) && !used.has(p.key) && p.output_schema?.properties);
+        // Producer eligibility comes from the core's level, not the gateway's copy: a claimed capability is not a producer.
+        const producers = [];
+        for (const p of Object.values(this.gw.reg.capabilities)) {
+          if (p.key === key || used.has(p.key) || !p.output_schema?.properties) continue;
+          if (LEVELS.indexOf(await this.gw.levelOf(p)) >= LEVELS.indexOf(this.minLevel)) producers.push(p);
+        }
         // 1) name/alias match with a compatible declared shape (deterministic, no guessing)
         let cand = [];
         for (const p of producers) for (const n of names) if (n in p.output_schema.properties && fieldCompatible(fSchema, p.output_schema.properties[n])) cand.push({ prod: p, field: n, how: 'name' });
@@ -104,13 +109,13 @@ export class Planner {
         const pick = cand[0];
         if (!pick) return { error: `no verified capability produces required field "${f}" for ${key} (name, alias or compatible shape)` };
         used.add(pick.prod.key);
-        const sub = build(pick.prod.key, depth + 1); if (sub.error) return sub;
+        const sub = await build(pick.prod.key, depth + 1); if (sub.error) return sub;
         input[f] = { $ref: `${sub.id}.${pick.field}` };
       }
       const id = `n${++ctr}`; steps.push({ id, capability: key, input }); return { id };
     };
     try { this.gw.describe(target); } catch { return { ok: false, errors: [`unknown capability ${target}`] }; }
-    const r = build(target, 0); if (r.error) return { ok: false, errors: [r.error] };
+    const r = await build(target, 0); if (r.error) return { ok: false, errors: [r.error] };
     // renumber in execution order
     const map = {}; steps.forEach((st, i) => { map[st.id] = `s${i + 1}`; });
     const fix = (v) => (v && typeof v === 'object' ? (v.$ref ? { $ref: v.$ref.replace(/^[^.]+/, (m) => map[m] || m) } : Array.isArray(v) ? v.map(fix) : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)]))) : v);
