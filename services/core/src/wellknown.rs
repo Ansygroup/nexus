@@ -13,9 +13,10 @@
 //! What the card says about the deployment is what the core knows, not what a reader hopes: the mode is sandbox,
 //! the currency is test credits, real payments are off behind the G-LEGAL gate, and `url_source` says whether
 //! the advertised URL came from an explicit `NEXUS_PUBLIC_URL` or fell back to the local bind address.
-use crate::auth::AppState;
+use crate::canon;
 use crate::canon::{canonical, sha256_hex, sign_b64url};
 use crate::registry::S;
+use axum::extract::State;
 use axum::Json;
 use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
