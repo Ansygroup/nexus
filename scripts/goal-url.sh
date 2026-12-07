@@ -23,7 +23,9 @@ SHA=5d1c8b0f4a2e6d9c7b3f1a0e8d6c4b2a9f7e5d3c
 
 if [ "${1:-}" = "--negative" ]; then
   URL="https://nexus-no-such-host.invalid/"
-  GOAL="check a host that does not exist"
+  # Same goal text as the positive run on purpose: only the URL differs, so the control isolates the fetch and
+  # not the routing (a different goal text routes nowhere and the surface answers 422 before any fetch).
+  GOAL="fetch a public page and hash what came back"
   MODE=negative
 else
   URL="${1:-https://example.com/}"
