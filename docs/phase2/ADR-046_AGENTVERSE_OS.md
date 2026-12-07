@@ -34,3 +34,32 @@ Docker, from the vendors' own pages (checked 2026-12-06):
 Proposed first step: run code-server per project as a plain process under the existing sandbox runner
 (no container) to prove the browser IDE flow, measured the same way. No container isolation claim until a
 Docker host exists. Real isolation and any hosting stay owner decisions.
+
+## Cross-project isolation, measured (2026-12-07)
+
+The line above said cross-project file access was not tested. The part that can be tested without a Docker host
+is now tested, against the real core and a real filesystem, with a file planted in the other project's tree so a
+refusal that deleted it would be caught: `services/core/sim/workspace_isolation_e2e.mjs`, in CI, 5/5.
+
+What holds today:
+
+- another org asking for a project's workspace is refused, and the refusal carries no org id, no project id, no
+  path and no byte count;
+- the destructive route is refused the same way, and the other project's file is still on disk with the same
+  bytes afterwards;
+- the two trees are disjoint siblings - neither path is a prefix of the other;
+- no operator shortcut: the minted admin token and the raw root token are both 401 on that route.
+
+**Two guards, not one, and they do different jobs.** Removing them one at a time showed which is which:
+
+- the ownership check in `owned_project` stops the API from answering at all. Removed alone: the caller gets 200
+  with the other project's id, but the path returned is `<root>/<caller's org>/<other project>`, which does not
+  exist, so the other tree is still not read;
+- **the path being built from the caller's org and never from the request is what protects the tree.** With the
+  ownership check also removed and the path taken from the project's own org, the caller reads the real tree and
+  its real byte count. Do not trade that construction for a path supplied by, or derived from, the request - it
+  looks like a simplification and it is the whole boundary.
+
+Still not measured, and it decides whether the IDE idea holds: a kernel-level proof that a process in one
+project cannot read another project's files. That needs a Docker host, and this sandbox is not one. The test says
+so in its own output rather than asserting around it.
