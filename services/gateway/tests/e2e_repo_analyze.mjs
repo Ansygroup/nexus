@@ -37,7 +37,8 @@ const rpc = (method, params) => new Promise((res) => { const i = ++id; pending.s
 const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'external-agent', version: '0' } });
 check('mcp initialize', init.result?.serverInfo?.name === 'nexus-gateway');
 const tools = await rpc('tools/list', {});
-check('mcp lists 3 tools', tools.result.tools.map((t) => t.name).sort().join() === 'describe_capability,find_capability,invoke_capability');
+const toolNames = tools.result.tools.map((t) => t.name).sort().join();
+check('mcp lists 4 tools', toolNames === 'describe_capability,find_capability,invoke_capability,run_plan', toolNames);
 const found = JSON.parse((await rpc('tools/call', { name: 'find_capability', arguments: { query: 'analyze repository', min_level: 'tested' } })).result.content[0].text);
 check('capability discoverable by keyword at level >= tested', found.length === 1 && found[0].key === 'repo.analyze' && found[0].level === 'tested');
 const none = JSON.parse((await rpc('tools/call', { name: 'find_capability', arguments: { query: 'analyze', min_level: 'executed' } })).result.content[0].text);
