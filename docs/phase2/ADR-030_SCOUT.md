@@ -103,7 +103,10 @@ the table above says it is not — but because a workflow that is *due* at every
 moment the scheduler does fire, and its existing "any scout run today" check collapses however many delayed
 guard runs arrive into at most one dispatch per day. A missed daily slot now costs hours, not the day.
 
-Still open: nothing in this repo can make GitHub fire on time. If the owner wants a guaranteed daily slot,
-the answer is an external timer (a Cloudflare Worker cron calling `workflow_dispatch` on `scout.yml`), which
-needs his approval because it touches his Cloudflare account. Until then the daily list depends on the guard
-and on the stand-in dispatch being reported honestly as one.
+Decided 2026-12-07 by the owner: the timer is a Cloudflare Cron Trigger on the existing free Workers plan.
+No new service and no cost; it is the platform the project already runs on, so no separate timer server is
+needed. Still open, and it is the work and not the choice: the cron itself is not defined yet. That means a
+worker with a `scheduled` handler calling `workflow_dispatch` on `scout.yml`, the credential it uses, and the
+schedule in its `wrangler.toml`; the trigger has to be deployed to the owner's account, which is the one step
+that touches his Cloudflare account. Until it exists the daily list depends on the guard and on the stand-in
+dispatch being reported honestly as one.
