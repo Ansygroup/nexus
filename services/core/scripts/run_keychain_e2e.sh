@@ -200,12 +200,24 @@ echo "== K phase 6: the seeds never reach the server log"
 # and turn a failed rotation into a fake leak report.
 LEAK_SEEDS=(-e "$SEED1" -e "$SEED2" -e "$SEED3")
 [ -n "${ES256_SEED:-}" ] && LEAK_SEEDS+=(-e "$ES256_SEED")
+SEED_COUNT=$(( ${#LEAK_SEEDS[@]} / 2 ))
 if grep -qF "${LEAK_SEEDS[@]}" "$NEXUS_SERVER_LOG"; then
   echo "FAIL [K-4.1] a seed appears in $NEXUS_SERVER_LOG"
   FAILS=$((FAILS + 1))
 else
-  echo "PASS [K-4.1] none of the four seeds appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
+  echo "PASS [K-4.1] none of the $SEED_COUNT seeds appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
 fi
+# ...and the check is only worth something if it can fail: plant a seed in a copy of the same log and prove
+# the same grep finds it. Without this, a wrong pattern reports a clean log forever.
+PROBE_LOG=/tmp/keychain-leak-probe.$$.log
+{ cat "$NEXUS_SERVER_LOG"; echo "planted seed: $SEED1"; } > "$PROBE_LOG"
+if grep -qF "${LEAK_SEEDS[@]}" "$PROBE_LOG"; then
+  echo "PASS [K-4.2] the same check fails on a log that does contain a seed, so K-4.1 can fail"
+else
+  echo "FAIL [K-4.2] the seed-leak check passed a log that contains a seed: it cannot fail"
+  FAILS=$((FAILS + 1))
+fi
+rm -f "$PROBE_LOG"
 
 pkill -x nexus-core 2>/dev/null
 echo "== keychain E2E: failed phases $FAILS"
