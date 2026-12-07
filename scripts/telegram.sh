@@ -29,7 +29,7 @@ if code=="200":
     else: print("delivered: the channel accepted the test message")
     sys.exit(0)
 err=j.get("error") or j
-c=err.get("code") if isinstance(err,dict) else str(err); m=err.get("message") if isinstance(err,dict) else ""
+c=err.get("code") if isinstance(err,dict) else str(err); m=(err.get("message") or err.get("detail") or "") if isinstance(err,dict) else ""
 if c=="TELEGRAM_NOT_CONFIGURED": print("the report channel is off. Run scripts/telegram.sh to set the bot token and chat id.")
 else: print("failed:",c,m)
 sys.exit(1)'; }
