@@ -172,6 +172,32 @@ jobs:
 
   # ADR-039: the receipt key chain. Persistence, rotation and append-only history need process restarts and a
   # database that survives them, so this runs as its own job instead of inside the one-process suites above.
+  supply-diag:
+    # TEMPORARY: what can actually be upgraded, printed, never failing. Deleted once the answer is in.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: services/core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          for c in curve25519-dalek crypto-bigint rsa libsqlite3-sys ed25519-dalek p256 sqlx elliptic-curve; do
+            echo "== who depends on $c"; cargo tree -i "$c" 2>&1 | head -15
+          done
+      - run: |
+          echo "== cargo update --dry-run"; cargo update --dry-run 2>&1 | head -80
+      - run: |
+          for pv in "curve25519-dalek@5.1.0" "crypto-bigint@0.7.6" "rsa@0.10.0" "libsqlite3-sys@0.39.0"; do
+            echo "== cargo update -p ${pv%@*} --precise ${pv#*@}"; cargo update -p "${pv%@*}" --precise "${pv#*@}" --dry-run 2>&1 | head -8
+          done
+      - run: |
+          echo "== newest sqlx on crates.io"; cargo search sqlx --limit 3 2>&1 | head -5
+          echo "== newest ed25519-dalek"; cargo search ed25519-dalek --limit 3 2>&1 | head -5
+          echo "== newest p256"; cargo search p256 --limit 3 2>&1 | head -5
+
   supply-chain:
     # A known-vulnerable dependency is a real risk for a tool people install on their own machines.
     runs-on: ubuntu-latest
