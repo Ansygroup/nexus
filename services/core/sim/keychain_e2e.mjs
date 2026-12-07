@@ -50,6 +50,32 @@ function attestationVerifies(att, kid, jwk, createdEpoch, prevKid, prevJwk) {
   return '';
 }
 
+// The same receipt check for an ES256 key: node's own ECDSA over the JWS wire form (ieee-p1363). A verifier
+// that only knows Ed25519 must fail on this signature, which is the point of checking both ways.
+function receiptVerifiesEs256(rc, jwk) {
+  const { nexus_signature, ...unsigned } = rc || {};
+  if (!nexus_signature || !jwk) return false;
+  try {
+    return crypto.verify('sha256', Buffer.from(canonical(unsigned)), { key: pubOf(jwk), dsaEncoding: 'ieee-p1363' }, Buffer.from(nexus_signature, 'base64url'));
+  } catch { return false; }
+}
+
+// An attestation whose signer may be either algorithm: the chain is algorithm-agile, so the check picks the
+// algorithm the predecessor's own row names, never one the attestation claims for itself.
+function attestationVerifiesAny(att, kid, jwk, createdEpoch, prevKid, prevJwk, prevAlg) {
+  if (!att || att.signed_by_kid !== prevKid) return 'signed_by_kid';
+  const payload = { purpose: 'nexus-key-attestation', kid, jwk, created_at_epoch: createdEpoch, previous_kid: prevKid };
+  const canon = canonical(payload);
+  if (att.payload_sha256 !== sha256hex(canon)) return 'payload_sha256';
+  try {
+    const sig = Buffer.from(att.signature, 'base64url');
+    const ok = prevAlg === 'ES256'
+      ? crypto.verify('sha256', Buffer.from(canon), { key: pubOf(prevJwk), dsaEncoding: 'ieee-p1363' }, sig)
+      : crypto.verify(null, Buffer.from(canon), pubOf(prevJwk), sig);
+    return ok ? '' : 'signature';
+  } catch { return 'signature_error'; }
+}
+
 const save = (o) => fs.writeFileSync(STATE, JSON.stringify(o, null, 2));
 const load = () => JSON.parse(fs.readFileSync(STATE, 'utf8'));
 
@@ -61,7 +87,9 @@ async function sandboxTask() {
   // A task needs an active budget policy before it can be opened (POLICY_DENIED otherwise).
   const pol = await nx.orgCall(o.token, 'POST', '/v1/policies', { per_task_max: money(5_000_000), daily_max: money(50_000_000), monthly_max: money(100_000_000) });
   if (pol.status !== 201) throw new Error('policy ' + pol.text);
-  const a = new SandboxAgent(nx, 'kc-requester', 'Keychain Requester');
+  // The handle is unique per call: phases 1 and 9 both create a task against the same database, and a fixed
+  // handle makes the second registration a 409 HANDLE_TAKEN.
+  const a = new SandboxAgent(nx, 'kc-requester-' + crypto.randomUUID().slice(0, 8), 'Keychain Requester');
   await a.register(o.id, o.token);
   const v = await a.verifyEndpoint(); // an unverified agent cannot open a task (AGENT_NOT_ACTIVE)
   if (v.status !== 200) throw new Error('verify ' + v.text);
@@ -206,6 +234,53 @@ async function phase7() {
     receiptVerifies(st.receipt, chain.find((c) => c.kid === st.kid)?.jwk), 'genesis receipt does not verify after two rotations');
 }
 
+// K-9: an ES256 key in the chain. The driver rotated to a P-256 key (`rotate-receipt-key --alg ES256`) and
+// restarted the core with NEXUS_RECEIPT_KEY_ALG=ES256. This phase proves what the algorithm change must not
+// break: an Ed25519 key attests a P-256 key, a P-256 receipt verifies with node's own ECDSA, an Ed25519
+// verifier does not accept it, and every receipt issued before the change still verifies.
+async function phase9() {
+  const st = load();
+  const kj = await keys();
+  const chain = Array.isArray(kj.chain) ? kj.chain : [];
+  const one = await single();
+  const es = chain.find((c) => c.kid === kj.active_kid) || {};
+  const predKid = (es.attestation && es.attestation.signed_by_kid) || '';
+  const pred = chain.find((c) => c.kid === predKid) || {};
+  const why = attestationVerifiesAny(es.attestation, es.kid, es.jwk, es.created_at_epoch, predKid, pred.jwk, pred.alg);
+
+  check('K-9.3', 'the active receipt key is ES256: its chain row and GET /v1/nexus/key both say ES256, its JWK is EC/P-256, and chain_ok still holds',
+    es.alg === 'ES256' && es.jwk && es.jwk.kty === 'EC' && es.jwk.crv === 'P-256' && one.alg === 'ES256' && one.kid === es.kid && kj.chain_ok === true && kj.broken_at === null,
+    `active=${kj.active_kid} alg=${es.alg} jwk=${es.jwk && es.jwk.kty}/${es.jwk && es.jwk.crv} single=${one.alg} ok=${kj.chain_ok}/${kj.broken_at}`);
+
+  // Four links by now: genesis, the K-2 rotation (SEED2), the key rotate-receipt-key added (SEED3), and this
+  // ES256 key. The count is exact so a stray extra row cannot hide here.
+  check('K-9.4', 'an Ed25519 predecessor attests the P-256 key: the payload rebuilds and the Ed25519 signature verifies across algorithms',
+    pred.alg === 'EdDSA' && es.attestation != null && why === '' && chain.length === st.chain_len + 3 && chain[chain.length - 1].kid === es.kid,
+    `pred=${predKid}/${pred.alg} chain=${chain.length} was=${st.chain_len} last=${chain[chain.length - 1] && chain[chain.length - 1].kid} attestation=${why || 'ok'}`);
+
+  const { agent, task } = await sandboxTask();
+  const rc = await agent.call('GET', `/v1/tasks/${task.id}/receipt`);
+  const rec = rc.json || {};
+  check('K-9.5', "a receipt signed by the ES256 key names it and verifies with node's own ECDSA over the published EC JWK (an Ed25519 verifier rejects it)",
+    rc.status === 200 && rec.nexus_kid === es.kid && receiptVerifiesEs256(rec, es.jwk) && !receiptVerifies(rec, es.jwk),
+    `${rc.status} kid=${rec.nexus_kid} want=${es.kid} ${JSON.stringify(rec).slice(0, 240)}`);
+
+  check('K-9.6', 'the Ed25519 receipt issued on the first start still verifies under the genesis key: the algorithm change touched no history',
+    receiptVerifies(st.receipt, (chain.find((c) => c.kid === st.kid) || {}).jwk), 'genesis receipt does not verify after the ES256 rotation');
+
+  const cr = await nx.raw('GET', '/.well-known/agent-card.json');
+  const card = cr.json || {};
+  const sig = (card.signatures || [])[0] || {};
+  const { signatures, ...unsignedCard } = card;
+  let cardOk = false;
+  try {
+    cardOk = crypto.verify('sha256', Buffer.from(canonical(unsignedCard)), { key: pubOf(card.nexus && card.nexus.public_jwk), dsaEncoding: 'ieee-p1363' }, Buffer.from(sig.signature, 'base64url'));
+  } catch { cardOk = false; }
+  check('K-9.7', 'the served agent card is signed ES256, says so in its body and its signature, and verifies with the key it carries',
+    sig.alg === 'ES256' && card.nexus && card.nexus.alg === 'ES256' && card.nexus.public_jwk && card.nexus.public_jwk.kty === 'EC' && sig.kid === es.kid && cardOk,
+    `alg=${sig.alg}/${card.nexus && card.nexus.alg} kty=${card.nexus && card.nexus.public_jwk && card.nexus.public_jwk.kty} kid=${sig.kid}/${es.kid} ok=${cardOk}`);
+}
+
 async function main() {
   console.log(`# ADR-039 key chain live checks | phase ${PHASE} | core ${BASE} | ${new Date().toISOString()}`);
   if (PHASE === 1) await phase1();
@@ -214,7 +289,8 @@ async function main() {
   else if (PHASE === 4) await phase4();
   else if (PHASE === 5) await phase5();
   else if (PHASE === 7) await phase7();
-  else throw new Error('KC_PHASE must be 1, 2, 3, 4, 5 or 7');
+  else if (PHASE === 9) await phase9();
+  else throw new Error('KC_PHASE must be 1, 2, 3, 4, 5, 7 or 9');
   const pass = results.filter((r) => r.ok).length;
   console.log(`\nRESULT phase ${PHASE}: ${pass}/${results.length} passed, ${results.length - pass} failed`);
   process.exit(pass === results.length ? 0 : 1);

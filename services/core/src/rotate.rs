@@ -12,9 +12,6 @@
 //! new key, so a second run must not be able to destroy it. The seed is written before the transaction
 //! commits: a committed key whose seed was lost would sit in an append-only table forever, unusable.
 use crate::auth::{self, ChainLink};
-use crate::canon;
-use ed25519_dalek::SigningKey;
-use rand::rngs::OsRng;
 use serde_json::json;
 use sqlx::Row;
 use std::io::Write;
@@ -36,6 +33,13 @@ fn arg(args: &[String], name: &str) -> Option<String> {
 }
 
 pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
+    // The algorithm of the key being added. The chain is algorithm-agile, so this is a real choice, not a
+    // default nobody looks at: EdDSA stays the default because it is what every existing link uses.
+    let alg = arg(&args, "--alg").map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).unwrap_or_else(|| "EdDSA".to_string());
+    if alg != "EdDSA" && alg != "ES256" {
+        eprintln!("--alg must be EdDSA or ES256, not {}: nothing was generated and nothing was written.", alg);
+        return 2;
+    }
     let out = match arg(&args, "--out") {
         Some(p) if !p.trim().is_empty() => p,
         _ => {
@@ -71,7 +75,7 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
     // The chain is append-only, so a broken link would be permanent: never append to a chain that already
     // fails to rebuild, and never append a key whose predecessor the chain does not know.
     let rows = match sqlx::query(
-        "SELECT kid, public_jwk, EXTRACT(EPOCH FROM created_at)::bigint AS created_epoch, attestation \
+        "SELECT kid, alg, public_jwk, EXTRACT(EPOCH FROM created_at)::bigint AS created_epoch, attestation \
          FROM nexus_keys ORDER BY created_at, kid",
     )
     .fetch_all(&pool)
@@ -87,6 +91,7 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
         .iter()
         .map(|r| ChainLink {
             kid: r.get("kid"),
+            alg: r.get("alg"),
             jwk: r.get("public_jwk"),
             created_epoch: r.get("created_epoch"),
             attestation: r.get("attestation"),
@@ -101,9 +106,15 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
         return 4;
     }
 
-    let next = SigningKey::generate(&mut OsRng);
-    let next_kid = auth::kid_for(&next.verifying_key());
-    let jwk = canon::public_jwk(&next);
+    let next = match auth::ReceiptSigner::generate(&alg) {
+        Ok(k) => k,
+        Err(e) => {
+            eprintln!("{}", e);
+            return 2;
+        }
+    };
+    let next_kid = next.kid();
+    let jwk = next.public_jwk();
 
     // The seed file first: exclusive create, mode 0600, and never a retry that could clobber it.
     let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&out) {
@@ -113,7 +124,7 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
             return 3;
         }
     };
-    if let Err(e) = writeln!(file, "{}", canon::b64url(&next.to_bytes())).and_then(|_| file.sync_all()) {
+    if let Err(e) = writeln!(file, "{}", next.seed_b64url()).and_then(|_| file.sync_all()) {
         eprintln!("could not write {}: {}. Nothing was written to the database.", out, e);
         return 3;
     }
@@ -127,8 +138,9 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
         }
     };
     let written: Result<i64, sqlx::Error> = async {
-        sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,'EdDSA',$2)")
+        sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,$2,$3)")
             .bind(&next_kid)
+            .bind(next.alg())
             .bind(&jwk)
             .execute(&mut *tx)
             .await?;
@@ -149,7 +161,7 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
             .await?;
         sqlx::query("INSERT INTO audit_logs(org_id, actor_type, actor_id, action, target, details) VALUES (NULL,'system','rotate-receipt-key','nexus.key.rotate',$1,$2)")
             .bind(&next_kid)
-            .bind(json!({"retired_kid": current.kid, "alg": "EdDSA"}))
+            .bind(json!({"retired_kid": current.kid, "retired_alg": current.key.alg(), "alg": next.alg()}))
             .execute(&mut *tx)
             .await?;
         Ok(epoch)
@@ -173,9 +185,13 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
         return 3;
     }
 
-    println!("rotated receipt key: {} -> {}", current.kid, next_kid);
+    println!("rotated receipt key: {} ({}) -> {} ({})", current.kid, current.key.alg(), next_kid, next.alg());
     println!("attestation: signed by {} at epoch {}", current.kid, epoch);
     println!("new seed: written once to {} (mode 0600, never printed)", out);
-    println!("next: put that seed in the vault, set NEXUS_RECEIPT_KEY to it, and restart the core. The old key {} stays published and keeps verifying every receipt it signed.", current.kid);
+    if next.alg() == "ES256" {
+        println!("next: put that seed in the vault, set NEXUS_RECEIPT_KEY to it AND NEXUS_RECEIPT_KEY_ALG=ES256, and restart the core. The old key {} stays published and keeps verifying every receipt it signed.", current.kid);
+    } else {
+        println!("next: put that seed in the vault, set NEXUS_RECEIPT_KEY to it, and restart the core. The old key {} stays published and keeps verifying every receipt it signed.", current.kid);
+    }
     0
 }

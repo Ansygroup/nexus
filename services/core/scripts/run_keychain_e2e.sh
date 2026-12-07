@@ -165,14 +165,59 @@ else
   echo "FAIL [K-7.x] agent card verification failed"; FAILS=$((FAILS + 1))
 fi
 
+# K-9: ES256 in the receipt chain. The chain is algorithm-agile, so `rotate-receipt-key --alg ES256` appends a
+# P-256 key attested by the Ed25519 key before it and the restarted core signs receipts with it. The refusal and
+# the seed file are checked here; the chain, the cross-algorithm attestation and the signatures are phase 9.
+echo "== K phase 9: an ES256 key in the chain, attested across algorithms"
+ES_OUT=/tmp/keychain-es256.$$.seed; rm -f "$ES_OUT"
+BAD_OUT=/tmp/keychain-badalg.$$.seed; rm -f "$BAD_OUT"
+if NEXUS_RECEIPT_KEY="$SEED3" NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --alg ES512 --out "$BAD_OUT" > /tmp/keychain-badalg.log 2>&1; then
+  echo "FAIL [K-9.1] rotation accepted --alg ES512"; FAILS=$((FAILS + 1))
+else
+  if grep -qF -- "--alg must be EdDSA or ES256" /tmp/keychain-badalg.log && [ ! -f "$BAD_OUT" ]; then
+    echo "PASS [K-9.1] an unknown algorithm is refused before anything is generated or written"; sed 's/^/  /' /tmp/keychain-badalg.log
+  else
+    echo "FAIL [K-9.1] refused but the message or the missing file is wrong"; cat /tmp/keychain-badalg.log; FAILS=$((FAILS + 1))
+  fi
+fi
+if NEXUS_RECEIPT_KEY="$SEED3" NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --alg ES256 --out "$ES_OUT" > /tmp/keychain-es256.log 2>&1; then
+  echo "PASS [K-9.2] rotate-receipt-key --alg ES256 appended a P-256 key"; sed 's/^/  /' /tmp/keychain-es256.log
+else
+  echo "FAIL [K-9.2] rotate-receipt-key --alg ES256 failed"; cat /tmp/keychain-es256.log; FAILS=$((FAILS + 1))
+fi
+if [ -f "$ES_OUT" ] && [ "$(stat -c %a "$ES_OUT")" = "600" ]; then
+  echo "PASS [K-9.2b] the P-256 seed is in a file with mode 600"
+else
+  echo "FAIL [K-9.2b] P-256 seed file missing or wrong mode: $(stat -c %a "$ES_OUT" 2>&1)"; FAILS=$((FAILS + 1))
+fi
+ES256_SEED=$(cat "$ES_OUT" 2>/dev/null)
+restart 0 NEXUS_RECEIPT_KEY="$ES256_SEED" NEXUS_RECEIPT_KEY_ALG=ES256 || exit 2
+phase 9 "the core signs with ES256, attested by its Ed25519 predecessor, and every earlier receipt still verifies"
+
 # K-4: neither seed may appear anywhere in the server log the four starts wrote.
 echo "== K phase 6: the seeds never reach the server log"
-if grep -qF -e "$SEED1" -e "$SEED2" -e "$SEED3" "$NEXUS_SERVER_LOG"; then
+# The ES256 seed is only in the list when the rotation produced one: an empty pattern would match every line
+# and turn a failed rotation into a fake leak report.
+LEAK_SEEDS=(-e "$SEED1" -e "$SEED2" -e "$SEED3")
+[ -n "${ES256_SEED:-}" ] && LEAK_SEEDS+=(-e "$ES256_SEED")
+SEED_COUNT=$(( ${#LEAK_SEEDS[@]} / 2 ))
+if grep -qF "${LEAK_SEEDS[@]}" "$NEXUS_SERVER_LOG"; then
   echo "FAIL [K-4.1] a seed appears in $NEXUS_SERVER_LOG"
   FAILS=$((FAILS + 1))
 else
-  echo "PASS [K-4.1] none of the three seeds appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
+  echo "PASS [K-4.1] none of the $SEED_COUNT seeds appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
 fi
+# ...and the check is only worth something if it can fail: plant a seed in a copy of the same log and prove
+# the same grep finds it. Without this, a wrong pattern reports a clean log forever.
+PROBE_LOG=/tmp/keychain-leak-probe.$$.log
+{ cat "$NEXUS_SERVER_LOG"; echo "planted seed: $SEED1"; } > "$PROBE_LOG"
+if grep -qF "${LEAK_SEEDS[@]}" "$PROBE_LOG"; then
+  echo "PASS [K-4.2] the same check fails on a log that does contain a seed, so K-4.1 can fail"
+else
+  echo "FAIL [K-4.2] the seed-leak check passed a log that contains a seed: it cannot fail"
+  FAILS=$((FAILS + 1))
+fi
+rm -f "$PROBE_LOG"
 
 pkill -x nexus-core 2>/dev/null
 echo "== keychain E2E: failed phases $FAILS"

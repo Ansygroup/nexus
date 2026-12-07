@@ -62,7 +62,7 @@ pub async fn health() -> Json<Value> {
 }
 
 pub async fn nexus_key(State(st): S) -> Json<Value> {
-    Json(json!({"kid": st.nexus_kid, "alg": "EdDSA", "jwk": crate::canon::public_jwk(&st.nexus_key),
+    Json(json!({"kid": st.nexus_kid, "alg": st.nexus_key.alg(), "jwk": st.nexus_key.public_jwk(),
                 "note": "ephemeral per server start; signs receipts only"}))
 }
 
@@ -87,6 +87,7 @@ pub async fn nexus_keys(State(st): S) -> ApiResult<Json<Value>> {
     // auth::first_broken_link so `rotate-receipt-key` refuses to append to a chain this handler would report.
     let links: Vec<auth::ChainLink> = rows.iter().map(|r| auth::ChainLink {
         kid: r.get("kid"),
+        alg: r.get("alg"),
         jwk: r.get("public_jwk"),
         created_epoch: r.get("created_epoch"),
         attestation: r.get("attestation"),

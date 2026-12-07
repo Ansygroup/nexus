@@ -15,7 +15,7 @@ pub struct AppState {
     pub pool: PgPool,
     /// ADR-041 step 3: `None` when no root token is configured (the deployment case).
     pub root_token_sha: Option<String>,
-    pub nexus_key: SigningKey,
+    pub nexus_key: ReceiptSigner,
     pub nexus_kid: String,
     pub fee_bps: i64,
     pub payments: crate::payments::PaymentsConfig,
@@ -306,13 +306,95 @@ impl AppState {
 
 // ---------- ADR-039: the receipt signing key and its chain ----------
 
-/// The key the core signs receipts with. `NEXUS_RECEIPT_KEY` is base64 of a 32-byte Ed25519 seed and is
-/// kept in the vault; without it the core generates an ephemeral key and says so, because every receipt
-/// then stops verifying at the next restart.
-pub struct ReceiptKey { pub key: SigningKey, pub kid: String, pub persistent: bool }
+/// The key the core signs receipts with: Ed25519 by default, ECDSA P-256 when the seed is declared ES256.
+/// `NEXUS_RECEIPT_KEY` is base64 of a 32-byte seed (an Ed25519 seed, or a P-256 scalar under
+/// `NEXUS_RECEIPT_KEY_ALG=ES256`) and is kept in the vault; without it the core generates an ephemeral key and
+/// says so, because every receipt then stops verifying at the next restart.
+///
+/// The chain is algorithm-agile on purpose: `rotate-receipt-key` may append an ES256 key behind an EdDSA one,
+/// and each link is checked with the algorithm its own row names. That is why a predecessor is a `TrustedKey`
+/// and no longer an Ed25519 key.
+pub enum ReceiptSigner {
+    Ed(SigningKey),
+    Es256(p256::ecdsa::SigningKey),
+}
+
+impl ReceiptSigner {
+    pub fn alg(&self) -> &'static str {
+        match self { ReceiptSigner::Ed(_) => "EdDSA", ReceiptSigner::Es256(_) => "ES256" }
+    }
+
+    pub fn public_jwk(&self) -> Value {
+        match self {
+            ReceiptSigner::Ed(k) => crate::canon::public_jwk(k),
+            ReceiptSigner::Es256(k) => crate::canon::es256_public_jwk(k),
+        }
+    }
+
+    pub fn kid(&self) -> String {
+        match self {
+            ReceiptSigner::Ed(k) => kid_for(&k.verifying_key()),
+            ReceiptSigner::Es256(k) => kid_for_es256(&k.verifying_key()),
+        }
+    }
+
+    /// The public half as a verifier key. Only the tests need it today: production paths verify against the
+    /// JWK published in the chain row, not against the signer in hand.
+    #[cfg(test)]
+    pub fn trusted(&self) -> crate::canon::TrustedKey {
+        crate::canon::jwk_to_trusted(&self.public_jwk()).expect("a signer's own public jwk always parses")
+    }
+
+    pub fn sign_b64url(&self, msg: &[u8]) -> String {
+        match self {
+            ReceiptSigner::Ed(k) => crate::canon::sign_b64url(k, msg),
+            ReceiptSigner::Es256(k) => crate::canon::es256_sign_b64url(k, msg),
+        }
+    }
+
+    /// The seed this key was built from, base64url. Only used to write a freshly generated key to its file.
+    pub fn seed_b64url(&self) -> String {
+        match self {
+            ReceiptSigner::Ed(k) => crate::canon::b64url(&k.to_bytes()),
+            ReceiptSigner::Es256(k) => crate::canon::b64url(&k.to_bytes()),
+        }
+    }
+
+    /// A fresh random key of the named algorithm.
+    pub fn generate(alg: &str) -> Result<ReceiptSigner, String> {
+        match alg {
+            "EdDSA" => Ok(ReceiptSigner::Ed(SigningKey::generate(&mut rand::rngs::OsRng))),
+            "ES256" => {
+                use rand::RngCore;
+                for _ in 0..16 {
+                    let mut seed = [0u8; 32];
+                    rand::rngs::OsRng.fill_bytes(&mut seed);
+                    // from_slice refuses zero and any scalar >= the curve order; retrying is simpler than reducing.
+                    if let Ok(k) = p256::ecdsa::SigningKey::from_slice(&seed) { return Ok(ReceiptSigner::Es256(k)); }
+                }
+                Err("could not generate a P-256 key after 16 attempts".to_string())
+            }
+            other => Err(format!("unknown receipt key algorithm {:?}: use EdDSA or ES256", other)),
+        }
+    }
+}
+
+pub struct ReceiptKey { pub key: ReceiptSigner, pub kid: String, pub persistent: bool }
 
 pub fn kid_for(vk: &ed25519_dalek::VerifyingKey) -> String {
     format!("nexus-{}", &sha256_hex(vk.as_bytes())[..12])
+}
+
+/// ES256 kid: the same shape (12 hex of a hash of the public key), over the uncompressed P-256 point, so it
+/// names the whole key. A kid is only ever read together with its own row's `alg`, and the chain refuses a row
+/// whose alg does not describe its JWK, so the two kid spaces cannot be confused for each other.
+pub fn kid_for_es256(vk: &p256::ecdsa::VerifyingKey) -> String {
+    let pt = vk.to_sec1_point(false);
+    let mut b = Vec::with_capacity(65);
+    b.push(4u8);
+    b.extend_from_slice(pt.x().expect("P-256 x"));
+    b.extend_from_slice(pt.y().expect("P-256 y"));
+    format!("nexus-{}", &sha256_hex(&b)[..12])
 }
 
 fn seed32(s: &str) -> Option<[u8; 32]> {
@@ -324,30 +406,43 @@ fn seed32(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn key_from_seed_env(var: &str) -> Result<Option<SigningKey>, String> {
+/// Read a seed and the algorithm it belongs to. The algorithm is a separate variable so an ES256 seed can
+/// never be read as an Ed25519 seed by a deployment that forgot to say which it is.
+fn signer_from_env(var: &str, alg_var: &str) -> Result<Option<ReceiptSigner>, String> {
+    let alg = std::env::var(alg_var).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "EdDSA".to_string());
     match std::env::var(var).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) {
         None => Ok(None),
-        Some(seed) => match seed32(&seed) {
-            Some(bytes) => Ok(Some(SigningKey::from_bytes(&bytes))),
-            None => Err(format!("{} must be base64 of a 32-byte Ed25519 seed", var)),
-        },
+        Some(seed) => {
+            let Some(bytes) = seed32(&seed) else {
+                return Err(format!("{} must be base64 of a 32-byte seed ({} key material)", var, alg));
+            };
+            match alg.as_str() {
+                "EdDSA" => Ok(Some(ReceiptSigner::Ed(SigningKey::from_bytes(&bytes)))),
+                "ES256" => match p256::ecdsa::SigningKey::from_slice(&bytes) {
+                    Ok(k) => Ok(Some(ReceiptSigner::Es256(k))),
+                    Err(_) => Err(format!("{} is not a valid P-256 scalar: the seed must be in [1, n-1]", var)),
+                },
+                other => Err(format!("{}={} is not a receipt key algorithm: use EdDSA or ES256", alg_var, other)),
+            }
+        }
     }
 }
 
 pub fn receipt_key_from_env() -> Result<ReceiptKey, String> {
-    match key_from_seed_env("NEXUS_RECEIPT_KEY")? {
-        Some(key) => { let kid = kid_for(&key.verifying_key()); Ok(ReceiptKey { key, kid, persistent: true }) }
+    match signer_from_env("NEXUS_RECEIPT_KEY", "NEXUS_RECEIPT_KEY_ALG")? {
+        Some(key) => { let kid = key.kid(); Ok(ReceiptKey { key, kid, persistent: true }) }
         None => {
-            let key = SigningKey::generate(&mut rand::rngs::OsRng);
-            let kid = kid_for(&key.verifying_key());
+            let key = ReceiptSigner::Ed(SigningKey::generate(&mut rand::rngs::OsRng));
+            let kid = key.kid();
             Ok(ReceiptKey { key, kid, persistent: false })
         }
     }
 }
 
 /// Set only during a rotation, for one start: the outgoing key attests the incoming one, then retires.
-pub fn prev_receipt_key_from_env() -> Result<Option<SigningKey>, String> {
-    key_from_seed_env("NEXUS_RECEIPT_KEY_PREV")
+pub fn prev_receipt_key_from_env() -> Result<Option<ReceiptSigner>, String> {
+    signer_from_env("NEXUS_RECEIPT_KEY_PREV", "NEXUS_RECEIPT_KEY_PREV_ALG")
 }
 
 /// The canonical attestation payload: a new key's public half bound to the key that came before it.
@@ -356,44 +451,59 @@ pub fn attestation_payload(kid: &str, jwk: &Value, created_at_epoch: i64, previo
     serde_json::json!({"purpose":"nexus-key-attestation","kid":kid,"jwk":jwk,"created_at_epoch":created_at_epoch,"previous_kid":previous_kid})
 }
 
-pub fn sign_attestation(prev: &SigningKey, payload: &Value) -> Value {
+pub fn sign_attestation(prev: &ReceiptSigner, payload: &Value) -> Value {
     let canon = crate::canon::canonical(payload);
-    serde_json::json!({"signed_by_kid": kid_for(&prev.verifying_key()),
+    serde_json::json!({"signed_by_kid": prev.kid(),
                        "payload_sha256": sha256_hex(&canon),
-                       "signature": crate::canon::sign_b64url(prev, &canon)})
+                       "signature": prev.sign_b64url(&canon)})
 }
 
 /// Fails closed: an attestation that does not rebuild to the same payload, or whose signature does not
-/// verify under the predecessor, is not part of the chain.
-pub fn verify_attestation(att: &Value, kid: &str, jwk: &Value, created_at_epoch: i64, prev_kid: &str, prev: &ed25519_dalek::VerifyingKey) -> bool {
+/// verify under the predecessor, is not part of the chain. The predecessor may be any algorithm the chain
+/// allows, so it arrives as a `TrustedKey`.
+pub fn verify_attestation(att: &Value, kid: &str, jwk: &Value, created_at_epoch: i64, prev_kid: &str, prev: &crate::canon::TrustedKey) -> bool {
     if att.get("signed_by_kid").and_then(|v| v.as_str()) != Some(prev_kid) { return false; }
     let canon = crate::canon::canonical(&attestation_payload(kid, jwk, created_at_epoch, prev_kid));
     let want = sha256_hex(&canon);
     if att.get("payload_sha256").and_then(|v| v.as_str()) != Some(want.as_str()) { return false; }
     att.get("signature").and_then(|v| v.as_str()).and_then(crate::canon::b64url_dec)
-        .map(|sig| verify(prev, &canon, &sig)).unwrap_or(false)
+        .map(|sig| crate::canon::verify_any(prev, &canon, &sig)).unwrap_or(false)
+}
+
+/// A row's `alg` must describe its own JWK. The chain is algorithm-agile, so this column is not decoration:
+/// a row that claims ES256 over an Ed25519 key (or the reverse) is a broken link, not a key.
+pub fn alg_matches_jwk(alg: &str, jwk: &Value) -> bool {
+    let s = |k: &str| jwk.get(k).and_then(|v| v.as_str()).unwrap_or("");
+    match alg {
+        "EdDSA" => s("kty") == "OKP" && s("crv") == "Ed25519",
+        "ES256" => s("kty") == "EC" && s("crv") == "P-256",
+        _ => false,
+    }
 }
 
 /// One published link in the receipt key chain, as read from `nexus_keys`. A plain struct so the same walk
 /// runs in the HTTP handler and in `rotate-receipt-key`, instead of two copies drifting apart.
 pub struct ChainLink {
     pub kid: String,
+    pub alg: String,
     pub jwk: Value,
     pub created_epoch: i64,
     pub attestation: Option<Value>,
 }
 
 /// Returns the kid of the first link that does not verify against its predecessor, or None when the whole
-/// chain rebuilds. The genesis key has no predecessor and is pinned out of band, so it is never reported.
+/// chain rebuilds. The genesis key has no predecessor and is pinned out of band, so it is never reported
+/// unless its own alg does not describe its own key.
 pub fn first_broken_link(links: &[ChainLink]) -> Option<String> {
     for (idx, link) in links.iter().enumerate() {
+        if !alg_matches_jwk(&link.alg, &link.jwk) { return Some(link.kid.clone()); }
         if idx == 0 {
             continue;
         }
         let Some(att) = link.attestation.as_ref() else { return Some(link.kid.clone()) };
         let prev_kid = att.get("signed_by_kid").and_then(|v| v.as_str()).unwrap_or("");
         let Some(prev) = links.iter().find(|l| l.kid == prev_kid) else { return Some(link.kid.clone()) };
-        let Some(prev_key) = crate::canon::jwk_to_key(&prev.jwk) else { return Some(link.kid.clone()) };
+        let Some(prev_key) = crate::canon::jwk_to_trusted(&prev.jwk) else { return Some(link.kid.clone()) };
         if !verify_attestation(att, &link.kid, &link.jwk, link.created_epoch, prev_kid, &prev_key) {
             return Some(link.kid.clone());
         }
@@ -452,50 +562,130 @@ mod receipt_key_tests {
         assert!(seed32(&crate::canon::b64url(&[1u8; 32])).is_some());
     }
 
-    fn link(kid: &str, jwk: Value, epoch: i64, attestation: Option<Value>) -> ChainLink {
-        ChainLink { kid: kid.to_string(), jwk, created_epoch: epoch, attestation }
+    fn link(kid: &str, alg: &str, jwk: Value, epoch: i64, attestation: Option<Value>) -> ChainLink {
+        ChainLink { kid: kid.to_string(), alg: alg.to_string(), jwk, created_epoch: epoch, attestation }
+    }
+
+    fn ed(seed: u8) -> ReceiptSigner { ReceiptSigner::Ed(SigningKey::from_bytes(&[seed; 32])) }
+    fn es(seed: u8) -> ReceiptSigner {
+        ReceiptSigner::Es256(p256::ecdsa::SigningKey::from_slice(&[seed; 32]).expect("P-256 scalar"))
+    }
+
+    #[test]
+    fn an_es256_receipt_key_signs_under_its_own_public_jwk() {
+        let k = es(31);
+        assert_eq!(k.alg(), "ES256");
+        assert!(k.kid().starts_with("nexus-"));
+        assert_eq!(k.kid(), es(31).kid(), "the same scalar names the same kid");
+        assert_ne!(k.kid(), es(32).kid());
+        assert_eq!(k.public_jwk()["kty"].as_str(), Some("EC"));
+        assert_eq!(k.public_jwk()["crv"].as_str(), Some("P-256"));
+        // JWS wire form: 64 bytes of r||s, verifiable by anyone who has only the JWK.
+        let sig = crate::canon::b64url_dec(&k.sign_b64url(b"es256 receipt")).expect("base64url");
+        assert_eq!(sig.len(), 64);
+        assert!(crate::canon::verify_any(&k.trusted(), b"es256 receipt", &sig));
+        assert!(!crate::canon::verify_any(&k.trusted(), b"es256 receipt!", &sig));
+        assert!(!crate::canon::verify_any(&es(32).trusted(), b"es256 receipt", &sig));
+        // The seed the signer would write to a file is the seed that rebuilds this exact key.
+        let back = seed32(&k.seed_b64url()).expect("32-byte seed");
+        let rebuilt = ReceiptSigner::Es256(p256::ecdsa::SigningKey::from_slice(&back).expect("P-256 scalar"));
+        assert_eq!(rebuilt.kid(), k.kid());
+    }
+
+    #[test]
+    fn an_attestation_crosses_algorithms() {
+        // The rotation this exists for: an EdDSA predecessor attests an ES256 key, and the ES256 key then
+        // attests the next one. Each attestation is checked with the predecessor's own algorithm.
+        let prev = ed(3);
+        let next = es(4);
+        let payload = attestation_payload(&next.kid(), &next.public_jwk(), 1_800_000_000, &prev.kid());
+        let att = sign_attestation(&prev, &payload);
+        assert_eq!(att["signed_by_kid"].as_str(), Some(prev.kid().as_str()));
+        assert!(verify_attestation(&att, &next.kid(), &next.public_jwk(), 1_800_000_000, &prev.kid(), &prev.trusted()));
+        // the same attestation is not valid for a different creation time, key or predecessor
+        assert!(!verify_attestation(&att, &next.kid(), &next.public_jwk(), 1_800_000_001, &prev.kid(), &prev.trusted()));
+        assert!(!verify_attestation(&att, &next.kid(), &es(5).public_jwk(), 1_800_000_000, &prev.kid(), &prev.trusted()));
+        assert!(!verify_attestation(&att, &next.kid(), &next.public_jwk(), 1_800_000_000, &es(6).kid(), &prev.trusted()));
+        // ...and a stranger holding an Ed25519 key cannot forge it, nor can a stranger ES256 key
+        assert!(!verify_attestation(&att, &next.kid(), &next.public_jwk(), 1_800_000_000, &prev.kid(), &ed(7).trusted()));
+        assert!(!verify_attestation(&att, &next.kid(), &next.public_jwk(), 1_800_000_000, &prev.kid(), &es(8).trusted()));
+
+        // ES256 attesting ES256, which is what a second rotation looks like
+        let third = es(9);
+        let p2 = attestation_payload(&third.kid(), &third.public_jwk(), 1_800_000_100, &next.kid());
+        let att2 = sign_attestation(&next, &p2);
+        assert!(verify_attestation(&att2, &third.kid(), &third.public_jwk(), 1_800_000_100, &next.kid(), &next.trusted()));
     }
 
     #[test]
     fn a_chain_walks_only_as_far_as_its_attestations_hold() {
-        let k1 = SigningKey::from_bytes(&[11u8; 32]);
-        let k2 = SigningKey::from_bytes(&[12u8; 32]);
-        let kid1 = kid_for(&k1.verifying_key());
-        let kid2 = kid_for(&k2.verifying_key());
-        let jwk1 = crate::canon::public_jwk(&k1);
-        let jwk2 = crate::canon::public_jwk(&k2);
+        let k1 = ed(11);
+        let k2 = ed(12);
+        let (kid1, kid2) = (k1.kid(), k2.kid());
+        let (jwk1, jwk2) = (k1.public_jwk(), k2.public_jwk());
         let att = sign_attestation(&k1, &attestation_payload(&kid2, &jwk2, 1_800_000_000, &kid1));
 
         // genesis alone is never reported, and a valid pair rebuilds.
-        assert_eq!(first_broken_link(&[link(&kid1, jwk1.clone(), 1_700_000_000, None)]), None);
-        let good = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, Some(att.clone()))];
+        assert_eq!(first_broken_link(&[link(&kid1, "EdDSA", jwk1.clone(), 1_700_000_000, None)]), None);
+        let good = vec![link(&kid1, "EdDSA", jwk1.clone(), 1_700_000_000, None), link(&kid2, "EdDSA", jwk2.clone(), 1_800_000_000, Some(att.clone()))];
         assert_eq!(first_broken_link(&good), None);
 
         // a missing attestation, a wrong payload hash, a signature by the wrong key and a predecessor that
         // is not published each name that key and stop the walk.
-        let missing = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, None)];
+        let missing = vec![link(&kid1, "EdDSA", jwk1.clone(), 1_700_000_000, None), link(&kid2, "EdDSA", jwk2.clone(), 1_800_000_000, None)];
         assert_eq!(first_broken_link(&missing), Some(kid2.clone()));
         let mut tampered = att.clone();
         tampered["payload_sha256"] = json!("00");
-        let bad_hash = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, Some(tampered))];
+        let bad_hash = vec![link(&kid1, "EdDSA", jwk1.clone(), 1_700_000_000, None), link(&kid2, "EdDSA", jwk2.clone(), 1_800_000_000, Some(tampered))];
         assert_eq!(first_broken_link(&bad_hash), Some(kid2.clone()));
-        let stranger = sign_attestation(&SigningKey::from_bytes(&[13u8; 32]), &attestation_payload(&kid2, &jwk2, 1_800_000_000, &kid1));
-        let bad_sig = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, Some(stranger))];
+        let stranger = sign_attestation(&ed(13), &attestation_payload(&kid2, &jwk2, 1_800_000_000, &kid1));
+        let bad_sig = vec![link(&kid1, "EdDSA", jwk1.clone(), 1_700_000_000, None), link(&kid2, "EdDSA", jwk2.clone(), 1_800_000_000, Some(stranger))];
         assert_eq!(first_broken_link(&bad_sig), Some(kid2.clone()));
-        let no_predecessor = vec![link(&kid2, jwk2.clone(), 1_800_000_000, Some(att))];
+        let no_predecessor = vec![link(&kid2, "EdDSA", jwk2.clone(), 1_800_000_000, Some(att))];
         assert_eq!(first_broken_link(&no_predecessor), None, "the first row is genesis by position, whatever it claims");
     }
 
     #[test]
+    fn a_mixed_algorithm_chain_rebuilds_and_refuses_a_row_that_misdescribes_its_key() {
+        let k1 = ed(21);
+        let k2 = es(22);
+        let att = sign_attestation(&k1, &attestation_payload(&k2.kid(), &k2.public_jwk(), 1_800_000_000, &k1.kid()));
+        let good = vec![
+            link(&k1.kid(), "EdDSA", k1.public_jwk(), 1_700_000_000, None),
+            link(&k2.kid(), "ES256", k2.public_jwk(), 1_800_000_000, Some(att.clone())),
+        ];
+        assert_eq!(first_broken_link(&good), None, "an EdDSA key attesting an ES256 key is a valid link");
+
+        // The alg column is load-bearing: a row that says ES256 over an Ed25519 key is broken, and so is the
+        // reverse. Without this check a verifier would pick the algorithm from the row and trust the wrong key.
+        let wrong_alg = vec![
+            link(&k1.kid(), "EdDSA", k1.public_jwk(), 1_700_000_000, None),
+            link(&k2.kid(), "EdDSA", k2.public_jwk(), 1_800_000_000, Some(att.clone())),
+        ];
+        assert_eq!(first_broken_link(&wrong_alg), Some(k2.kid()));
+        let unknown_alg = vec![link(&k1.kid(), "RS256", k1.public_jwk(), 1_700_000_000, None)];
+        assert_eq!(first_broken_link(&unknown_alg), Some(k1.kid()), "an unknown algorithm is a broken link, never skipped");
+    }
+
+    #[test]
+    fn a_generated_es256_key_is_usable_and_an_unknown_algorithm_is_refused() {
+        let k = ReceiptSigner::generate("ES256").expect("ES256 key");
+        assert_eq!(k.alg(), "ES256");
+        let sig = crate::canon::b64url_dec(&k.sign_b64url(b"generated")).expect("base64url");
+        assert!(crate::canon::verify_any(&k.trusted(), b"generated", &sig));
+        assert_ne!(k.kid(), ReceiptSigner::generate("ES256").expect("ES256 key").kid());
+        assert_eq!(ReceiptSigner::generate("EdDSA").expect("Ed key").alg(), "EdDSA");
+        assert!(ReceiptSigner::generate("ES512").is_err());
+    }
+
+    #[test]
     fn an_attestation_verifies_only_for_its_own_payload() {
-        let prev = SigningKey::from_bytes(&[3u8; 32]);
-        let prev_kid = kid_for(&prev.verifying_key());
+        let prev = ed(3);
         let kid = "nexus-abcdef123456";
         let jwk = json!({"kty":"OKP","crv":"Ed25519","x":"AAA"});
-        let att = sign_attestation(&prev, &attestation_payload(kid, &jwk, 1_800_000_000, &prev_kid));
-        assert!(verify_attestation(&att, kid, &jwk, 1_800_000_000, &prev_kid, &prev.verifying_key()));
-        assert!(!verify_attestation(&att, kid, &jwk, 1_800_000_001, &prev_kid, &prev.verifying_key()));
-        let other = SigningKey::from_bytes(&[4u8; 32]);
-        assert!(!verify_attestation(&att, kid, &jwk, 1_800_000_000, &prev_kid, &other.verifying_key()));
+        let att = sign_attestation(&prev, &attestation_payload(kid, &jwk, 1_800_000_000, &prev.kid()));
+        assert!(verify_attestation(&att, kid, &jwk, 1_800_000_000, &prev.kid(), &prev.trusted()));
+        assert!(!verify_attestation(&att, kid, &jwk, 1_800_000_001, &prev.kid(), &prev.trusted()));
+        assert!(!verify_attestation(&att, kid, &jwk, 1_800_000_000, &prev.kid(), &ed(4).trusted()));
     }
 }
