@@ -391,6 +391,11 @@ jobs:
           if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'NEXUS_DASHBOARD_TOKEN is required'; then echo "refused as expected"; else echo "FAIL: the dashboard started without a token"; exit 1; fi
           echo "== the dashboard image carries no root-token fallback"
           if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'falling back to NEXUS_ROOT_TOKEN'; then echo "FAIL: the fallback is still there"; exit 1; else echo "no fallback path"; fi
+          echo "== the job surface gets its org before the stack boots (scripts/goal.sh registers into this one)"
+          export NEXUS_JOBS_ORG_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
+            -H 'idempotency-key: ci-org-bootstrap-0001' -d '{"name":"ci-local"}' http://127.0.0.1:18080/v1/sandbox/orgs \
+            | python3 -c 'import json,sys;print(json.load(sys.stdin).get("dev_token",""))')
+          test -n "$NEXUS_JOBS_ORG_TOKEN"
           echo "== boot the full stack on the scoped token (this recreates the core, which used to re-run
           every migration and panic; ADR-042 makes a second boot a no-op)"
           docker compose up -d --build --wait
@@ -415,6 +420,13 @@ jobs:
           test "$(docker compose exec -T db psql -U nexus -d nexus -Atc 'SELECT count(*) FROM schema_migrations')" = "$EXPECTED_MIGRATIONS"
           echo "== the dashboard container has no root token at all"
           if docker compose exec -T dashboard printenv NEXUS_ROOT_TOKEN >/dev/null 2>&1; then echo "FAIL: the dashboard still sees NEXUS_ROOT_TOKEN"; exit 1; else echo "no root token in the dashboard"; fi
+          echo "== scripts/goal.sh: one goal in human words -> one finished result on this fresh stack"
+          printf 'NEXUS_BASE=http://127.0.0.1:18080\nNEXUS_JOBS_BASE=http://127.0.0.1:18090\nNEXUS_JOBS_ORG_TOKEN=%s\nNEXUS_JOBS_TOKEN=%s\n' \
+            "$NEXUS_JOBS_ORG_TOKEN" "$NEXUS_JOBS_TOKEN" > .nexus.env
+          bash scripts/goal.sh "count the words in a sentence" "the quick brown fox" | tee /tmp/goal_positive.log
+          grep -q 'goal answered with a real result -> PASS' /tmp/goal_positive.log
+          bash scripts/goal.sh --negative | tee /tmp/goal_negative.log
+          grep -q 'negative control: words == 0 -> PASS' /tmp/goal_negative.log
 
   quickstart:
     # The user's path from a clean checkout: scripts/up.sh, then scripts/first-task.sh, with memory measured.
