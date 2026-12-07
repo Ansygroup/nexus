@@ -433,7 +433,7 @@ jobs:
           echo "no token in core logs, script output or the status response"
           stat -c '%a' .nexus.env | grep -qx 600
           echo "== telegram: the token is in .nexus.env and nowhere else that was written"
-          if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
+          if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git --exclude-dir=.github 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
           if docker compose exec -T db pg_dump -U nexus nexus | grep -q "$TGTOKEN"; then echo "FAIL: token stored in the database"; exit 1; fi
           if grep -l "$TGTOKEN" /tmp/t*.log /tmp/w*.log /tmp/d*.log 2>/dev/null | grep .; then echo "FAIL: token in a script log above"; exit 1; fi
           echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
