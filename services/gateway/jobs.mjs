@@ -129,7 +129,7 @@ export class JobService {
     const withUrl = props.url ? { url: fetched.final_url } : props.link ? { link: fetched.final_url } : {};
     return {
       input: { ...supplied, [target]: fetched.text, ...withUrl },
-      source: { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: target, hops: fetched.hops },
+      source: { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: target, hops: fetched.hops, cached: fetched.cached === true },
     };
   }
 
@@ -235,7 +235,7 @@ export class JobService {
       const fetched = await fetchUrlText(url);
       if (!fetched.ok) return { status: 422, error: { code: fetched.code, message: `${fetched.reason} (${url})` } };
       taskInput = { ...taskInput, text: fetched.text, url: fetched.final_url };
-      inputSource = { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: 'text', hops: fetched.hops, attempts: fetched.attempts ?? 1 };
+      inputSource = { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: 'text', hops: fetched.hops, attempts: fetched.attempts ?? 1, cached: fetched.cached === true };
     }
 
     const composed = composePlan(goal, cat.items, {
@@ -285,7 +285,7 @@ export class JobService {
       const fetched = await fetchUrlText(url);
       if (!fetched.ok) return { status: 422, error: { code: fetched.code, message: `${fetched.reason} (${url})` } };
       taskInput = { ...taskInput, text: fetched.text, url: fetched.final_url };
-      inputSource = { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: 'text', hops: fetched.hops, attempts: fetched.attempts ?? 1 };
+      inputSource = { kind: 'url', requested_url: url, final_url: fetched.final_url, content_type: fetched.content_type, bytes: fetched.bytes, chars: fetched.text.length, field: 'text', hops: fetched.hops, attempts: fetched.attempts ?? 1, cached: fetched.cached === true };
     }
 
     const id = jobId || randomUUID();

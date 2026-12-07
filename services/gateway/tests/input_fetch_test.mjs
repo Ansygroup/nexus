@@ -3,7 +3,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { checkUrl, checkHost, fetchUrlText, findUrl, isBlockedAddress, nodeRequest, sanitizeText, MAX_TEXT_CHARS } from '../input_fetch.mjs';
+import { checkUrl, checkHost, fetchUrlText, findUrl, isBlockedAddress, nodeRequest, sanitizeText, MAX_TEXT_CHARS, createHostLimiter, createCache, fetchHostLimiter, fetchTextCache } from '../input_fetch.mjs';
+
+// Each test starts with an empty per-host window and an empty text cache, so one test's fetches cannot rate-limit
+// or answer for the next. Tests that exercise the limiter or the cache inject their own instance anyway.
+test.beforeEach(() => { fetchHostLimiter.clear(); fetchTextCache.clear(); });
 
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 const privateLookup = async () => [{ address: '10.0.0.7', family: 4 }];
@@ -255,4 +259,116 @@ test('a URL is found in a task sentence, without trailing punctuation', () => {
   assert.equal(findUrl('summarise https://example.com/post?id=7, please'), 'https://example.com/post?id=7');
   assert.equal(findUrl('see (http://example.com/a).'), 'http://example.com/a');
   assert.equal(findUrl('no link here'), null);
+});
+
+// ADR-034 limit 4, closed 2026-12-07: a per-host window and a short-lived text cache, both injected here so the
+// tests never touch the network and each one gets its own limiter and cache instead of the process-wide pair.
+const countingRequest = (body = '<p>hello</p>') => {
+  const state = { calls: 0 };
+  state.impl = async () => { state.calls += 1; return page(body); };
+  return state;
+};
+
+test('per-host limit: one host stops at its limit, and a different host is not punished for it', async () => {
+  const limiter = createHostLimiter({ limit: 2, windowMs: 60_000 });
+  const cache = createCache({ ttlMs: 0, max: 0 });
+  const req = countingRequest();
+  const opts = { requestImpl: req.impl, lookup: publicLookup, limiter, cache };
+
+  const a1 = await fetchUrlText('https://example.com/1', opts);
+  const a2 = await fetchUrlText('https://example.com/2', opts);
+  const a3 = await fetchUrlText('https://example.com/3', opts);
+
+  assert.equal(a1.ok, true);
+  assert.equal(a2.ok, true);
+  assert.equal(a3.code, 'HOST_RATE_LIMITED', 'the third call from the same host must be refused');
+  assert.equal(req.calls, 2, 'the refused call must not open a socket');
+  assert.ok(a3.retry_after_s >= 1, `retry_after_s was ${a3.retry_after_s}`);
+
+  const other = await fetchUrlText('https://other.example.org/x', opts);
+  assert.equal(other.ok, true, 'another host in the same window is unaffected');
+  assert.equal(req.calls, 3);
+});
+
+test('per-host window: the host is allowed again once the window has passed', async () => {
+  const limiter = createHostLimiter({ limit: 1, windowMs: 40 });
+  const cache = createCache({ ttlMs: 0, max: 0 });
+  const req = countingRequest();
+  const opts = { requestImpl: req.impl, lookup: publicLookup, limiter, cache };
+
+  assert.equal((await fetchUrlText('https://example.com/a', opts)).ok, true);
+  assert.equal((await fetchUrlText('https://example.com/b', opts)).code, 'HOST_RATE_LIMITED');
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal((await fetchUrlText('https://example.com/c', opts)).ok, true, 'the window must drain, not lock out');
+  assert.equal(req.calls, 2);
+});
+
+test('cache: the same URL twice is one fetch, and the second answer says it came from memory', async () => {
+  const limiter = createHostLimiter({ limit: 5, windowMs: 60_000 });
+  const cache = createCache({ ttlMs: 60_000, max: 10 });
+  const req = countingRequest('<p>cached body</p>');
+  const opts = { requestImpl: req.impl, lookup: publicLookup, limiter, cache };
+
+  const first = await fetchUrlText('https://example.com/post', opts);
+  const second = await fetchUrlText('https://example.com/post', opts);
+
+  assert.equal(req.calls, 1, 'the second call must not reach the network');
+  assert.equal(first.cached, undefined);
+  assert.equal(second.cached, true);
+  assert.equal(second.text, first.text);
+  assert.equal(second.final_url, first.final_url);
+});
+
+test('cache: an entry older than the TTL is fetched again', async () => {
+  const limiter = createHostLimiter({ limit: 5, windowMs: 60_000 });
+  const cache = createCache({ ttlMs: 30, max: 10 });
+  const req = countingRequest();
+  const opts = { requestImpl: req.impl, lookup: publicLookup, limiter, cache };
+
+  await fetchUrlText('https://example.com/post', opts);
+  await new Promise((r) => setTimeout(r, 50));
+  const again = await fetchUrlText('https://example.com/post', opts);
+
+  assert.equal(req.calls, 2, 'an expired entry must not answer');
+  assert.equal(again.cached, undefined);
+});
+
+test('a refusal is never cached: the same failing URL is tried again next time', async () => {
+  const limiter = createHostLimiter({ limit: 5, windowMs: 60_000 });
+  const cache = createCache({ ttlMs: 60_000, max: 10 });
+  let calls = 0;
+  const requestImpl = async () => { calls += 1; throw Object.assign(new Error('connect refused'), { code: 'ECONNREFUSED' }); };
+  const opts = { requestImpl, lookup: publicLookup, limiter, cache };
+
+  const a = await fetchUrlText('https://example.com/down', opts);
+  const b = await fetchUrlText('https://example.com/down', opts);
+
+  assert.equal(a.code, 'FETCH_FAILED');
+  assert.equal(b.code, 'FETCH_FAILED');
+  assert.equal(calls, 2, 'a cached refusal would have hidden the site coming back up');
+});
+
+test('the cache is bounded: past its size the oldest entry is dropped', async () => {
+  const limiter = createHostLimiter({ limit: 10, windowMs: 60_000 });
+  const cache = createCache({ ttlMs: 60_000, max: 2 });
+  const req = countingRequest();
+  const opts = { requestImpl: req.impl, lookup: publicLookup, limiter, cache };
+
+  await fetchUrlText('https://example.com/1', opts);
+  await fetchUrlText('https://example.com/2', opts);
+  await fetchUrlText('https://example.com/3', opts);
+  assert.equal(cache.size(), 2, 'the map must not grow past its cap');
+
+  const firstAgain = await fetchUrlText('https://example.com/1', opts);
+  assert.equal(firstAgain.cached, undefined, 'the evicted entry must be fetched again');
+  assert.equal(req.calls, 4);
+});
+
+test('a limit of 0 turns the per-host bucket off, the same convention as the core limiter', async () => {
+  const limiter = createHostLimiter({ limit: 0 });
+  const cache = createCache({ ttlMs: 0, max: 0 });
+  const req = countingRequest();
+  const opts = { requestImpl: req.impl, lookup: publicLookup, limiter, cache };
+  for (let i = 0; i < 5; i += 1) assert.equal((await fetchUrlText(`https://example.com/${i}`, opts)).ok, true);
+  assert.equal(req.calls, 5);
 });
