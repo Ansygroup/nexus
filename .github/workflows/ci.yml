@@ -344,6 +344,7 @@ jobs:
           if ( check "a false condition" 'test 1 = 2' ) >/dev/null 2>&1; then echo "FAIL: check() accepted a false condition"; exit 1; fi
           echo "self-test: check() exits non-zero on a false condition"
           check "a true condition" 'test 1 = 1'
+          check "deliberate failure to prove this step can fail" 'test 1 = 2'
 
           free -m | sed -n 2p | awk '{print $3}' > /tmp/base_used.txt
           U0=$(date +%s.%N)
