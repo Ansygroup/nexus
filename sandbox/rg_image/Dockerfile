@@ -17,4 +17,8 @@ RUN chmod 0755 /usr/local/bin/run_search.py
 # The sandbox policy runs the container as a non-root user with a read-only root, so nothing may need to write
 # outside /tmp, and nothing does: rg only reads, and the program prints to stdout.
 USER 65534:65534
-ENTRYPOINT ["python3", "/usr/local/bin/run_search.py"]
+
+# No ENTRYPOINT on purpose: the sandbox runner wraps every run as `docker run … <image> timeout -s KILL <t> <argv>`,
+# so `argv` from the manifest is the command itself. An ENTRYPOINT here would swallow those timeout tokens as
+# this program's arguments - which is exactly what happened on 2026-12-07 (commit_sha came back as "KILL").
+CMD ["python3", "/usr/local/bin/run_search.py"]

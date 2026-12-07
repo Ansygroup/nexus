@@ -64,7 +64,7 @@ jobs:
         run: |
           set -euo pipefail
           docker pull "$IMAGE_DIGEST"
-          docker run --rm --network none --read-only --user 65534:65534 "$IMAGE_DIGEST" hello /corpus "$SHA" | tee /tmp/in_image.json
+          docker run --rm --network none --read-only --user 65534:65534 "$IMAGE_DIGEST" python3 /usr/local/bin/run_search.py hello /corpus "$SHA" | tee /tmp/in_image.json
           python3 - <<'PY'
           import json
           d = json.load(open('/tmp/in_image.json'))

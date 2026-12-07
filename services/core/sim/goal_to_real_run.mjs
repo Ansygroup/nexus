@@ -123,7 +123,9 @@ const t0 = Date.now();
 const started = await api('POST', '/v1/jobs', { goal: GOAL, input: { pattern: PATTERN }, timeout_seconds: TIMEOUT });
 const dispatchMs = Date.now() - t0;
 if (started.status !== 201 && started.status !== 202) {
-  console.error('job refused', started.status, started.text.slice(0, 500));
+  // The record itself says why: print all of it, plus the execution error when the surface returned one.
+  console.error('JOB_START ' + JSON.stringify(started.json));
+  console.error('job refused', started.status, started.text);
   process.exit(1);
 }
 
@@ -163,10 +165,20 @@ check('G2R-10', IN_JOB
 check('G2R-11', 'the result is real work, not an empty success: match_count >= 1 at the pinned sha',
   Number(job?.result?.match_count) >= 1 && job?.result?.commit_sha === SHA
   && String(job?.result?.version ?? '').startsWith('ripgrep 14.1.1'), j(job?.result));
+// The goal router picks the capability; the runtime router picks the profile, and that decision is on the
+// execution record (`routing` = Decision::to_json). Read it there: the job record's routing is the goal's.
+// The core reads it with the caller's own scope: try the root token, then the org token, and say which answered.
+let exec = { status: 0, json: null, text: 'no execution id' };
+if (job?.execution_id) {
+  exec = await nx.adminCall('GET', `/v1/executions/${job.execution_id}`);
+  if (exec.status !== 200) exec = await nx.orgCall(orgToken, 'GET', `/v1/executions/${job.execution_id}`);
+}
+const execRouting = exec.json?.routing;
+console.log(`EXECUTION_ROUTING status=${exec.status} ` + JSON.stringify(execRouting ?? exec.text?.slice(0, 300)));
 const EXPECT_PROFILE = IN_JOB ? 'container-eu' : 'gha-standard';
-check('G2R-12', `the router chose ${EXPECT_PROFILE} (the manifest's first kind that is enabled here)`,
-  job?.routing?.chosen?.profile === EXPECT_PROFILE && job?.routing?.chosen?.adapter === ADAPTER,
-  j({ runtime: job?.runtime, routing: job?.routing }));
+check('G2R-12', `the runtime router chose ${EXPECT_PROFILE} (the manifest's first kind that is enabled here)`,
+  execRouting?.chosen?.profile === EXPECT_PROFILE && execRouting?.chosen?.adapter === ADAPTER,
+  j({ runtime: job?.runtime, execution_routing: execRouting }));
 
 // Negative control, same run, same surface: an absent pattern must come back match_count 0 - exactly what would
 // turn G2R-11 red. Without it, "match_count >= 1" says nothing about the wiring being real.
@@ -187,9 +199,13 @@ check('G2R-13', 'negative control: an absent pattern finishes with match_count 0
 
 // The four numbers. end_to_end = the whole job request; dispatch = POST -> the surface accepting it;
 // tool_ms = ripgrep itself, measured inside the container; overhead = everything else in the run.
+// What each number is: end_to_end = POST -> terminal record; dispatch = POST -> the surface answering (it
+// answers only when the job is already terminal for a run this short, so the two can be equal);
+// program_ms = the tool program inside the container (result.total_ms); tool_ms = ripgrep itself;
+// overhead = everything that is neither (docker start, staging, schema gate, HTTP).
 const toolMs = Number(job?.result?.tool_ms ?? 0);
-const totalMs = Number(job?.result?.total_ms ?? 0);
-console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} container_ms=${totalMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - dispatchMs - toolMs} polls=${polls} poll_ms=${pollMs}`);
+const programMs = Number(job?.result?.total_ms ?? 0);
+console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} program_ms=${programMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - programMs} polls=${polls} poll_ms=${pollMs}`);
 
 console.log(`RUN_URL ${runUrl}`);
 console.log(`RESULT ${n - f}/${n} checks passed, ${f} failed`);

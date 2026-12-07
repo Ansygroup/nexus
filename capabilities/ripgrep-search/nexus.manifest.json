@@ -80,9 +80,13 @@
       },
       "entrypoint": {
         "kind": "command",
-        "image": "ghcr.io/ansygroup/nexus-rg@sha256:fabb88ee2dfe2f9f6d022be4bdaa5f098f6f922f16ec8146d7f474e1f8e9307e",
+        "image": "ghcr.io/ansygroup/nexus-rg@sha256:0b4204e29b0b010bad944d3992a3fd7934643d7ddbdb4af70d3afcb3c12a55a8",
         "argv": [
-          "/work/input.json"
+          "python3",
+          "/usr/local/bin/run_search.py",
+          "/work/input.json",
+          "/corpus",
+          "4649aa9700619f94cf9c66876e9549d83420e16c"
         ]
       }
     },
@@ -160,9 +164,13 @@
       },
       "entrypoint": {
         "kind": "command",
-        "image": "ghcr.io/ansygroup/nexus-rg@sha256:fabb88ee2dfe2f9f6d022be4bdaa5f098f6f922f16ec8146d7f474e1f8e9307e",
+        "image": "ghcr.io/ansygroup/nexus-rg@sha256:0b4204e29b0b010bad944d3992a3fd7934643d7ddbdb4af70d3afcb3c12a55a8",
         "argv": [
-          "/work/input.json"
+          "python3",
+          "/usr/local/bin/run_search.py",
+          "/work/input.json",
+          "/corpus",
+          "4649aa9700619f94cf9c66876e9549d83420e16c"
         ]
       }
     }

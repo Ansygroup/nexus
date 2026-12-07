@@ -124,5 +124,5 @@ jobs:
       - name: teardown (dump the core log on failure)
         if: always()
         run: |
+          if [ -f /tmp/nexus-core.log ]; then echo "--- core log (last 120) ---"; tail -120 /tmp/nexus-core.log; fi
           if [ -f /tmp/nexus-core.pid ]; then kill "$(cat /tmp/nexus-core.pid)" 2>/dev/null || true; fi
-          if [ "${{ job.status }}" = "failure" ] && [ -f /tmp/nexus-core.log ]; then tail -80 /tmp/nexus-core.log; fi
