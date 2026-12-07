@@ -1,0 +1,75 @@
+name: publish-rg-image
+# The in-job tool image for text.search (owner decision 2026-12-07). Built once per run, pushed to GHCR, and the
+# digest it prints is the only thing that goes into the manifest: a tag can move, a digest cannot.
+#
+# Why an image at all: ADR-025 runs a `command` capability inside a digest-pinned image with no network, a
+# read-only root and a non-root user, and reads stdout as the result. That makes the image the approval unit
+# (`sandbox/images.allowlist`) and the thing that decides which binary ran.
+#
+# No secrets: the run's own ephemeral GITHUB_TOKEN pushes to this repository's package namespace.
+run-name: publish-rg-image ${{ github.run_id }}
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SHA: 4649aa9700619f94cf9c66876e9549d83420e16c
+      IMAGE: ghcr.io/ansygroup/nexus-rg
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: approval log gate (exact commit; a log, not an authority)
+        run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
+      - uses: actions/checkout@v4
+        with:
+          repository: BurntSushi/ripgrep
+          ref: 4649aa9700619f94cf9c66876e9549d83420e16c
+          path: third-party-src
+          persist-credentials: false
+      - name: build ripgrep at the pin
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/third-party-src"
+          [ "$(git rev-parse HEAD)" = "$SHA" ]
+          cargo build --release --locked
+          cp target/release/rg "$GITHUB_WORKSPACE/sandbox/rg_image/rg"
+      - name: stage the corpus next to the Dockerfile
+        run: |
+          set -euo pipefail
+          rm -rf sandbox/rg_image/corpus
+          cp -r sandbox/corpus sandbox/rg_image/corpus
+      - name: log in to GHCR with this run's token
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: build and push, then print the digest that belongs in the manifest
+        run: |
+          set -euo pipefail
+          docker build --label "org.opencontainers.image.revision=$SHA" -t "$IMAGE:$SHA" sandbox/rg_image
+          docker push "$IMAGE:$SHA"
+          DIGEST=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$SHA")
+          echo "IMAGE_DIGEST=$DIGEST" >> "$GITHUB_ENV"
+          echo "IMAGE_DIGEST=$DIGEST"
+          echo "### digest for the manifest" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - name: pull it back and prove the tool inside it works with no network and a read-only root
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE_DIGEST"
+          docker run --rm --network none --read-only --user 65534:65534 "$IMAGE_DIGEST" hello /corpus "$SHA" | tee /tmp/in_image.json
+          python3 - <<'PY'
+          import json
+          d = json.load(open('/tmp/in_image.json'))
+          assert d['match_count'] >= 1, d
+          assert d['commit_sha'].startswith('4649aa9700'), d
+          assert d['version'].startswith('ripgrep 14.1.1'), d
+          print(f"in-image run: match_count={d['match_count']} version={d['version']}")
+          PY
