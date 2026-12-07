@@ -5,7 +5,8 @@
 //      NEXUS_JOBS_BASE (job surface, default http://127.0.0.1:18090), NEXUS_JOBS_TOKEN,
 //      DASH_USER (default "ops"), DASH_PASSWORD_SHA256 (required: sha256 hex of the password),
 //      DASH_SESSION_SECRET (required: 16+ random chars), DASH_SECURE_COOKIE=1 behind TLS,
-//      DASH_SESSION_TTL_S (default 12h).
+//      DASH_SESSION_TTL_S (default 12h), NEXUS_DASHBOARD_ORG_TOKEN (an org-scoped token; without it the
+//      projects view refuses to pretend it has data).
 //
 // ADR-040: this process used to answer every request with no login while holding the root
 // token server-side, so anyone who could reach the port was an admin. Every route now needs a
@@ -33,6 +34,11 @@ const SESSION_TTL_S = Number(process.env.DASH_SESSION_TTL_S || 12 * 3600);
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(DIR, 'index.html');
 const JOBS_PAGE = path.join(DIR, 'jobs.html');
+const PROJECTS_PAGE = path.join(DIR, 'projects.html');
+// The projects view is org-scoped on purpose: a project is only visible to its own org. The read-scoped
+// token above is cross-org and org-less, so it cannot list projects; an org token is what answers. Read per
+// request so the page can say plainly when it is missing instead of showing an empty list that looks like data.
+const orgToken = () => (process.env.NEXUS_DASHBOARD_ORG_TOKEN || '').trim();
 
 if (!TOKEN) {
   console.error('NEXUS_DASHBOARD_TOKEN is required: mint a token with the read scope (POST /v1/admin/tokens) and set it. There is no root-token fallback (ADR-041 step 4).');
@@ -84,6 +90,7 @@ export function createDashboard() {
 
   return http.createServer(async (req, res) => {
     const url = req.url || '/';
+    const pathname = url.split('?')[0]; // a page route with ?id=... is the same page
     const ip = req.socket.remoteAddress || 'unknown';
 
     if (url === '/login') {
@@ -144,6 +151,38 @@ export function createDashboard() {
         res.writeHead(502, { 'content-type': 'application/json' });
         return res.end(JSON.stringify({ code: 'JOBS_SURFACE_UNREACHABLE', message: `no job surface at ${JOBS_BASE}` }));
       }
+    }
+    if (pathname === '/projects' || pathname === '/projects.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(fs.readFileSync(PROJECTS_PAGE));
+    }
+    // Projects are org-scoped (GET /v1/projects derives the org from the credential and refuses tenant query
+    // parameters), so this view needs an org token. Without one it says so: an empty list would be a lie.
+    if (url === '/api/projects') {
+      const t = orgToken();
+      if (!t) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ code: 'ORG_TOKEN_REQUIRED', message: 'set NEXUS_DASHBOARD_ORG_TOKEN to an org-scoped token: projects are only visible to their own org' }));
+      }
+      const r = await fetch(BASE + '/v1/projects', { headers: { authorization: `Bearer ${t}` } });
+      res.writeHead(r.status, { 'content-type': 'application/json' });
+      return res.end(await r.text());
+    }
+    const pm = url.match(/^\/api\/projects\/([0-9a-fA-F-]{36})$/);
+    if (pm) {
+      const t = orgToken();
+      if (!t) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ code: 'ORG_TOKEN_REQUIRED', message: 'set NEXUS_DASHBOARD_ORG_TOKEN to an org-scoped token' }));
+      }
+      const [pr, wr] = await Promise.all([
+        fetch(`${BASE}/v1/projects/${pm[1]}`, { headers: { authorization: `Bearer ${t}` } }),
+        fetch(`${BASE}/v1/projects/${pm[1]}/workspace`, { headers: { authorization: `Bearer ${t}` } }),
+      ]);
+      const project = await pr.json().catch(() => null);
+      const workspace = { status: wr.status, body: await wr.json().catch(() => null) };
+      res.writeHead(pr.status, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({ project, workspace }));
     }
     if (url === '/api/tasks') {
       const r = await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${TOKEN}` } });
