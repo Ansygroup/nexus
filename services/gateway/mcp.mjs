@@ -6,9 +6,25 @@ import fs from 'node:fs';
 import { Gateway } from './gateway.mjs';
 import { Planner } from './planner.mjs';
 import { ActionsRuntime } from './runtime_actions.mjs';
+import { RustRegistry } from './rust_registry.mjs';
 
 const token = process.env.NEXUS_GH_TOKEN_FILE ? fs.readFileSync(process.env.NEXUS_GH_TOKEN_FILE, 'utf8').trim() : process.env.NEXUS_GH_TOKEN;
-const gw = new Gateway({ dataDir: process.env.NEXUS_GATEWAY_DATA || new URL('./data', import.meta.url).pathname, runtime: new ActionsRuntime({ owner: process.env.NEXUS_RUNNER_OWNER || 'Ansygroup', repo: process.env.NEXUS_RUNNER_REPO || 'nexus', token }) });
+// The level is the core's, not this process's memory: with NEXUS_CORE_URL set, every level this server answers with
+// is read from the core's registry (cached for a few seconds, so one search does not make one request per capability).
+// An unreachable core reports nothing, and nothing means `claimed` - the ladder fails closed, never open.
+function coreLevelResolver(url) {
+  const reg = new RustRegistry({ base: url, orgToken: process.env.NEXUS_CORE_TOKEN || '', rootToken: process.env.NEXUS_CORE_ROOT_TOKEN || '' });
+  let snap = { at: 0, byKey: new Map() };
+  return async (c) => {
+    if (Date.now() - snap.at > 5000) {
+      try { snap = { at: Date.now(), byKey: new Map((await reg.list()).map((i) => [i.key, i.evidence_level])) }; }
+      catch { snap = { at: Date.now(), byKey: new Map() }; }
+    }
+    return snap.byKey.get(c.key) ?? 'claimed';
+  };
+}
+const coreUrl = process.env.NEXUS_CORE_URL;
+const gw = new Gateway({ dataDir: process.env.NEXUS_GATEWAY_DATA || new URL('./data', import.meta.url).pathname, levelOf: coreUrl ? coreLevelResolver(coreUrl) : null, runtime: new ActionsRuntime({ owner: process.env.NEXUS_RUNNER_OWNER || 'Ansygroup', repo: process.env.NEXUS_RUNNER_REPO || 'nexus', token }) });
 const planner = new Planner(gw);
 const TOOLS = [
   { name: 'run_plan', description: 'Run a multi-capability plan: steps [{id, capability, input}], input values may be {"$ref":"stepId.field"}. Validated before any execution; only tested/executed capabilities.', inputSchema: { type: 'object', required: ['steps'], properties: { steps: { type: 'array', items: { type: 'object' } } } } },
