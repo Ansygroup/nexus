@@ -224,19 +224,22 @@ canonical payload, never by trusting the server's own answer.
 
 9/9 in CI run 47392169118 (job `keychain`), 2026-12-04.
 
-Still open, and not claimed as passing:
+Closed since the table above, each checked against the code on the date shown:
 
 - ~~**K-4 no leak in the server log.**~~ Built, checked against the code 2026-12-07:
   `services/core/scripts/run_keychain_e2e.sh:212-233` greps the log all four starts wrote for every seed
   (K-4.1, including the ES256 seed when the rotation produced one), and proves the grep can fail by planting
   a seed in a copy of the same log and finding it. It is one pass over the whole log at the end, not a grep
   after each phase; the assertion K-4 asked for is there.
-- **K-5 honest fallback, and a defect it exposes.** With no seed the core generates an ephemeral key and
-  warns, as designed. But `receipt_chain_sync` still inserts that key's row, and an ephemeral key has no
-  predecessor to be attested by, so one start without the seed writes an unattested row into an
-  append-only table and `chain_ok` stays false from then on. The fix is to sync the chain only when the
-  key is persistent (and to say so in the warning); until then, running the core without
-  `NEXUS_RECEIPT_KEY` against a real database damages its chain.
+- ~~**K-5 honest fallback, and a defect it exposes.**~~ Built, checked against the code 2026-12-07.
+  The defect it named is closed. `services/core/src/main.rs:192-197` calls `receipt_chain_sync` only when
+  `receipt.persistent`; an ephemeral key never gets a row in the append-only chain, so one start without a
+  seed no longer leaves an unattested row behind and `chain_ok` is not damaged. The warning at
+  `main.rs:193` says exactly that in the log: "is ephemeral, is NOT added to the key chain".
+  Pinned by K-5.1 in `services/core/sim/keychain_e2e.mjs:185-200`, run as phase 5 of
+  `services/core/scripts/run_keychain_e2e.sh` in the `keychain` CI job: with no seed the core starts and
+  signs with the ephemeral key, the chain is unchanged, `chain_ok` stays true, and the log carries the
+  warning.
 
 ## Open questions for the owner
 
