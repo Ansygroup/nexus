@@ -42,7 +42,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 20] = [
+const MIGRATIONS: [(&str, &str); 21] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -71,6 +71,7 @@ const MIGRATIONS: [(&str, &str); 20] = [
     ("0018_x402_settle_kind", include_str!("../migrations/0018_x402_settle_kind.sql")),
     ("0019_public_evidence_verification", include_str!("../migrations/0019_public_evidence_verification.sql")),
     ("0020_runtime_profile_container_us", include_str!("../migrations/0020_runtime_profile_container_us.sql")),
+    ("0021_locally_proved_level", include_str!("../migrations/0021_locally_proved_level.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -303,6 +304,7 @@ async fn main() {
         .route("/v1/sandbox/projects/{project_id}/repin-request", post(gr::request_repin))
         .route("/v1/projects/{project_id}/analyze", post(c::analyze_project))
         .route("/v1/sandbox/projects/{project_id}/trust", post(c::sandbox_trust))
+        .route("/v1/sandbox/capabilities/{capability_id}/evidence/local-proof", post(c::local_proof))
         .route("/v1/capabilities", get(c::list_capabilities))
         .route("/v1/capabilities/{capability_id}", get(c::get_capability))
         .route("/v1/projects/{id}/analyze-dispatch", post(c::analyze_dispatch))

@@ -46,6 +46,8 @@
   .meta { color: var(--dim); font-size: 12.5px; margin-top: 6px; display: flex; flex-wrap: wrap; gap: 14px; }
   .goal { margin-top: 8px; }
   .summary { margin-top: 6px; color: var(--ink); font-size: 13px; }
+  .local-proof { margin-top: 8px; padding: 8px 10px; border-left: 3px solid #a371f7; background: #1f1730;
+    color: #d2b8ff; font-size: 13px; }
   .warn { margin-top: 8px; padding: 8px 10px; border-left: 3px solid #d29922; background: #2b230f;
           color: #f0d58c; font-size: 12.5px; border-radius: 4px; }
   pre { margin: 8px 0 0; padding: 10px; background: #0b0f14; border: 1px solid var(--line);
@@ -130,6 +132,7 @@ function render(jobs) {
         <span class="meta" style="margin:0">${esc(j.runtime || 'runtime —')}</span>
       </div>
       ${j.goal ? `<div class="goal">${esc(j.goal)}</div>` : ''}
+      ${j.routing && j.routing.locally_proved ? '<div class="local-proof">مُثبت على الجهاز — مش من الـCI · proved on this machine, not by CI</div>' : ''}
       ${j.summary ? `<div class="summary">${esc(j.summary)}</div>` : ''}
       ${warningsOf(j).map((w) => `<div class="warn">${esc(w)}</div>`).join('')}
       ${j.routing ? `<div class="meta"><span>picked by ${esc(j.routing.source)}: ${esc(j.routing.chosen)} · score ${esc(j.routing.score)} · ${esc((j.routing.matched_terms || []).join(', '))}</span></div>` : ''}
