@@ -123,7 +123,9 @@ const t0 = Date.now();
 const started = await api('POST', '/v1/jobs', { goal: GOAL, input: { pattern: PATTERN }, timeout_seconds: TIMEOUT });
 const dispatchMs = Date.now() - t0;
 if (started.status !== 201 && started.status !== 202) {
-  console.error('job refused', started.status, started.text.slice(0, 500));
+  // The record itself says why: print all of it, plus the execution error when the surface returned one.
+  console.error('JOB_START ' + JSON.stringify(started.json));
+  console.error('job refused', started.status, started.text);
   process.exit(1);
 }
 
