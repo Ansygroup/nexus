@@ -70,6 +70,12 @@ jobs:
           ref: 4649aa9700619f94cf9c66876e9549d83420e16c
           path: third-party-src
           persist-credentials: false
+      - name: cache the pinned ripgrep build (28s of the same run)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third-party-src -> target
+          key: ripgrep-${{ env.SHA }}
+          cache-on-failure: false
       - name: "verify pinned commit, build ripgrep (network to crates.io only)"
         run: |
           set -euo pipefail
@@ -86,6 +92,13 @@ jobs:
       - name: ephemeral runner keypair (Ed25519, this run only, files never echoed)
         run: |
           node -e "const c=require('node:crypto');const k=c.generateKeyPairSync('ed25519');const fs=require('node:fs');fs.writeFileSync('/tmp/runner_pub.json',JSON.stringify([k.publicKey.export({format:'jwk'})]));fs.writeFileSync('/tmp/runner_priv.json',JSON.stringify(k.privateKey.export({format:'jwk'})));"
+      - name: cache the core's cargo registry and target dir (the build was 59s of a 204s run)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: services/core -> target
+          key: core-live-github
+          # The feature flag is part of the key: a build with live-github is not the build without it.
+          cache-on-failure: false
       - name: build the core with live GitHub
         working-directory: services/core
         run: cargo build --locked --features live-github
