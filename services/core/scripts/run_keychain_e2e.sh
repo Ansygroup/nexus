@@ -43,10 +43,22 @@ restart() { # restart <migrations 1|0> [KEY=VALUE ...]
 }
 
 FAILS=0
+# A phase that fails has to say so itself: which phase, which exit code, and what it was doing. On 2026-12-07 one
+# local run printed "failed phases 1" while every phase printed "RESULT ... 0 failed", and nothing in the output
+# said which phase exited non-zero or why - it took four more runs to conclude it could not be reproduced. The
+# diagnostic is here rather than in the phase bodies so every phase, present and future, carries it.
 phase() { # phase <n> <description>
   echo "== K phase $1: $2"
-  KC_PHASE="$1" node sim/keychain_e2e.mjs
-  [ $? -eq 0 ] || FAILS=$((FAILS + 1))
+  local out rc
+  out="$(KC_PHASE="$1" node sim/keychain_e2e.mjs 2>&1)"; rc=$?
+  printf '%s\n' "$out"
+  [ "$rc" -eq 0 ] && return 0
+  FAILS=$((FAILS + 1))
+  echo "FAIL [phase $1] \"$2\" exited $rc after $(printf '%s\n' "$out" | wc -l) lines of output"
+  echo "  last check lines:"
+  printf '%s\n' "$out" | grep -E '^(PASS|FAIL|FATAL|RESULT)' | tail -3 | sed 's/^/    /'
+  echo "  last output line: $(printf '%s\n' "$out" | tail -1)"
+  echo "  command: KC_PHASE=$1 node sim/keychain_e2e.mjs"
 }
 
 restart 1 NEXUS_RECEIPT_KEY="$SEED1" || exit 2
@@ -81,7 +93,10 @@ else
   echo "FAIL [K-6.2] seed file missing or wrong mode: $(stat -c %a "$ROT_OUT" 2>&1)"; FAILS=$((FAILS + 1))
 fi
 SEED3=$(cat "$ROT_OUT" 2>/dev/null)
-if node -e 'process.exit(Buffer.from(process.argv[1],"base64url").length === 32 ? 0 : 1)' "$SEED3"; then
+# The seed goes through the environment, never argv: a base64url seed can begin with "-", and node then reads it as
+# an option ("node: bad option: -vsa...") - which fails this check on a good file and prints the seed into the log.
+# Seen 2026-12-07; a 1-in-64 false failure and a real seed leak in the runner output.
+if SEED3="$SEED3" node -e 'process.exit(Buffer.from(process.env.SEED3,"base64url").length === 32 ? 0 : 1)'; then
   echo "PASS [K-6.3] the file holds one 32-byte seed (base64url) and nothing else"
 else
   echo "FAIL [K-6.3] the file is not a 32-byte seed"; FAILS=$((FAILS + 1))
