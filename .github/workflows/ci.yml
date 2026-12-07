@@ -449,8 +449,12 @@ jobs:
           echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
           echo "== digest schedule: install twice gives one entry, other cron lines stay, uninstall removes only ours"
           sudo apt-get install -y -qq cron >/dev/null 2>&1
-          ( crontab -l 2>/dev/null; echo "5 4 * * * echo unrelated-ci-line"; echo "0 3 * * * /usr/bin/backup.sh" ) | crontab -
+          # "|| true" matters: under bash -e a failing 'crontab -l' (no crontab yet) aborts the subshell
+          # before the echoes run, so the seed wrote an empty table and the check below had nothing to keep.
+          ( crontab -l 2>/dev/null || true; echo "5 4 * * * echo unrelated-ci-line"; echo "0 3 * * * /usr/bin/backup.sh" ) | crontab -
+          echo "crontab after seeding:"; crontab -l | sed 's/^/  /' 
           scripts/digest-cron.sh install >/dev/null; scripts/digest-cron.sh install | tee /tmp/c1.log
+          echo "crontab after installing twice:"; crontab -l | sed 's/^/  /' 
           check "exactly one nexus-digest entry after installing twice" 'test "$(crontab -l | grep -c nexus-digest)" = 1'
           check "unrelated cron lines preserved (two of them)" 'test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
           scripts/digest-cron.sh uninstall
