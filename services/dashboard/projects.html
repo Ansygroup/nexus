@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS projects</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #0d1117; color: #c9d1d9; margin: 0; padding: 24px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .sub { color: #8b949e; margin-bottom: 20px; }
+  a { color: #58a6ff; }
+  .cards { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 10px 14px; min-width: 110px; }
+  .card b { display: block; font-size: 18px; }
+  .card span { color: #8b949e; font-size: 12px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #21262d; white-space: nowrap; }
+  th { color: #8b949e; font-weight: normal; }
+  button { font: inherit; background: #21262d; color: #c9d1d9; border: 1px solid #30363d; border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+  button:hover { background: #30363d; }
+  #err { color: #f85149; margin: 10px 0; white-space: pre-wrap; }
+  .mono { color: #8b949e; }
+  .warn { color: #d29922; }
+</style>
+</head>
+<body>
+<p><a href="/">tasks</a> · <a href="/jobs">jobs</a> · <b>projects</b></p>
+<h1 id="title">NEXUS projects</h1>
+<div class="sub" id="sub">one org's projects, with the workspace the core keeps for each one</div>
+<div id="err"></div>
+<div id="body"></div>
+<script>
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = (sha) => (sha || '').slice(0, 12);
+const bytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KiB' : (n / 1048576).toFixed(2) + ' MiB';
+const when = (s) => (s ? String(s).slice(0, 19).replace('T', ' ') : '—');
+const params = new URLSearchParams(location.search);
+const id = params.get('id');
+
+async function json(url) {
+  const r = await fetch(url);
+  const body = await r.json().catch(() => null);
+  if (!r.ok) {
+    const e = new Error(body?.message || body?.code || ('HTTP ' + r.status));
+    e.code = body?.code; e.status = r.status;
+    throw e;
+  }
+  return body;
+}
+
+async function list() {
+  const { items } = await json('/api/projects');
+  const el = document.getElementById('body');
+  if (!items.length) {
+    el.innerHTML = '<div class="sub">no projects in this org yet. Register one with <span class="mono">POST /v1/projects</span>.</div>';
+    return;
+  }
+  el.innerHTML = `<table><thead><tr><th>name</th><th>source</th><th>last commit</th><th>trust</th><th>created</th><th></th></tr></thead><tbody>` +
+    items.map((p) => `<tr>
+      <td>${esc(p.name)}</td>
+      <td class="mono">${esc(p.source?.repo || p.source?.fixture || p.source?.kind || '')}</td>
+      <td class="mono" title="${esc(p.source?.commit_sha)}">${esc(short(p.source?.commit_sha))}</td>
+      <td>${esc(p.trust_level || '')}</td>
+      <td class="mono">${esc(when(p.created_at))}</td>
+      <td><button data-open="${esc(p.id)}">open</button></td>
+    </tr>`).join('') + '</tbody></table>';
+  for (const b of el.querySelectorAll('button[data-open]')) {
+    b.onclick = () => { location.search = '?id=' + encodeURIComponent(b.dataset.open); };
+  }
+}
+
+async function detail(pid) {
+  const { project: p, workspace: w } = await json('/api/projects/' + pid);
+  if (!p) throw new Error('project not found');
+  document.getElementById('title').textContent = p.name;
+  document.getElementById('sub').innerHTML = `<a href="/projects">all projects</a> · <span class="mono">${esc(p.id)}</span>`;
+  const versions = (p.versions || []).map((v) => `<tr><td class="mono" title="${esc(v.commit_sha)}">${esc(short(v.commit_sha))}</td><td class="mono">${esc(v.resolved_ref || '—')}</td><td class="mono">${esc(when(v.created_at))}</td></tr>`).join('');
+  const ws = w.status === 200 && w.body
+    ? `<div class="cards">
+        <div class="card"><b>${bytes(w.body.bytes || 0)}</b><span>on disk</span></div>
+        <div class="card"><b>${esc(w.body.quota_mb)} MiB</b><span>quota${w.body.over_quota ? ' · <span class="warn">over</span>' : ''}</span></div>
+        <div class="card"><b>${esc(w.body.run_count)}</b><span>runs</span></div>
+        <div class="card"><b>${w.body.exists ? 'yes' : 'no'}</b><span>tree exists</span></div>
+        <div class="card"><b class="mono" style="font-size:12px;word-break:break-all">${esc(w.body.path)}</b><span>workspace path</span></div>
+      </div>
+      <div class="sub">last used ${esc(when(w.body.last_used_at))}${w.body.reset_at ? ' · reset ' + esc(when(w.body.reset_at)) : ''}</div>`
+    : `<div class="sub warn">workspace metadata: HTTP ${esc(w.status)} ${esc(w.body?.code || w.body?.message || '')}</div>`;
+  document.getElementById('body').innerHTML = `
+    <table><tbody>
+      <tr><th>source</th><td class="mono">${esc(p.source?.repo || p.source?.fixture || p.source?.kind || '')}</td></tr>
+      <tr><th>last commit</th><td class="mono">${esc(p.source?.commit_sha || '')}</td></tr>
+      <tr><th>status</th><td>${esc(p.status || '')}</td></tr>
+      <tr><th>trust</th><td>${esc(p.trust_level || '')}</td></tr>
+      <tr><th>created</th><td class="mono">${esc(when(p.created_at))}</td></tr>
+    </tbody></table>
+    <h1 style="margin-top:24px;font-size:16px">workspace</h1>
+    ${ws}
+    <h1 style="margin-top:24px;font-size:16px">versions</h1>
+    ${versions ? `<table><thead><tr><th>commit</th><th>resolved ref</th><th>recorded</th></tr></thead><tbody>${versions}</tbody></table>` : '<div class="sub">no versions recorded for this project.</div>'}`;
+}
+
+(async () => {
+  try {
+    if (id) await detail(id); else await list();
+  } catch (e) {
+    const err = document.getElementById('err');
+    if (e.code === 'ORG_TOKEN_REQUIRED') {
+      err.textContent = 'the projects view needs an org-scoped token: ' + e.message;
+    } else {
+      err.textContent = 'could not load projects: ' + e.message;
+    }
+    document.getElementById('body').innerHTML = '';
+  }
+})();
+</script>
+</body>
+</html>

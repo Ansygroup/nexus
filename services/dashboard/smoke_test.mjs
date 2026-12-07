@@ -21,6 +21,21 @@ const mintRes = await fetch(`${CORE}/v1/admin/tokens`, {
 });
 if (mintRes.status !== 201) { console.error(`FATAL: could not mint a read token for the dashboard: ${mintRes.status} ${await mintRes.text()}`); process.exit(2); }
 process.env.NEXUS_DASHBOARD_TOKEN = (await mintRes.json()).token;
+
+// The projects view is org-scoped, so it needs an org token: create an org and one project with the root
+// token while it is still here, then drop the root token as before.
+const idem = () => crypto.randomBytes(16).toString('hex');
+const rootAuth = { 'content-type': 'application/json', authorization: `Bearer ${process.env.NEXUS_ROOT_TOKEN}`, 'idempotency-key': idem() };
+const orgRes = await fetch(`${CORE}/v1/sandbox/orgs`, { method: 'POST', headers: rootAuth, body: JSON.stringify({ name: 'dash-projects' }) });
+if (orgRes.status !== 201) { console.error(`FATAL: could not create the dashboard org: ${orgRes.status} ${await orgRes.text()}`); process.exit(2); }
+const org = await orgRes.json();
+const projRes = await fetch(`${CORE}/v1/projects`, {
+  method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${org.dev_token}`, 'idempotency-key': idem() },
+  body: JSON.stringify({ name: 'dash-project', source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: crypto.randomBytes(20).toString('hex') } }),
+});
+if (projRes.status !== 201) { console.error(`FATAL: could not create the dashboard project: ${projRes.status} ${await projRes.text()}`); process.exit(2); }
+const PROJECT = await projRes.json();
+const ORG_TOKEN = org.dev_token;
 delete process.env.NEXUS_ROOT_TOKEN;
 
 const { createDashboard } = await import('./server.mjs');
@@ -70,6 +85,43 @@ try {
   // No job surface runs in this suite: the proxy must say so (502 + code), never pretend an empty list.
   check('DASH-6', 'job proxy reports a missing job surface instead of faking an empty list',
     jl.status === 502 && jbody.code === 'JOBS_SURFACE_UNREACHABLE', `status=${jl.status} ${JSON.stringify(jbody).slice(0, 120)}`);
+
+  // The projects view: no org token must refuse, never show an empty list that looks like data.
+  delete process.env.NEXUS_DASHBOARD_ORG_TOKEN;
+  const pjNoToken = await fetch(`${base}/api/projects`, { headers: h });
+  const pjNoTokenBody = await pjNoToken.json().catch(() => ({}));
+  check('DASH-P1', 'without an org token the projects view refuses (503 ORG_TOKEN_REQUIRED), it does not return an empty list',
+    pjNoToken.status === 503 && pjNoTokenBody.code === 'ORG_TOKEN_REQUIRED', `status=${pjNoToken.status} ${JSON.stringify(pjNoTokenBody).slice(0, 160)}`);
+
+  process.env.NEXUS_DASHBOARD_ORG_TOKEN = ORG_TOKEN;
+  const pj = await fetch(`${base}/api/projects`, { headers: h });
+  const pjBody = await pj.json().catch(() => ({}));
+  check('DASH-P2', 'with an org token the list carries the org project with its last commit',
+    pj.status === 200 && (pjBody.items || []).some((x) => x.id === PROJECT.id && x.name === 'dash-project' && /^[0-9a-f]{40}$/.test(x.source?.commit_sha || '') && x.source?.kind === 'local_fixture'),
+    `status=${pj.status} n=${pjBody.items?.length}`);
+
+  const pd = await fetch(`${base}/api/projects/${PROJECT.id}`, { headers: h });
+  const pdBody = await pd.json().catch(() => ({}));
+  const wsPath = pdBody.workspace?.body?.path || '';
+  check('DASH-P3', 'opening a project returns the project and its workspace metadata together (path ends with org/project)',
+    pd.status === 200 && pdBody.project?.name === 'dash-project' && pdBody.workspace?.status === 200 && wsPath.endsWith(`${org.org_id}/${PROJECT.id}`),
+    `status=${pd.status} ws=${pdBody.workspace?.status} path=${wsPath}`);
+
+  const pp = await fetch(`${base}/projects`, { headers: h });
+  const ppHtml = await pp.text();
+  check('DASH-P4', 'the projects page serves and carries the list and the open control',
+    pp.status === 200 && ppHtml.includes('NEXUS projects') && ppHtml.includes('/api/projects') && ppHtml.includes('data-open'), `status=${pp.status}`);
+
+  // A page route with ?id=... is the same page. Missing this is invisible without a browser, and it made the
+  // open button land on "not found" (found by screenshotting the page, not by the earlier check).
+  const ppq = await fetch(`${base}/projects?id=${PROJECT.id}`, { headers: h });
+  const ppqHtml = await ppq.text();
+  check('DASH-P6', 'the projects page with ?id=... serves the page (the open button must not land on not found)',
+    ppq.status === 200 && ppqHtml.includes('NEXUS projects'), `status=${ppq.status}`);
+
+  const missing = await fetch(`${base}/api/projects/00000000-0000-4000-8000-000000000000`, { headers: h });
+  check('DASH-P5', 'a project that does not exist is reported as 404, not as an empty success',
+    missing.status === 404, `status=${missing.status}`);
 
   const states = new Set(body.tasks.map((x) => x.state));
   check('DASH-4', 'earlier suites left settled work visible (SETTLED present)', states.has('SETTLED'), [...states].join(','));
