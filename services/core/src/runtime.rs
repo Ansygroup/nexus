@@ -520,11 +520,20 @@ mod tests {
         let reg = Registry::new(false);
         let job = |ep: Value| JobSpec { execution_id: Uuid::new_v4(), capability_key: "text.word_count".into(), entrypoint: ep,
             input: json!({"text": "one two three"}), output_schema: json!({"type":"object"}), timeout_seconds: 10, org_id: None, project_id: None };
-        for k in ["github_actions", "container", "gpu", "local"] {
+        for k in ["github_actions", "container", "gpu"] {
             let e = reg.get(k).unwrap().validate(&job(json!({"kind":"mock","handler":"word_count"}))).await.unwrap_err();
             assert_eq!(e.code(), "RUNTIME_NOT_ENABLED");
             assert!(reg.get(k).unwrap().submit(job(json!({"kind":"mock","handler":"word_count"}))).await.is_err());
         }
+        // `local` is enabled, and it runs exactly one handler: fetch_url. Everything else is refused before any
+        // socket opens, including a loopback target when the test switch is off.
+        let l = reg.get("local").unwrap();
+        assert!(l.validate(&job(json!({"kind":"mock","handler":"word_count"}))).await.is_err());
+        assert!(l.validate(&job(json!({"kind":"local","handler":"word_count"}))).await.is_err());
+        let private = l.submit(job(json!({"kind":"local","handler":"fetch_url"}))).await.unwrap();
+        assert_eq!(private.status, RunStatus::Failed);
+        let err = l.status(&private.provider_execution_id).await.unwrap().error.unwrap();
+        assert_eq!(err["code"], "URL_NOT_PUBLIC");
         let m = reg.get("mock").unwrap();
         assert!(m.validate(&job(json!({"kind":"command","argv":["sh","-c","id"]}))).await.is_err());
         let r = m.submit(job(json!({"kind":"mock","handler":"word_count"}))).await.unwrap();
