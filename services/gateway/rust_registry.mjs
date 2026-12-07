@@ -42,7 +42,9 @@ export class RustRegistry {
       const ev = c.evidence.find((e) => e.type === 'contract_test' && e.ok && e.pinned_commit_sha === c.commit_sha);
       if (!ev || it.evidence_level === 'tested' || it.evidence_level === 'executed') { out.push({ key: it.key, pushed: false, reason: ev ? 'already at or above tested' : 'no passing contract test in gateway' }); continue; }
       const art = crypto.createHash('sha256').update(JSON.stringify(ev)).digest('hex');
-      const a = await this.call('POST', `/v1/sandbox/capabilities/${it.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: art, details: { run_url: ev.run_url ?? null, pinned_commit_sha: ev.pinned_commit_sha, gateway_execution_id: ev.execution_id ?? null } }, true);
+      // ADR-048: `tested` needs public proof the core can re-fetch. The gateway publishes the evidence record as
+      // the artifact and passes both URLs; without them the core refuses and nothing is raised.
+      const a = await this.call('POST', `/v1/sandbox/capabilities/${it.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: art, run_url: ev.run_url ?? null, artifact_url: ev.artifact_url ?? null, details: { run_url: ev.run_url ?? null, artifact_url: ev.artifact_url ?? null, pinned_commit_sha: ev.pinned_commit_sha, gateway_execution_id: ev.execution_id ?? null } }, true);
       const l = a.status === 201 ? await this.call('POST', `/v1/sandbox/capabilities/${it.id}/level`, { level: 'tested' }, true) : null;
       out.push({ key: it.key, pushed: a.status === 201 && l?.status === 200, evidence_status: a.status, level_status: l?.status ?? null, error: a.status === 201 && l?.status === 200 ? null : (a.status !== 201 ? a.text : l.text).slice(0, 300) });
     }

@@ -140,6 +140,10 @@ jobs:
           unset KEYS2
           start 1 NEXUS_EVIDENCE_IMPORT_KEYS="[$PUB,$PUB2]" || exit 1
           echo "== evidence import (signed trusted-runner evidence + negative tests)"; NEXUS_RUNNER_PRIV_JWK="$NEXUS_RUNNER_PRIV_JWK" NEXUS_RUNNER_PRIV_JWK_ES256="$NEXUS_RUNNER_PRIV_JWK_ES256" node sim/evidence_import.mjs 2>&1 | tee /tmp/evidence_import.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # `tested` is the one level an unsigned record can reach, so the record has to carry proof anyone can
+          # re-run: both URLs fetched anonymously, the artifact hashed. The suite runs a local HTTP server, so the
+          # four refusals and the one acceptance are proven offline.
+          echo "== tested evidence needs public, re-runnable proof (local server)"; node sim/tested_evidence_public.mjs 2>&1 | tee /tmp/tested_public.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== approvals (M3 human-approval 202 path)"; node sim/approvals_e2e.mjs 2>&1 | tee /tmp/approvals.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== reputation detail (M3)"; node sim/reputation_e2e.mjs 2>&1 | tee /tmp/reputation.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Live tier of the lifecycle E2E against the running core (real server + Postgres; mock runtime stand-in,

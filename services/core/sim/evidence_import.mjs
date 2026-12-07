@@ -72,7 +72,7 @@ async function main() {
   const plain = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'executed', kind: 'executed_run', artifact_sha256: ART });
   check('T-EVIMP-6', 'plain evidence endpoint no longer accepts executed (import required)', plain.status === 403 && plain.json?.code === 'EVIDENCE_IMPORT_REQUIRED', j(plain));
   const plainTested = await nx.adminCall('POST', `/v1/sandbox/capabilities/${cap.id}/evidence`, { level: 'tested', kind: 'test_run', artifact_sha256: ART });
-  check('T-EVIMP-7', 'plain evidence endpoint still accepts tested (unchanged path)', plainTested.status === 201, j(plainTested));
+  check('T-EVIMP-7', 'plain evidence endpoint refuses tested with no public proof: run_url and artifact_url are required now', plainTested.status === 400 && plainTested.json?.code === 'EVIDENCE_URL_REQUIRED', j(plainTested));
 
   const env0 = envelope(cap.id);
   const noAdapter = await imp(cap.id, { ...env0, signature: sign(privJwk, env0) });

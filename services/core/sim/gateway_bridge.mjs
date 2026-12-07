@@ -1,5 +1,5 @@
 // Gateway -> Rust/Postgres registry bridge test. Needs nexus-core on NEXUS_BASE with NEXUS_ROOT_TOKEN. No runtime is used (no execution).
-import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import crypto from 'node:crypto'; import http from 'node:http';
 import { Nexus, mintSuiteTokens } from './nexus_client.mjs';
 import { Gateway } from '../../gateway/gateway.mjs'; import { RustRegistry } from '../../gateway/rust_registry.mjs';
 const nx = new Nexus(process.env.NEXUS_BASE || 'http://127.0.0.1:18080', process.env.NEXUS_ROOT_TOKEN);
@@ -32,7 +32,23 @@ const A = items2.find((c) => c.key === 'repo.analyze' && c.commit_sha === SHA1);
 const none = await rr.call('POST', `/v1/sandbox/capabilities/${A.id}/level`, { level: 'tested' }, true);
 check('core refuses raising to tested without a stored evidence record', none.status === 409, none.text);
 let pe = await rr.pushEvidence(gw); check('no passing contract test in gateway -> nothing pushed', pe.every((x) => !x.pushed), JSON.stringify(pe));
-const cA = gw.describe('repo.analyze'); cA.commit_sha = SHA1; cA.evidence.push({ type: 'contract_test', ok: true, execution_id: 'fake-exec-1', run_url: 'https://example.invalid/fake-run', pinned_commit_sha: SHA1, at: new Date().toISOString() });
+const cA = gw.describe('repo.analyze'); cA.commit_sha = SHA1;
+// ADR-048: a passing contract test only becomes `tested` if its artifact is published where the core (and
+// anyone else) can fetch and hash it. Refusal first: no public artifact, no proof.
+cA.evidence.push({ type: 'contract_test', ok: true, execution_id: 'fake-exec-0', run_url: 'https://example.invalid/fake-run', pinned_commit_sha: SHA1, at: new Date().toISOString() });
+pe = await rr.pushEvidence(gw);
+const noArt = pe.find((x) => x.key === 'repo.analyze');
+check('contract test with no public artifact -> refused, level stays claimed', noArt?.pushed === false && noArt?.evidence_status === 400 && /EVIDENCE_URL_REQUIRED/.test(noArt?.error || ''), JSON.stringify(pe));
+cA.evidence.pop();
+// Then the acceptance: a run page and the evidence record served publicly, both reachable without a credential.
+const pub = http.createServer((req, res) => {
+  if (req.url === '/run') { res.writeHead(200); res.end('contract test run'); return; }
+  if (req.url === '/artifact') { const e = gw.describe('repo.analyze').evidence.slice(-1)[0]; res.writeHead(200); res.end(JSON.stringify(e)); return; }
+  res.writeHead(404); res.end('no');
+});
+await new Promise((r) => pub.listen(0, '127.0.0.1', r));
+const PUB = (p) => `http://127.0.0.1:${pub.address().port}${p}`;
+cA.evidence.push({ type: 'contract_test', ok: true, execution_id: 'fake-exec-1', pinned_commit_sha: SHA1, at: new Date().toISOString(), run_url: PUB('/run'), artifact_url: PUB('/artifact') });
 gw.describe('manifest.draft').commit_sha = SHA1;
 pe = await rr.pushEvidence(gw); const pa = pe.find((x) => x.key === 'repo.analyze');
 check('passing contract test pushed as tested evidence, core raised the level', pa?.pushed === true, JSON.stringify(pe));
@@ -40,4 +56,5 @@ const after = (await rr.list()).find((c) => c.id === A.id); check('core catalogu
 pe = await rr.pushEvidence(gw); check('second push is a no-op (already at tested)', pe.find((x) => x.key === 'repo.analyze')?.pushed === false);
 const ex = await rr.call('POST', `/v1/sandbox/capabilities/${A.id}/evidence`, { level: 'executed', kind: 'isolated_execution', execution_id: crypto.randomUUID(), artifact_sha256: 'a'.repeat(64) }, true);
 check('core refuses executed evidence without its own isolated execution (no way to fake it from the gateway)', ex.status >= 400, ex.text);
+pub.close();
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
