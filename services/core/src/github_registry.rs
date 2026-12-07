@@ -191,6 +191,11 @@ fn db_refusal(e: sqlx::Error, code: &'static str) -> ApiError {
 }
 
 /// Root only (stand-in for NEXUS's own analysers, test runners and isolated runtimes): store an evidence record.
+///
+/// `executed` is refused here: it needs the signed import. `tested` is accepted unsigned, but only with
+/// public proof that anyone can re-run: `run_url` and `artifact_url` both fetched anonymously at record
+/// time, and the artifact hashing to `artifact_sha256`. A check that needs our own key would only prove
+/// that we looked, so there is no key on this path (decision 2026-12-07).
 pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
     auth::require_admin(&st, &h, "registry:write").await?;
@@ -201,17 +206,37 @@ pub async fn add_evidence(st: S, Path(id): Path<Uuid>, h: HeaderMap, body: Bytes
     }
     let kind = s(&b, "kind")?;
     let art = s(&b, "artifact_sha256")?;
+    // Fetched before the transaction opens: a slow public URL must not hold a database connection. The
+    // outcome is stored with the row, so the check runs once and the record carries its result.
+    let public_proof = if level == "tested" {
+        let run_url = b.get("run_url").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty())
+            .ok_or_else(|| ApiError::bad("EVIDENCE_URL_REQUIRED", "a `tested` record needs run_url: the public page that shows the run"))?;
+        let artifact_url = b.get("artifact_url").and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty())
+            .ok_or_else(|| ApiError::bad("EVIDENCE_URL_REQUIRED", "a `tested` record needs artifact_url: the public bytes anyone can hash"))?;
+        let seen = crate::public_evidence::verify(run_url, artifact_url, &art)?;
+        Some((run_url.to_string(), artifact_url.to_string(), seen))
+    } else {
+        None
+    };
     let exec = b.get("execution_id").and_then(|v| v.as_str()).map(Uuid::parse_str).transpose().map_err(|_| ApiError::bad("BAD_FIELD", "execution_id"))?;
     let cap = sqlx::query("SELECT org_id FROM capabilities WHERE id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
     let org: Uuid = cap.get("org_id");
     let mut tx = st.pool.begin().await?;
-    let r = sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,'sandbox-root') RETURNING id")
+    let r = sqlx::query("INSERT INTO capability_evidence(capability_id, org_id, level, kind, execution_id, artifact_sha256, details, recorded_by, run_url, artifact_url, verified_at, verified_artifact_sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,'sandbox-root',$8,$9,$10,$11) RETURNING id")
         .bind(id).bind(org).bind(&level).bind(&kind).bind(exec).bind(&art).bind(b.get("details").cloned().unwrap_or(json!({})))
+        .bind(public_proof.as_ref().map(|p| p.0.clone()))
+        .bind(public_proof.as_ref().map(|p| p.1.clone()))
+        .bind(public_proof.as_ref().map(|_| chrono::Utc::now()))
+        .bind(public_proof.as_ref().map(|p| p.2.clone()))
         .fetch_one(&mut *tx).await.map_err(|e| db_refusal(e, "EVIDENCE_REJECTED"))?;
     let eid: Uuid = r.get("id");
     db::audit(&mut tx, Some(org), "system", "sandbox-root", "capability.evidence_add", &id.to_string(), json!({"evidence_id": eid, "level": level, "kind": kind})).await?;
     tx.commit().await?;
-    Ok(reply(StatusCode::CREATED, json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind})))
+    let mut out = json!({"evidence_id": eid, "capability_id": id, "level": level, "kind": kind});
+    if let Some((run_url, artifact_url, seen)) = &public_proof {
+        out["verification"] = json!({"verified_public": true, "run_url": run_url, "artifact_url": artifact_url, "artifact_sha256": seen});
+    }
+    Ok(reply(StatusCode::CREATED, out))
 }
 
 /// Root only: move a capability's level. Raising needs a stored evidence record AT that level (checked here and by a

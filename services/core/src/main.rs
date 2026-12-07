@@ -23,6 +23,7 @@ mod mint; // ADR-041 step 3: the local admin-token bootstrap
 mod notify; // ADR-045: the core's own report channel
 use crate::notify as n;
 mod payments;
+mod public_evidence; // 2026-12-07: the public, credential-free check behind `tested` evidence
 mod registry;
 mod rotate; // ADR-039: `rotate-receipt-key`, the subcommand that appends a new receipt key
 mod runtime;
@@ -41,7 +42,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 18] = [
+const MIGRATIONS: [(&str, &str); 19] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -68,6 +69,7 @@ const MIGRATIONS: [(&str, &str); 18] = [
     // ADR-047: x402 sandbox postings get their own transaction kind, so the task-settlement invariants keep
     // their exact meaning (M2-AUD-1, pilot_500's double-settle query).
     ("0018_x402_settle_kind", include_str!("../migrations/0018_x402_settle_kind.sql")),
+    ("0019_public_evidence_verification", include_str!("../migrations/0019_public_evidence_verification.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
