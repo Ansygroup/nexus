@@ -5,6 +5,9 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use p256::ecdsa::{Signature as Es256Signature, VerifyingKey as Es256VerifyingKey};
+// signature 3.0: the trait that gives `verify` to a p256 key. ed25519-dalek re-exports the 2.x one, which
+// does not apply here, so the p256 key needs its own in scope.
+use p256::ecdsa::signature::Verifier as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -130,17 +133,18 @@ mod tests {
     #[test]
     fn es256_jwk_roundtrip_and_tampering() {
         use p256::ecdsa::signature::Signer as _;
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
-        let sk = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-        let pt = sk.verifying_key().to_encoded_point(false);
+        use p256::elliptic_curve::sec1::ToSec1Point;
+        // A fixed key: the test needs a key, not freshness, and this keeps the RNG out of the signature path.
+        let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).expect("es256 key");
+        let pt = sk.verifying_key().to_sec1_point(false);
         let jwk = json!({"kty":"EC","crv":"P-256","x": b64url(pt.x().unwrap()), "y": b64url(pt.y().unwrap())});
         let key = jwk_to_trusted(&jwk).expect("P-256 jwk parses");
         let msg = b"nexus es256 roundtrip";
         let sig: p256::ecdsa::Signature = sk.sign(msg);
         assert!(verify_any(&key, msg, &sig.to_bytes()));
         assert!(!verify_any(&key, b"tampered message", &sig.to_bytes()));
-        let other = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-        let pt2 = other.verifying_key().to_encoded_point(false);
+        let other = p256::ecdsa::SigningKey::from_slice(&[8u8; 32]).expect("es256 key");
+        let pt2 = other.verifying_key().to_sec1_point(false);
         let jwk2 = json!({"kty":"EC","crv":"P-256","x": b64url(pt2.x().unwrap()), "y": b64url(pt2.y().unwrap())});
         assert!(!verify_any(&jwk_to_trusted(&jwk2).unwrap(), msg, &sig.to_bytes()));
         // wrong curve / wrong size are refused
@@ -164,10 +168,10 @@ mod tests {
         // Rotation = the old and the new key are both configured during the window; each verifies its own
         // signatures and not the other's, regardless of algorithm.
         use p256::ecdsa::signature::Signer as _;
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        use p256::elliptic_curve::sec1::ToSec1Point;
         let old_ed = SigningKey::from_bytes(&[9u8; 32]);
-        let new_es = p256::ecdsa::SigningKey::random(&mut rand::rngs::OsRng);
-        let pt = new_es.verifying_key().to_encoded_point(false);
+        let new_es = p256::ecdsa::SigningKey::from_slice(&[10u8; 32]).expect("es256 key");
+        let pt = new_es.verifying_key().to_sec1_point(false);
         let keys = vec![
             jwk_to_trusted(&public_jwk(&old_ed)).unwrap(),
             jwk_to_trusted(&json!({"kty":"EC","crv":"P-256","x": b64url(pt.x().unwrap()), "y": b64url(pt.y().unwrap())})).unwrap(),
