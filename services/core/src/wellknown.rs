@@ -43,13 +43,12 @@ pub fn build_signed_card(key: &SigningKey, kid: &str, base: &str, url_source: &s
                         contract, delegate, verify and settle in NXC_SANDBOX test credits. Real payments are off \
                         behind the G-LEGAL gate.",
         "version": env!("CARGO_PKG_VERSION"),
+        // `url` is where THIS document is published, not a service endpoint: the card must never advertise a
+        // URL the reader cannot reach. There is no public A2A endpoint yet, so the list is empty and
+        // `nexus.public_api` says so in the same breath.
         "url": base,
         "provider": {"organization": "NEXUS"},
-        "supportedInterfaces": [{
-            "url": format!("{}/v1/a2a", base),
-            "protocolBinding": "JSONRPC",
-            "protocolVersion": "0.3.0"
-        }],
+        "supportedInterfaces": [],
         "capabilities": {"streaming": false, "pushNotifications": false},
         "defaultInputModes": ["application/json"],
         "defaultOutputModes": ["application/json"],
@@ -80,7 +79,13 @@ pub fn build_signed_card(key: &SigningKey, kid: &str, base: &str, url_source: &s
             "currency": "NXC_SANDBOX",
             "real_payments": "blocked (gate G-LEGAL)",
             "url_source": url_source,
-            "kid": kid
+            "public_api": false,
+            "interface_note": "no public A2A endpoint: this sandbox core is not reachable from the internet",
+            "kid": kid,
+            // The public half travels with the document: a reader may not be able to reach this core at all,
+            // and a signature nobody can check is decoration. When the core is reachable, GET /v1/nexus/keys
+            // publishes the same key for this kid and the two must match.
+            "public_jwk": canon::public_jwk(key)
         }
     });
     // Signed over the card as it stands here, with no `signatures` member: a verifier removes that member and
@@ -223,7 +228,14 @@ mod tests {
         assert_eq!(card["nexus"]["real_payments"].as_str(), Some("blocked (gate G-LEGAL)"));
         assert_eq!(card["nexus"]["url_source"].as_str(), Some("bind"));
         assert_eq!(card["capabilities"]["streaming"].as_bool(), Some(false));
+        // The public key travels with the card so a reader who cannot reach the core can still check it.
+        assert_eq!(card["nexus"]["public_jwk"]["kty"].as_str(), Some("OKP"));
+        assert_eq!(card["nexus"]["public_jwk"]["x"].as_str(), Some(crate::canon::b64url(key.verifying_key().as_bytes()).as_str()));
+        assert_eq!(card["nexus"]["kid"].as_str(), Some(kid.as_str()));
         assert!(!card["skills"].as_array().unwrap().is_empty());
+        assert_eq!(card["supportedInterfaces"].as_array().map(|a| a.len()), Some(0));
+        assert_eq!(card["nexus"]["public_api"].as_bool(), Some(false));
+        assert_eq!(card["url"].as_str(), Some("http://127.0.0.1:8080"));
         assert!(card["skills"].as_array().unwrap().iter().all(|s| s["tags"].as_array().map(|t| !t.is_empty()).unwrap_or(false)));
     }
 }

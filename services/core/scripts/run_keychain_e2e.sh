@@ -143,7 +143,14 @@ else
     echo "FAIL [K-7.6] refused without the overwrite message"; cat /tmp/card-export2.log; FAILS=$((FAILS + 1))
   fi
 fi
+CARD_NODE=/tmp/agent-card-node.$$.json; rm -f "$CARD_NODE"
+if NEXUS_RECEIPT_KEY="$SEED3" node sim/make_agent_card.mjs --out "$CARD_NODE" --public-url https://agent.operatorsignalai.com > /tmp/card-node.log 2>&1; then
+  echo "PASS [K-7.8] the node generator wrote a card"; sed 's/^/  /' /tmp/card-node.log
+else
+  echo "FAIL [K-7.8] the node generator failed"; cat /tmp/card-node.log; FAILS=$((FAILS + 1))
+fi
 export KC_CARD_FILE="$CARD_FILE"
+export KC_CARD_FILE_NODE="$CARD_NODE"
 if node sim/verify_agent_card.mjs; then
   echo "PASS [K-7.x] the served card and the exported file verify, and edited cards do not"
 else
