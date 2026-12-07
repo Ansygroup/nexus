@@ -250,9 +250,11 @@ async function phase9() {
     es.alg === 'ES256' && es.jwk && es.jwk.kty === 'EC' && es.jwk.crv === 'P-256' && one.alg === 'ES256' && one.kid === es.kid && kj.chain_ok === true && kj.broken_at === null,
     `active=${kj.active_kid} alg=${es.alg} jwk=${es.jwk && es.jwk.kty}/${es.jwk && es.jwk.crv} single=${one.alg} ok=${kj.chain_ok}/${kj.broken_at}`);
 
+  // Four links by now: genesis, the K-2 rotation (SEED2), the key rotate-receipt-key added (SEED3), and this
+  // ES256 key. The count is exact so a stray extra row cannot hide here.
   check('K-9.4', 'an Ed25519 predecessor attests the P-256 key: the payload rebuilds and the Ed25519 signature verifies across algorithms',
-    pred.alg === 'EdDSA' && es.attestation != null && why === '' && chain.length === st.chain_len + 2,
-    `pred=${predKid}/${pred.alg} chain=${chain.length} was=${st.chain_len} attestation=${why || 'ok'}`);
+    pred.alg === 'EdDSA' && es.attestation != null && why === '' && chain.length === st.chain_len + 3 && chain[chain.length - 1].kid === es.kid,
+    `pred=${predKid}/${pred.alg} chain=${chain.length} was=${st.chain_len} last=${chain[chain.length - 1] && chain[chain.length - 1].kid} attestation=${why || 'ok'}`);
 
   const { agent, task } = await sandboxTask();
   const rc = await agent.call('GET', `/v1/tasks/${task.id}/receipt`);
