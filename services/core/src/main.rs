@@ -36,7 +36,6 @@ mod wellknown; // the public agent card (A2A well-known) and `export-agent-card`
 
 use axum::routing::{delete, get, post};
 use axum::Router;
-use ed25519_dalek::SigningKey;
 use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -72,22 +71,22 @@ fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_st
 /// ADR-039: keep the chain table honest. Insert the active key once, record the attestation from the
 /// outgoing key during a rotation, retire the outgoing key, and warn once the 90-day mark has passed.
 /// Only public material is written; the seed stays in the environment.
-async fn receipt_chain_sync(pool: &sqlx::PgPool, active: &auth::ReceiptKey, prev: Option<&SigningKey>) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,'EdDSA',$2) ON CONFLICT (kid) DO NOTHING")
-        .bind(&active.kid).bind(canon::public_jwk(&active.key)).execute(pool).await?;
+async fn receipt_chain_sync(pool: &sqlx::PgPool, active: &auth::ReceiptKey, prev: Option<&auth::ReceiptSigner>) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,$2,$3) ON CONFLICT (kid) DO NOTHING")
+        .bind(&active.kid).bind(active.key.alg()).bind(active.key.public_jwk()).execute(pool).await?;
     if let Some(p) = prev {
-        let prev_kid = auth::kid_for(&p.verifying_key());
-        sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,'EdDSA',$2) ON CONFLICT (kid) DO NOTHING")
-            .bind(&prev_kid).bind(canon::public_jwk(p)).execute(pool).await?;
+        let prev_kid = p.kid();
+        sqlx::query("INSERT INTO nexus_keys(kid, alg, public_jwk) VALUES ($1,$2,$3) ON CONFLICT (kid) DO NOTHING")
+            .bind(&prev_kid).bind(p.alg()).bind(p.public_jwk()).execute(pool).await?;
         let row = sqlx::query("SELECT EXTRACT(EPOCH FROM created_at)::bigint AS epoch, attestation FROM nexus_keys WHERE kid=$1")
             .bind(&active.kid).fetch_one(pool).await?;
         let epoch: i64 = row.get("epoch");
         let has_att: Option<serde_json::Value> = row.get("attestation");
         if has_att.is_none() {
-            let payload = auth::attestation_payload(&active.kid, &canon::public_jwk(&active.key), epoch, &prev_kid);
+            let payload = auth::attestation_payload(&active.kid, &active.key.public_jwk(), epoch, &prev_kid);
             let att = auth::sign_attestation(p, &payload);
             sqlx::query("UPDATE nexus_keys SET attestation=$2 WHERE kid=$1").bind(&active.kid).bind(&att).execute(pool).await?;
-            eprintln!("receipt key {} attested by {}; the old key is now retired", active.kid, prev_kid);
+            eprintln!("receipt key {} ({}) attested by {} ({}); the old key is now retired", active.kid, active.key.alg(), prev_kid, p.alg());
         }
         sqlx::query("UPDATE nexus_keys SET retired_at=now() WHERE kid=$1 AND retired_at IS NULL").bind(&prev_kid).execute(pool).await?;
     }

@@ -562,7 +562,7 @@ pub async fn receipt(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: Header
     let mut r = json!({"task_id": id, "state": t.state, "paid": money(paid), "fee": money(fee), "provider_received": money(paid - fee),
                        "verification_id": ver, "ledger_transaction_ids": txs.iter().map(|x| x.get::<Uuid,_>(0)).collect::<Vec<_>>(),
                        "fee_note": "placeholder flat 5% in sandbox credits (hypothesis)", "nexus_kid": st.nexus_kid});
-    let sig = crate::canon::sign_b64url(&st.nexus_key, &canonical(&r));
+    let sig = st.nexus_key.sign_b64url(&canonical(&r));
     r["nexus_signature"] = json!(sig);
     Ok(reply(StatusCode::OK, r))
 }

@@ -103,6 +103,21 @@ pub fn public_jwk(k: &SigningKey) -> Value {
     serde_json::json!({"kty":"OKP","crv":"Ed25519","x": b64url(k.verifying_key().as_bytes())})
 }
 
+/// ES256 signature in the JWS wire form (IEEE-P1363 r||s, 64 bytes), so a verifier never has to parse DER.
+pub fn es256_sign_b64url(k: &p256::ecdsa::SigningKey, msg: &[u8]) -> String {
+    use p256::ecdsa::signature::Signer as _;
+    let sig: Es256Signature = k.sign(msg);
+    b64url(&sig.to_bytes())
+}
+
+/// Public EC/P-256 JWK: x and y are the two halves of the uncompressed SEC1 point.
+pub fn es256_public_jwk(k: &p256::ecdsa::SigningKey) -> Value {
+    let pt = k.verifying_key().to_sec1_point(false);
+    serde_json::json!({"kty":"EC","crv":"P-256",
+                       "x": b64url(pt.x().expect("P-256 x")),
+                       "y": b64url(pt.y().expect("P-256 y"))})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

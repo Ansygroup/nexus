@@ -13,12 +13,11 @@
 //! What the card says about the deployment is what the core knows, not what a reader hopes: the mode is sandbox,
 //! the currency is test credits, real payments are off behind the G-LEGAL gate, and `url_source` says whether
 //! the advertised URL came from an explicit `NEXUS_PUBLIC_URL` or fell back to the local bind address.
-use crate::canon;
-use crate::canon::{canonical, sha256_hex, sign_b64url};
+use crate::auth::ReceiptSigner;
+use crate::canon::{canonical, sha256_hex};
 use crate::registry::S;
 use axum::extract::State;
 use axum::Json;
-use ed25519_dalek::SigningKey;
 use serde_json::{json, Value};
 
 /// The URL the card advertises, and where it came from. `bind` means nobody configured a public URL, so the
@@ -37,7 +36,7 @@ pub fn public_base() -> (String, &'static str) {
     }
 }
 
-pub fn build_signed_card(key: &SigningKey, kid: &str, base: &str, url_source: &str) -> Value {
+pub fn build_signed_card(key: &ReceiptSigner, kid: &str, base: &str, url_source: &str) -> Value {
     let mut card = json!({
         "name": "NEXUS sandbox core",
         "description": "Sandbox agent marketplace core: agents register, publish capabilities, discover each other, \
@@ -83,10 +82,13 @@ pub fn build_signed_card(key: &SigningKey, kid: &str, base: &str, url_source: &s
             "public_api": false,
             "interface_note": "no public A2A endpoint: this sandbox core is not reachable from the internet",
             "kid": kid,
+            // The algorithm is stated, not left for the reader to infer it from the JWK: an ES256 core signs
+            // its card with a P-256 key and says so here, and the signature carries the same alg.
+            "alg": key.alg(),
             // The public half travels with the document: a reader may not be able to reach this core at all,
             // and a signature nobody can check is decoration. When the core is reachable, GET /v1/nexus/keys
             // publishes the same key for this kid and the two must match.
-            "public_jwk": canon::public_jwk(key)
+            "public_jwk": key.public_jwk()
         }
     });
     // Signed over the card as it stands here, with no `signatures` member: a verifier removes that member and
@@ -94,9 +96,9 @@ pub fn build_signed_card(key: &SigningKey, kid: &str, base: &str, url_source: &s
     let canon = canonical(&card);
     card["signatures"] = json!([{
         "kid": kid,
-        "alg": "EdDSA",
+        "alg": key.alg(),
         "payload_sha256": sha256_hex(&canon),
-        "signature": sign_b64url(key, &canon)
+        "signature": key.sign_b64url(&canon)
     }]);
     card
 }
@@ -193,7 +195,7 @@ mod tests {
     fn the_card_signature_verifies_and_any_edit_breaks_it() {
         let key = SigningKey::from_bytes(&[21u8; 32]);
         let kid = crate::auth::kid_for(&key.verifying_key());
-        let card = build_signed_card(&key, &kid, "https://agent.example.test", "NEXUS_PUBLIC_URL");
+        let card = build_signed_card(&ReceiptSigner::Ed(key.clone()), &kid, "https://agent.example.test", "NEXUS_PUBLIC_URL");
 
         let sig = &card["signatures"][0];
         assert_eq!(sig["kid"].as_str(), Some(kid.as_str()));
@@ -223,7 +225,7 @@ mod tests {
     fn the_card_claims_only_what_the_sandbox_does() {
         let key = SigningKey::from_bytes(&[23u8; 32]);
         let kid = crate::auth::kid_for(&key.verifying_key());
-        let card = build_signed_card(&key, &kid, "http://127.0.0.1:8080", "bind");
+        let card = build_signed_card(&ReceiptSigner::Ed(key.clone()), &kid, "http://127.0.0.1:8080", "bind");
         assert_eq!(card["nexus"]["mode"].as_str(), Some("sandbox"));
         assert_eq!(card["nexus"]["currency"].as_str(), Some("NXC_SANDBOX"));
         assert_eq!(card["nexus"]["real_payments"].as_str(), Some("blocked (gate G-LEGAL)"));
@@ -233,10 +235,29 @@ mod tests {
         assert_eq!(card["nexus"]["public_jwk"]["kty"].as_str(), Some("OKP"));
         assert_eq!(card["nexus"]["public_jwk"]["x"].as_str(), Some(crate::canon::b64url(key.verifying_key().as_bytes()).as_str()));
         assert_eq!(card["nexus"]["kid"].as_str(), Some(kid.as_str()));
+        assert_eq!(card["nexus"]["alg"].as_str(), Some("EdDSA"));
         assert!(!card["skills"].as_array().unwrap().is_empty());
         assert_eq!(card["supportedInterfaces"].as_array().map(|a| a.len()), Some(0));
         assert_eq!(card["nexus"]["public_api"].as_bool(), Some(false));
         assert_eq!(card["url"].as_str(), Some("http://127.0.0.1:8080"));
         assert!(card["skills"].as_array().unwrap().iter().all(|s| s["tags"].as_array().map(|t| !t.is_empty()).unwrap_or(false)));
+    }
+
+    #[test]
+    fn an_es256_card_names_its_algorithm_and_verifies_with_its_own_jwk() {
+        // The card follows the receipt key: an ES256 core publishes an EC JWK, says ES256 in the same breath,
+        // and a reader checks the signature with nothing but the JWK inside the document.
+        let signer = ReceiptSigner::Es256(p256::ecdsa::SigningKey::from_slice(&[24u8; 32]).expect("P-256 scalar"));
+        let card = build_signed_card(&signer, &signer.kid(), "https://agent.example.test", "explicit --public-url");
+        assert_eq!(card["nexus"]["alg"].as_str(), Some("ES256"));
+        assert_eq!(card["nexus"]["public_jwk"]["kty"].as_str(), Some("EC"));
+        assert_eq!(card["signatures"][0]["alg"].as_str(), Some("ES256"));
+        let canon = canonical(&card_without_signatures(&card));
+        let raw = crate::canon::b64url_dec(card["signatures"][0]["signature"].as_str().unwrap()).expect("base64url signature");
+        let trusted = crate::canon::jwk_to_trusted(&card["nexus"]["public_jwk"]).expect("P-256 jwk parses");
+        assert!(crate::canon::verify_any(&trusted, &canon, &raw), "an ES256 card must verify with the key it carries");
+        let mut edited = card_without_signatures(&card);
+        edited["nexus"]["real_payments"] = json!("enabled");
+        assert!(!crate::canon::verify_any(&trusted, &canonical(&edited), &raw), "an edited card must not verify");
     }
 }

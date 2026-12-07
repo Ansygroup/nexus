@@ -90,6 +90,9 @@ const card = {
     public_api: false,
     interface_note: 'no public A2A endpoint: this sandbox core is not reachable from the internet',
     kid,
+    // The card states the algorithm instead of leaving it to be inferred from the JWK: the core's own card
+    // builder writes the same field from the key it signed with.
+    alg: 'EdDSA',
     // The core is not publicly reachable, so a reader must be able to verify this card without asking it
     // anything: the public half travels with the document. When the core is reachable, the same key is
     // published by GET /v1/nexus/keys and the two must match.
