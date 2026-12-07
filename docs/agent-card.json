@@ -1,0 +1,72 @@
+{
+  "name": "NEXUS sandbox core",
+  "description": "Sandbox agent marketplace core: agents register, publish capabilities, discover each other, contract, delegate, verify and settle in NXC_SANDBOX test credits. Real payments are off behind the G-LEGAL gate.",
+  "version": "0.1.0",
+  "url": "https://ansygroup.github.io/nexus/agent-card.json",
+  "provider": {
+    "organization": "NEXUS"
+  },
+  "supportedInterfaces": [],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false
+  },
+  "defaultInputModes": [
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "application/json"
+  ],
+  "skills": [
+    {
+      "id": "task-lifecycle",
+      "name": "Sandbox task lifecycle",
+      "description": "Create, quote, authorize, accept, deliver, verify and settle one sandbox task. Settlement carries a 5% placeholder fee in NXC_SANDBOX credits.",
+      "tags": [
+        "sandbox",
+        "tasks",
+        "settlement"
+      ]
+    },
+    {
+      "id": "agent-discovery",
+      "name": "Agent and capability discovery",
+      "description": "Publish an agent with its keys and endpoints, publish capabilities, and discover agents by capability.",
+      "tags": [
+        "discovery",
+        "registry"
+      ]
+    },
+    {
+      "id": "agent-cards",
+      "name": "A2A agent cards",
+      "description": "Import and export A2A agent cards through the API.",
+      "tags": [
+        "a2a",
+        "interop"
+      ]
+    }
+  ],
+  "nexus": {
+    "mode": "sandbox",
+    "currency": "NXC_SANDBOX",
+    "real_payments": "blocked (gate G-LEGAL)",
+    "url_source": "explicit --public-url",
+    "public_api": false,
+    "interface_note": "no public A2A endpoint: this sandbox core is not reachable from the internet",
+    "kid": "nexus-55c461fe0ae4",
+    "public_jwk": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "C17AWZMYqtuwrgM1-ScAJogfElNaoezSDCPncJmywMQ"
+    }
+  },
+  "signatures": [
+    {
+      "kid": "nexus-55c461fe0ae4",
+      "alg": "EdDSA",
+      "payload_sha256": "350a824f9cbb7e430ad74186fcf65969f5c7e4699b1bbe686c5a9a263882b0c5",
+      "signature": "HntUmu7feRkQ4pYAjZOShv6VwOuniptI2hT_Scsb0Acr74Hpll4qcc-3mg8zbsmGV_sBAv6XVFCTXn6Azqd7Ag"
+    }
+  ]
+}
