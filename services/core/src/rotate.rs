@@ -75,7 +75,7 @@ pub async fn rotate_receipt_key(url: &str, args: Vec<String>) -> i32 {
     // The chain is append-only, so a broken link would be permanent: never append to a chain that already
     // fails to rebuild, and never append a key whose predecessor the chain does not know.
     let rows = match sqlx::query(
-        "SELECT kid, public_jwk, EXTRACT(EPOCH FROM created_at)::bigint AS created_epoch, attestation \
+        "SELECT kid, alg, public_jwk, EXTRACT(EPOCH FROM created_at)::bigint AS created_epoch, attestation \
          FROM nexus_keys ORDER BY created_at, kid",
     )
     .fetch_all(&pool)

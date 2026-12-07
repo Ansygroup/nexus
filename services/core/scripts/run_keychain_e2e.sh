@@ -196,7 +196,11 @@ phase 9 "the core signs with ES256, attested by its Ed25519 predecessor, and eve
 
 # K-4: neither seed may appear anywhere in the server log the four starts wrote.
 echo "== K phase 6: the seeds never reach the server log"
-if grep -qF -e "$SEED1" -e "$SEED2" -e "$SEED3" -e "$ES256_SEED" "$NEXUS_SERVER_LOG"; then
+# The ES256 seed is only in the list when the rotation produced one: an empty pattern would match every line
+# and turn a failed rotation into a fake leak report.
+LEAK_SEEDS=(-e "$SEED1" -e "$SEED2" -e "$SEED3")
+[ -n "${ES256_SEED:-}" ] && LEAK_SEEDS+=(-e "$ES256_SEED")
+if grep -qF "${LEAK_SEEDS[@]}" "$NEXUS_SERVER_LOG"; then
   echo "FAIL [K-4.1] a seed appears in $NEXUS_SERVER_LOG"
   FAILS=$((FAILS + 1))
 else
