@@ -32,6 +32,7 @@ mod runtime_docker; // ADR-025: local Docker container runtime behind the ADR-02
 mod settlement;
 mod tasks;
 mod webhook;
+mod wellknown; // the public agent card (A2A well-known) and `export-agent-card`
 
 use axum::routing::{delete, get, post};
 use axum::Router;
@@ -110,6 +111,10 @@ async fn main() {
     };
     let pay_cfg = payments::load_config(&cfg_text, &cfg_src, std::env::var("NEXUS_REAL_PAYMENTS").ok().as_deref())
         .unwrap_or_else(|e| { eprintln!("REAL_PAYMENTS_LOCKED: {}", e); std::process::exit(3) });
+    // The agent card needs no database: it is signed from the receipt key and written as a static file.
+    if std::env::args().nth(1).as_deref() == Some("export-agent-card") {
+        std::process::exit(wellknown::export_agent_card(std::env::args().skip(2).collect()));
+    }
     let url = std::env::var("NEXUS_DB_URL").expect("NEXUS_DB_URL");
     // ADR-041 step 3: `nexus-core mint-admin-token ...` is the local bootstrap that replaces the root
     // token. It is a subcommand, not a route: nothing in the HTTP surface can reach it.
@@ -219,6 +224,7 @@ async fn main() {
     use github_registry as gr;
     use approvals as ap;
     let v1 = Router::new()
+        .route("/.well-known/agent-card.json", get(wellknown::agent_card))
         .route("/v1/health", get(r::health))
         .route("/v1/nexus/key", get(r::nexus_key))
         .route("/v1/nexus/keys", get(r::nexus_keys))
