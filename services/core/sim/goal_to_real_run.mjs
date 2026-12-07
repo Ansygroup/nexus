@@ -175,7 +175,7 @@ if (job?.execution_id) {
 }
 const execRouting = exec.json?.routing;
 console.log(`EXECUTION_ROUTING status=${exec.status} ` + JSON.stringify(execRouting ?? exec.text?.slice(0, 300)));
-const EXPECT_PROFILE = IN_JOB ? 'container-eu' : 'gha-standard';
+const EXPECT_PROFILE = process.env.NEXUS_EXPECT_PROFILE || (IN_JOB ? 'container-eu' : 'gha-standard');
 check('G2R-12', `the runtime router chose ${EXPECT_PROFILE} (the manifest's first kind that is enabled here)`,
   execRouting?.chosen?.profile === EXPECT_PROFILE && execRouting?.chosen?.adapter === ADAPTER,
   j({ runtime: job?.runtime, execution_routing: execRouting }));
