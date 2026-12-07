@@ -328,6 +328,7 @@ jobs:
           echo "== secrets rule: a report says where a secret is, never what it is (fixtures, offline)"; node services/analyzer/tests/secrets_redaction_test.mjs || FAILS=$((FAILS+1))
           echo "== push.notify entrypoint (loopback stub, nothing published to a real server)"; node capabilities/push-notify/tests/entrypoint_test.mjs || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
+          echo "== job record catches up with a run that outlived the surface wait"; node --test services/gateway/tests/job_resume_test.mjs || FAILS=$((FAILS+1))
           # The core is the only source of the trust level: a passing contract test records evidence and raises nothing.
           echo "== gateway level source (the core decides the level, not the gateway)"; node services/gateway/tests/level_source_test.mjs || FAILS=$((FAILS+1))
           echo "== jsonschema parity (node validator vs python verdicts)"; node services/gateway/tests/jsonschema_parity.mjs || FAILS=$((FAILS+1))

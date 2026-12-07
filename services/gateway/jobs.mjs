@@ -76,6 +76,40 @@ export class JobService {
     return this.jobs.get(jobId) || null;
   }
 
+  /**
+   * Read one job, and if the work is still going at the core, bring the record up to date first.
+   *
+   * A job whose execution outlives the surface's bounded wait (a real dispatch rebuilds its tool, so it can take
+   * ten minutes) used to stay `running` in this map forever, even after the core had the result: the record was
+   * not wrong, it was stale, which is worse. Reading the job now asks the core and stores what it finds, so the
+   * record catches up when someone looks at it.
+   */
+  async fetchJob(jobId) {
+    const job = this.jobs.get(jobId);
+    if (!job || TERMINAL.has(job.status) || !job.execution_id) return job || null;
+    const got = await this.#call('GET', `/v1/executions/${job.execution_id}`);
+    if (got.status !== 200) return job;                        // the record stands; a read failure changes nothing
+    const ex = got.json;
+    job.status = ex.status ?? job.status;
+    job.runtime = ex.runtime ?? job.runtime;
+    job.provider_execution_id = ex.provider_execution_id ?? job.provider_execution_id ?? null;
+    if (TERMINAL.has(job.status)) {
+      job.finished_at = ex.finished_at ?? new Date().toISOString();
+      if (job.status === 'succeeded') {
+        job.result = ex.result ?? null;
+        job.error = null;
+        job.summary = summarize(job.capability?.key ?? 'capability', job.result);
+      } else {
+        job.result = null;
+        job.error = ex.error
+          ? { code: ex.error.code || 'EXECUTION_FAILED', message: ex.error.message || JSON.stringify(ex.error).slice(0, 400) }
+          : { code: 'EXECUTION_FAILED', message: `execution ended ${job.status}` };
+      }
+      this.#save();
+    }
+    return job;
+  }
+
   list(limit = 20) {
     return [...this.jobs.values()].slice(-Math.min(Math.max(limit, 1), 100)).reverse();
   }
@@ -213,6 +247,7 @@ export class JobService {
       status,
       execution_id: created.json.execution_id,
       runtime,
+      provider_execution_id: created.json.provider_execution_id ?? last.provider_execution_id ?? null,
       result: status === 'succeeded' ? last.result ?? null : null,
       error: status === 'succeeded' ? null
         : last.error ? { code: last.error.code || 'EXECUTION_FAILED', message: last.error.message || JSON.stringify(last.error).slice(0, 400) }
@@ -308,6 +343,9 @@ export class JobService {
       finished_at: null,
       execution_id: null,
       runtime: null,
+      // The provider's own id for the run that did the work (a GitHub Actions run id for the dispatch
+      // adapter). Without it a reader cannot go and look at what ran, so it is on the record, not only in a log.
+      provider_execution_id: null,
       result: null,
       steps: [],
       error: null,
@@ -411,6 +449,7 @@ export class JobService {
     job.execution_id = created.json.execution_id;
     job.status = created.json.status || 'queued';
     job.runtime = created.json.runtime ?? null;
+    job.provider_execution_id = created.json.provider_execution_id ?? null;
 
     const deadline = Date.now() + this.waitMs;
     let last = created.json;
@@ -425,6 +464,7 @@ export class JobService {
       last = got.json;
       job.status = last.status;
       job.runtime = last.runtime ?? job.runtime;
+      job.provider_execution_id = last.provider_execution_id ?? job.provider_execution_id;
     }
 
     if (!TERMINAL.has(job.status)) {
