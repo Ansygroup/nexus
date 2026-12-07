@@ -100,6 +100,13 @@ jobs:
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== registry E2E"; node sim/registry_e2e.mjs 2>&1 | tee /tmp/registry_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== api smoke"; bash scripts/api_smoke.sh 2>&1 | tee /tmp/api_smoke.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # ADR-047: the x402 v2 header adapter, T-X402-SIM-2 (a)-(d),(f),(g). Two servers, because the v1 header
+          # names are only live while the flag is on: with it off X-PAYMENT must buy nothing, with it on it must.
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== x402 sandbox adapter (headers, v1 names off)"; node sim/x402_sim_e2e.mjs 2>&1 | tee /tmp/x402_sim.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 NEXUS_X402_V1=1 || exit 1
+          echo "== x402 sandbox adapter (v1 names on)"; MODE=v1 node sim/x402_sim_e2e.mjs 2>&1 | tee /tmp/x402_sim_v1.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== job surface E2E (one job in, one finished result out)"; node sim/jobs_http_e2e.mjs 2>&1 | tee /tmp/jobs_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== goal router unit tests"; node --test ../gateway/tests/goal_router_test.mjs ../gateway/tests/input_fetch_test.mjs 2>&1 | tee /tmp/goal_router.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== goal routing E2E (a task in, the capability picked, a result out)"; node sim/goal_route_e2e.mjs 2>&1 | tee /tmp/goal_route.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
@@ -159,6 +166,8 @@ jobs:
             /tmp/report_tasks_disputes.log
             /tmp/registry_e2e.log
             /tmp/api_smoke.log
+            /tmp/x402_sim.log
+            /tmp/x402_sim_v1.log
             /tmp/jobs_e2e.log
             /tmp/capability_e2e.log
             /tmp/capability_e2e_nomock.log

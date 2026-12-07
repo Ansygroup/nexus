@@ -33,6 +33,7 @@ mod settlement;
 mod tasks;
 mod webhook;
 mod wellknown; // the public agent card (A2A well-known) and `export-agent-card`
+mod x402; // x402 v2 HTTP transport, sandbox simulation only (ADR-010)
 
 use axum::routing::{delete, get, post};
 use axum::Router;
@@ -40,7 +41,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 17] = [
+const MIGRATIONS: [(&str, &str); 18] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -64,6 +65,9 @@ const MIGRATIONS: [(&str, &str); 17] = [
     ("0015_admin_tokens", include_str!("../migrations/0015_admin_tokens.sql")),
     ("0016_project_workspaces", include_str!("../migrations/0016_project_workspaces.sql")),
     ("0017_report_events", include_str!("../migrations/0017_report_events.sql")),
+    // ADR-047: x402 sandbox postings get their own transaction kind, so the task-settlement invariants keep
+    // their exact meaning (M2-AUD-1, pilot_500's double-settle query).
+    ("0018_x402_settle_kind", include_str!("../migrations/0018_x402_settle_kind.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -224,6 +228,8 @@ async fn main() {
     use approvals as ap;
     let v1 = Router::new()
         .route("/.well-known/agent-card.json", get(wellknown::agent_card))
+        // x402 v2 adapter: the mock paid resource. Headers only on this route; NEXUS's own API stays JSON.
+        .route(x402::RESOURCE_PATH, post(x402::sandbox_pay).options(x402::sandbox_pay))
         .route("/v1/health", get(r::health))
         .route("/v1/nexus/key", get(r::nexus_key))
         .route("/v1/nexus/keys", get(r::nexus_keys))

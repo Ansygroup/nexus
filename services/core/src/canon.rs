@@ -28,6 +28,11 @@ pub fn b64url(b: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(b)
 }
 
+/// Standard base64 (padded), the encoding the x402 HTTP transport uses for its headers.
+pub fn b64(b: &[u8]) -> String {
+    STANDARD.encode(b)
+}
+
 pub fn b64url_dec(s: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(s.trim_end_matches('=')).ok()
 }
