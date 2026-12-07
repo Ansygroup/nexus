@@ -183,20 +183,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: |
+      - name: who depends on each flagged crate
+        run: |
+          set +e
           for c in curve25519-dalek crypto-bigint rsa libsqlite3-sys ed25519-dalek p256 sqlx elliptic-curve; do
-            echo "== who depends on $c"; cargo tree -i "$c" 2>&1 | head -15
+            echo "== who depends on $c"
+            cargo tree -i "$c" 2>&1
+            echo "(exit $?)"
           done
-      - run: |
-          echo "== cargo update --dry-run"; cargo update --dry-run 2>&1 | head -80
-      - run: |
+          echo "== metadata"
+          cargo metadata --format-version 1 >/dev/null 2>&1; echo "cargo metadata exit $?"
+      - name: what cargo update offers
+        run: |
+          set +e
+          cargo update --dry-run 2>&1
+          echo "(exit $?)"
+      - name: precise upgrades, one by one
+        run: |
+          set +e
           for pv in "curve25519-dalek@5.1.0" "crypto-bigint@0.7.6" "rsa@0.10.0" "libsqlite3-sys@0.39.0"; do
-            echo "== cargo update -p ${pv%@*} --precise ${pv#*@}"; cargo update -p "${pv%@*}" --precise "${pv#*@}" --dry-run 2>&1 | head -8
+            echo "== cargo update -p ${pv%@*} --precise ${pv#*@}"
+            cargo update -p "${pv%@*}" --precise "${pv#*@}" --dry-run 2>&1
+            echo "(exit $?)"
           done
-      - run: |
-          echo "== newest sqlx on crates.io"; cargo search sqlx --limit 3 2>&1 | head -5
-          echo "== newest ed25519-dalek"; cargo search ed25519-dalek --limit 3 2>&1 | head -5
-          echo "== newest p256"; cargo search p256 --limit 3 2>&1 | head -5
+      - name: newest published versions
+        run: |
+          set +e
+          for c in sqlx ed25519-dalek p256 curve25519-dalek; do
+            echo "== newest $c"; cargo search "$c" --limit 2 2>&1; echo "(exit $?)"
+          done
 
   supply-chain:
     # A known-vulnerable dependency is a real risk for a tool people install on their own machines.
