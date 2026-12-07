@@ -17,6 +17,9 @@ on:
       pattern:
         description: fixed string the goal asks for in the sandbox corpus
         default: hello
+      profile:
+        description: the container profile this run enables and expects the router to choose
+        default: container-eu
 permissions:
   contents: read
   packages: read
@@ -95,7 +98,7 @@ jobs:
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
-            NEXUS_DOCKER_DISPATCH=1 NEXUS_SANDBOX_ENABLE=1 NEXUS_ENABLE_RUNTIME_PROFILES=container-eu \
+            NEXUS_DOCKER_DISPATCH=1 NEXUS_SANDBOX_ENABLE=1 NEXUS_ENABLE_RUNTIME_PROFILES=${{ inputs.profile || 'container-eu' }} \
             NEXUS_ALLOW_ROOT_TOKEN=1 \
             ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health > /dev/null && break; sleep 1; done
@@ -112,6 +115,7 @@ jobs:
           NEXUS_MANIFEST: ${{ github.workspace }}/capabilities/ripgrep-search/nexus.manifest.json
           NEXUS_GOAL_PATTERN: ${{ inputs.pattern || 'hello' }}
           NEXUS_EXPECT_ADAPTER: container
+          NEXUS_EXPECT_PROFILE: ${{ inputs.profile || 'container-eu' }}
           NEXUS_NEGATIVE_PATTERN: zzz_absent_9f3c1
         working-directory: services/core
         run: |

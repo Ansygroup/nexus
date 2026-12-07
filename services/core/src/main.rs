@@ -70,6 +70,7 @@ const MIGRATIONS: [(&str, &str); 19] = [
     // their exact meaning (M2-AUD-1, pilot_500's double-settle query).
     ("0018_x402_settle_kind", include_str!("../migrations/0018_x402_settle_kind.sql")),
     ("0019_public_evidence_verification", include_str!("../migrations/0019_public_evidence_verification.sql")),
+    ("0020_runtime_profile_container_us", include_str!("../migrations/0020_runtime_profile_container_us.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
