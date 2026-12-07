@@ -1,7 +1,3 @@
-// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
-// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
-// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
-// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // REAL multi-capability E2E: two capabilities, both executed on GitHub Actions at a pinned commit, chained by the planner.
 // plan: s1 repo.analyze(target) -> s2 manifest.draft(repo=s1.repo, ref=s1.commit_sha). Static analysis only; no third-party code runs.
 // Usage: PIN=<40-hex> NEXUS_GH_TOKEN_FILE=... node tests/e2e_plan.mjs OUTDIR [owner/name]
@@ -22,7 +18,9 @@ const steps = [{ id: 's1', capability: 'repo.analyze', input: { repo: TARGET } }
 if (STAGE !== 'plans') {
 const early = P.plan(steps); check('plan refused while capabilities are only claimed', !early.ok && early.errors.length >= 2);
 const v1 = await gw.verify('repo.analyze'); const v2 = await gw.verify('manifest.draft');
-check('both contract tests passed on Actions (-> tested)', v1.ok && v2.ok && v1.level === 'tested' && v2.level === 'tested', JSON.stringify([v1, v2]));
+check('both contract tests passed on Actions and recorded evidence, and the levels stay the core\'s', v1.ok && v2.ok && v1.level === 'claimed' && v2.level === 'claimed', JSON.stringify([v1, v2]));
+gw.applyCoreLevels([{ key: 'repo.analyze', evidence_level: 'tested' }, { key: 'manifest.draft', evidence_level: 'tested' }]); // the core reporting tested is what makes them callable
+check('the core reporting tested is what makes both callable', gw.describe('repo.analyze').level === 'tested' && gw.describe('manifest.draft').level === 'tested');
 fs.writeFileSync(chk, JSON.stringify(checks));
 }
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
@@ -32,7 +30,7 @@ check('plan executed, 2/2 steps succeeded', r.ok && r.executed === 2, JSON.strin
 check('step 2 consumed step 1 output (same repo + commit)', r.ok && r.outputs.s2.commit_sha === r.outputs.s1.commit_sha && r.outputs.s2.repo === r.outputs.s1.repo);
 check('no code executed, drafts stay unverified', r.ok && r.outputs.s1.code_executed === false && r.outputs.s2.code_executed === false && r.outputs.s2.unverified === true && r.outputs.s2.trust_level === 'claimed');
 check('each step has a distinct Actions run URL', r.ok && new Set(r.trace.map((t) => t.run_url)).size === 2 && r.trace.every((t) => /actions\/runs\/\d+/.test(t.run_url || '')));
-check('both capabilities now executed', gw.describe('repo.analyze').level === 'executed' && gw.describe('manifest.draft').level === 'executed');
+check('both capabilities are still at the core level after real runs (no local executed claim)', gw.describe('repo.analyze').level === 'tested' && gw.describe('manifest.draft').level === 'tested');
 // goal planning on the REAL registry: only a target and the user-provided field are given; the planner finds the producer itself
 const ap = P.autoplan({ target: 'manifest.draft', provided: { repo: TARGET } });
 check('autoplan derives repo.analyze -> manifest.draft from the target alone', ap.ok && ap.steps.map((x) => x.capability).join() === 'repo.analyze,manifest.draft', JSON.stringify(ap));

@@ -1,7 +1,3 @@
-// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
-// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
-// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
-// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // E2E (real, not mocked): register repo.analyze at a pinned commit -> contract test on GitHub Actions -> discovery and invocation
 // through an MCP client over stdio -> structured result with execution evidence. Needs NEXUS_GH_TOKEN_FILE and network.
 // Usage: PIN=<40-hex commit containing capability-run.yml> NEXUS_GH_TOKEN_FILE=... node tests/e2e_repo_analyze.mjs OUTDIR
@@ -30,7 +26,9 @@ const bad = await gw.run(gw.describe('repo.analyze'), { repo: 5 }, { purpose: 'n
 check('invalid input rejected without execution', !bad.ok && bad.error.code === 'invalid_input' && !fs.existsSync(path.join(data, 'executions.jsonl')));
 // 3 contract test on the real runtime
 const v = await gw.verify('repo.analyze');
-check('contract test passed on GitHub Actions', v.ok && v.level === 'tested', JSON.stringify(v));
+check('the contract test passed on Actions and recorded evidence, and the level stays the core\'s', v.ok && v.level === 'claimed' && gw.describe('repo.analyze').evidence.some((e) => e.type === 'contract_test'), JSON.stringify(v));
+gw.applyCoreLevels([{ key: 'repo.analyze', evidence_level: 'tested' }]); // the core reporting tested is what makes it callable
+check('the core reporting tested is what makes it callable', gw.describe('repo.analyze').level === 'tested');
 // 4 external agent over MCP stdio
 const child = spawn('node', [new URL('../mcp.mjs', import.meta.url).pathname], { env: { ...process.env, NEXUS_GATEWAY_DATA: data, NEXUS_GH_TOKEN_FILE: process.env.NEXUS_GH_TOKEN_FILE }, stdio: ['pipe', 'pipe', 'inherit'] });
 const pending = new Map(); let id = 0;
@@ -48,7 +46,7 @@ const inv = await rpc('tools/call', { name: 'invoke_capability', arguments: { ke
 const r = JSON.parse(inv.result.content[0].text);
 check('invocation returned structured output', r.ok && r.output.repo === 'BurntSushi/ripgrep' && /^[0-9a-f]{40}$/.test(r.output.commit_sha) && r.output.code_executed === false, JSON.stringify(r).slice(0, 300));
 check('execution evidence has run url + pinned sha', /actions\/runs\/\d+$/.test(r.execution?.run_url || '') && r.execution.pinned_commit_sha === PIN && r.execution.run_commit_sha !== PIN);
-check('level is now executed', r.level === 'executed');
+check('the level is still the core level (no local executed claim)', r.level === 'tested');
 child.kill();
 // 5 audit trail + cleanup
 const log = fs.readFileSync(path.join(data, 'executions.jsonl'), 'utf8').trim().split('\n').map((x) => JSON.parse(x));
