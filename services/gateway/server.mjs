@@ -105,7 +105,7 @@ const server = http.createServer(async (req, res) => {
     }
     const m = url.pathname.match(/^\/v1\/jobs\/([0-9a-fA-F-]{36})$/);
     if (m && req.method === 'GET') {
-      const j = jobs.get(m[1]);
+      const j = await jobs.fetchJob(m[1]);
       return j ? json(res, 200, j) : json(res, 404, { code: 'JOB_NOT_FOUND', message: 'no task with that id' });
     }
     return json(res, 404, { code: 'NOT_FOUND', message: `${req.method} ${url.pathname} is not a route` });
