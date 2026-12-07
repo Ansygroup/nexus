@@ -1,0 +1,39 @@
+name: agentverse-isolation
+# ADR-046: the per-project container host, measured where a Docker daemon actually exists. A public repo's
+# runner is free and needs no card, which is why this is the host and Codespaces is not.
+# One container per project, each mounting only its own workspace; the run fails if project A can reach
+# project B, and prints one `NUM name=value` line per measurement so a report can quote numbers, not prose.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/agentverse/**'
+      - '.github/workflows/agentverse-isolation.yml'
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: the runner's Docker
+        run: docker version --format 'docker server {{.Server.Version}} on {{.Server.Os}}/{{.Server.Arch}}'
+      - name: measure one container per project
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          python3 tools/agentverse/measure.py --image python:3.12-slim 2>&1 | tee /tmp/agentverse.log
+      - name: numbers, in one place
+        if: always()
+        run: |
+          echo "== the numbers this run produced"
+          grep -E '^(image=|NUM |PASS |FAIL |RESULT |AGENTVERSE |FAILED)' /tmp/agentverse.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: agentverse-measure
+          path: /tmp/agentverse.log
