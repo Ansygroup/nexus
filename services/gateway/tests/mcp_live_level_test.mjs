@@ -33,12 +33,14 @@ const start = (env) => {
   readline.createInterface({ input: child.stdout }).on('line', (l) => { let m; try { m = JSON.parse(l); } catch { return; } pending.get(m.id)?.(m); pending.delete(m.id); });
   const rpc = (method, params) => new Promise((res, rej) => { const i = ++id; pending.set(i, res); setTimeout(() => rej(new Error('no answer to ' + method)), 5000); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });
   const find = async (min) => JSON.parse((await rpc('tools/call', { name: 'find_capability', arguments: { query: 'x', min_level: min } })).result.content[0].text);
-  return { child, find };
+  return { child, find, rpc };
 };
 
 const wired = start({ NEXUS_CORE_URL: coreUrl, NEXUS_CORE_TOKEN: 'test-token' });
 const fromCore = await wired.find('tested');
 t('with the core wired in, a capability the core calls claimed is not listed as tested', Array.isArray(fromCore) && fromCore.length === 0, JSON.stringify(fromCore));
+const desc = JSON.parse((await wired.rpc('tools/call', { name: 'describe_capability', arguments: { key: 'x.y' } })).result.content[0].text);
+t('describe_capability reports the level the core reports, not the copy in the file', desc.level === 'claimed' && desc.level_source === 'core', JSON.stringify({ level: desc.level, source: desc.level_source }));
 const atClaimed = await wired.find('claimed');
 t('...and it is still listed at the level the core does report', Array.isArray(atClaimed) && atClaimed.length === 1 && atClaimed[0].level === 'claimed', JSON.stringify(atClaimed));
 wired.child.kill();

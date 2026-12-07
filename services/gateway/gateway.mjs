@@ -38,6 +38,13 @@ export class Gateway {
     this.save(); return out;
   }
   describe(key) { const c = this.reg.capabilities[key]; if (!c) throw new Error('unknown capability ' + key); return c; }
+  // The record plus the level the core reports now. describe() shows the copy; a tool that answers with the copy
+  // while invoke refuses on the live level reads as a lie in the same session.
+  async describeLive(key) {
+    const c = this.describe(key);
+    const level = await this.levelOf(c);
+    return { ...c, level, level_as_of: level === c.level ? (c.level_as_of ?? null) : null, level_source: this._levelOf ? 'core' : 'local copy (no resolver wired)' };
+  }
   // The one writer of a capability's level: what the core's registry reported. Nothing local raises it.
   applyCoreLevels(items) {
     let changed = 0;
