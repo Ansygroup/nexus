@@ -1,5 +1,5 @@
 //! Task lifecycle: create -> quote -> authorize (escrow) -> accept -> deliver -> independent verify -> settle (5% fee).
-use crate::auth::{self, AppState, FEES_WALLET};
+use crate::auth::{self, FEES_WALLET};
 use crate::canon::{canonical, sha256_hex};
 use crate::db::{self, money, parse_money, Tx};
 use crate::error::{ApiError, ApiResult};

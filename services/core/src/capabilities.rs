@@ -206,8 +206,8 @@ pub async fn analyze_project(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h
 }
 
 // ---------------------------------------------------------------- capabilities
-const CAP_SELECT: &str = "SELECT c.*, v.commit_sha, p.name AS project_name, p.trust_level, p.id AS project_id FROM capabilities c \
-    JOIN project_versions v ON v.id=c.project_version_id JOIN projects p ON p.id=v.project_id";
+macro_rules! cap_select { () => { "SELECT c.*, v.commit_sha, p.name AS project_name, p.trust_level, p.id AS project_id FROM capabilities c \
+    JOIN project_versions v ON v.id=c.project_version_id JOIN projects p ON p.id=v.project_id" }; }
 
 fn cap_json(r: &sqlx::postgres::PgRow, reg: &crate::runtime::Registry) -> Value {
     let level = r.get::<String,_>("evidence_level");
@@ -240,13 +240,13 @@ pub async fn list_capabilities(st: S, Query(q): Query<HashMap<String, String>>, 
     let st = st.0;
     let org = auth::any_caller(&st, &m, &uri, &h, &body).await?.org();
     let key = q.get("key").cloned();
-    let rows = sqlx::query(&format!("{} WHERE c.status='active' AND (c.org_id=$1 OR c.visibility='public') AND ($2::text IS NULL OR c.key=$2) ORDER BY c.key, c.created_at", CAP_SELECT))
+    let rows = sqlx::query(concat!(cap_select!(), " WHERE c.status='active' AND (c.org_id=$1 OR c.visibility='public') AND ($2::text IS NULL OR c.key=$2) ORDER BY c.key, c.created_at"))
         .bind(org).bind(key).fetch_all(&st.pool).await?;
     Ok(reply(StatusCode::OK, json!({"items": rows.iter().map(|r| cap_json(r, &st.runtimes)).collect::<Vec<_>>()})))
 }
 
 async fn visible_cap(st: &AppState, id: Uuid, org: Uuid) -> ApiResult<sqlx::postgres::PgRow> {
-    sqlx::query(&format!("{} WHERE c.id=$1 AND (c.org_id=$2 OR c.visibility='public')", CAP_SELECT))
+    sqlx::query(concat!(cap_select!(), " WHERE c.id=$1 AND (c.org_id=$2 OR c.visibility='public')"))
         .bind(id).bind(org).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)
 }
 

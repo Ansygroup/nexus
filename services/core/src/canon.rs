@@ -5,9 +5,6 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use base64::Engine;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use p256::ecdsa::{Signature as Es256Signature, VerifyingKey as Es256VerifyingKey};
-// signature 3.0: the trait that gives `verify` to a p256 key. ed25519-dalek re-exports the 2.x one, which
-// does not apply here, so the p256 key needs its own in scope.
-use p256::ecdsa::signature::Verifier as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

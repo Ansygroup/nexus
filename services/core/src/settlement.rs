@@ -201,8 +201,8 @@ pub async fn open_dispute(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: H
 }
 
 // ---------- dispute evidence (M3) ----------
-const DISPUTE_COLS: &str = "d.id, d.task_id, d.opened_by_agent, d.reason, d.status, d.resolution_notes, d.created_at, d.resolved_at, d.evidence_deadline_at, t.requester_agent, c.provider_agent";
-const DISPUTE_JOIN: &str = "FROM disputes d JOIN task_requests t ON t.id=d.task_id LEFT JOIN task_contracts c ON c.task_id=t.id";
+macro_rules! dispute_cols { () => { "d.id, d.task_id, d.opened_by_agent, d.reason, d.status, d.resolution_notes, d.created_at, d.resolved_at, d.evidence_deadline_at, t.requester_agent, c.provider_agent" }; }
+macro_rules! dispute_join { () => { "FROM disputes d JOIN task_requests t ON t.id=d.task_id LEFT JOIN task_contracts c ON c.task_id=t.id" }; }
 
 /// A party to an open dispute (requester or provider) submits evidence until the evidence deadline.
 pub async fn submit_dispute_evidence(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
@@ -215,7 +215,7 @@ pub async fn submit_dispute_evidence(st: S, Path(did): Path<Uuid>, m: Method, ur
     let evbody = s(&b, "body")?;
     if evbody.is_empty() || evbody.len() > 10000 { return Err(ApiError::bad("BAD_FIELD", "body 1..10000 chars")); }
     idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
-        let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let d = sqlx::query(concat!("SELECT ", dispute_cols!(), " ", dispute_join!(), " WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
         let status: String = d.get("status");
         if status != "open" && status != "appealed" { return Err(ApiError::conflict("DISPUTE_CLOSED", "evidence only while the dispute is open or under arbitration")); }
         let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
@@ -233,7 +233,7 @@ pub async fn submit_dispute_evidence(st: S, Path(did): Path<Uuid>, m: Method, ur
 pub async fn get_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
     let st = st.0;
     let root = auth::require_admin(&st, &h, "settlement:write").await.is_ok();
-    let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1")).bind(did).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let d = sqlx::query(concat!("SELECT ", dispute_cols!(), " ", dispute_join!(), " WHERE d.id=$1")).bind(did).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
     if !root {
         let ctx = auth::agent(&st, &m, &uri, &h, &body, false).await?;
         let (req, prov): (Uuid, Option<Uuid>) = (d.get("requester_agent"), d.get("provider_agent"));
@@ -317,7 +317,7 @@ pub async fn appeal_dispute(st: S, Path(did): Path<Uuid>, m: Method, uri: Uri, h
     let reason = s(&b, "reason")?;
     if reason.is_empty() || reason.len() > 2000 { return Err(ApiError::bad("BAD_FIELD", "reason 1..2000 chars")); }
     idem_tx!(st, ctx.org_id, h, uri, body, |tx| {
-        let d = sqlx::query(&format!("SELECT {DISPUTE_COLS} {DISPUTE_JOIN} WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
+        let d = sqlx::query(concat!("SELECT ", dispute_cols!(), " ", dispute_join!(), " WHERE d.id=$1 FOR UPDATE OF d")).bind(did).fetch_optional(&mut *tx).await?.ok_or_else(ApiError::not_found)?;
         let exists: bool = sqlx::query("SELECT EXISTS(SELECT 1 FROM dispute_appeals WHERE dispute_id=$1)").bind(did).fetch_one(&mut *tx).await?.get(0);
         if exists { return Err(ApiError::conflict("APPEAL_EXISTS", "this dispute was already appealed")); }
         let status: String = d.get("status");

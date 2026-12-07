@@ -418,8 +418,8 @@ mod tests {
     use super::*;
     #[test]
     fn import_envelope_sign_verify() {
-        let sk = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
-        let other = ed25519_dalek::SigningKey::generate(&mut rand::rngs::OsRng);
+        let sk = ed25519_dalek::SigningKey::from_bytes(&rand::random::<[u8; 32]>());
+        let other = ed25519_dalek::SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let env = json!({"artifact_sha256":"a","capability_id":"c","details":{},"level":"executed","pinned_commit_sha":"b","run_url":"u"});
         let msg = crate::canon::canonical(&env);
         let sig = crate::canon::b64url_dec(&crate::canon::sign_b64url(&sk, &msg)).unwrap();

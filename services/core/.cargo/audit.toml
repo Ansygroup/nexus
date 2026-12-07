@@ -1,25 +1,18 @@
 # Read by `cargo audit` (the supply-chain job runs it in services/core).
 # Every entry is an advisory we know about, with why it is accepted and when it must be looked at again.
+# Two entries left on 2026-12-07 with sqlx 0.9.1 + ed25519-dalek 3.0.0: curve25519-dalek moved to 5.1.0 and rsa
+# left the lockfile entirely, so RUSTSEC-2026-0620 and RUSTSEC-2023-0071 no longer apply.
 # Add an entry only with a reason, the advisory id and a review date. Never a blanket ignore.
 [advisories]
 ignore = [
-  # RUSTSEC-2026-0620, curve25519-dalek 4.1.3 (scalar multiplication bug in the AVX-512 backend).
-  # The fix is curve25519-dalek 5.1.0, and the only way to it is ed25519-dalek 3.0.0 (2.2.0 requires ^4).
-  # Measured 2026-12-07: ed25519-dalek 3.0.0 does resolve 5.1.0. The upgrade is not landed yet.
-  # Review by 2026-12-21, or the day the ed25519-dalek upgrade lands, whichever comes first.
-  "RUSTSEC-2026-0620",
-
-  # RUSTSEC-2023-0071, rsa 0.9.10 (Marvin timing attack). Reachable only through sqlx-mysql, which this
-  # crate does not build: sqlx is used with the postgres feature only, and `cargo tree -i rsa` prints
-  # "nothing to print". Review by 2027-06-07, or when sqlx moves to 0.9.
-  "RUSTSEC-2023-0071",
-
   # RUSTSEC-2026-0459, libsqlite3-sys 0.30.1 (C SQLite CVE-2026-119375). Same shape: only through
   # sqlx-sqlite, not built, `cargo tree -i libsqlite3-sys` prints "nothing to print".
-  # Review by 2027-06-07, or when sqlx moves to 0.9.
+  # Checked 2026-12-07 after sqlx 0.9.1 landed: libsqlite3-sys is still 0.30.1, so the trigger that
+  # would have cleared this did not. Review by 2027-06-07, or when sqlx-sqlite moves to >= 0.39.0.
   "RUSTSEC-2026-0459",
 
   # RUSTSEC-2026-0543, chrono 0.4.45 unmaintained. No fixed upgrade exists; chrono is used for
-  # timestamps only, not for anything security-bearing. Review by 2027-06-07.
+  # timestamps only, not for anything security-bearing. Checked 2026-12-07 after sqlx 0.9.1 landed:
+  # still 0.4.45. Review by 2027-06-07.
   "RUSTSEC-2026-0543",
 ]
