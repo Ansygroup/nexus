@@ -85,10 +85,17 @@ def main():
     check("positive_control_a_reads_its_own_workspace", own.returncode == 0 and "OWN-A" in own.stdout, own.stdout.strip()[:40])
 
     # the secret is in project B's workspace only. Container A must not be able to find it anywhere.
+    # Bounded on purpose: a grep over / walks /proc and /sys, where a single entry can block for minutes.
+    # The first run of this workflow hung here, so the scan skips the kernel trees and carries its own timeout.
     t0 = time.time()
-    scan = sh(["docker", "exec", "agentverse-a", "sh", "-c", f"grep -rl '{SECRET}' / 2>/dev/null | head -3"])
+    scan = sh(["docker", "exec", "agentverse-a", "sh", "-c",
+               f"timeout 20 grep -rl --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev '{SECRET}' / 2>/dev/null | head -3"])
     num("isolation_scan_s", round(time.time() - t0, 2))
-    check("project_a_cannot_read_project_b_workspace", SECRET not in scan.stdout, scan.stdout.strip()[:80] or "(nothing found)")
+    # rc 1 is grep's "no match", which is the answer we want. A timeout is not an answer: it fails the check
+    # instead of passing it quietly.
+    check("project_a_cannot_read_project_b_workspace",
+          scan.returncode == 1 and SECRET not in scan.stdout,
+          f"rc={scan.returncode} " + (scan.stdout.strip()[:80] or "(nothing found)"))
 
     # the mount is the project's own directory: B's tree is not reachable by path either
     bypath = sh(["docker", "exec", "agentverse-a", "sh", "-c", "cat /workspace/../proj-b/secret.txt 2>&1 || true"])
