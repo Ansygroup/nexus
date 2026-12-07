@@ -96,7 +96,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: services/core -> target
-          key: core-live-github
+          # shared-key, not key: the action defaults to add-job-id-key: true, so the cache key includes the JOB
+          # name and goal-to-run's cache can never be restored by in-job. That is why in-job recompiled the core
+          # from scratch (Finished dev profile in 1m 23s) with a warm cache sitting right there. The action still
+          # hashes Cargo.lock and the rust environment, so the key follows what is actually built.
+          shared-key: core-live-github
           # The feature flag is part of the key: a build with live-github is not the build without it.
           cache-on-failure: false
       - name: build the core with live GitHub
