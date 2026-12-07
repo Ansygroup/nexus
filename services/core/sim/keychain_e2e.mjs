@@ -169,6 +169,43 @@ async function phase5() {
     `single=${one.kid} active=${kj.active_kid} chain=${chain.length} ok=${kj.chain_ok} warned=${warned}`);
 }
 
+// K-6: the supported rotation path. The driver ran `rotate-receipt-key --out <file>` and restarted the core
+// with the seed from that file. Deriving the kid from the file here proves the seed the subcommand wrote is
+// the key the core is now signing with, without ever comparing the seed itself.
+async function phase7() {
+  const st = load();
+  const kj = await keys();
+  const chain = Array.isArray(kj.chain) ? kj.chain : [];
+  const one = await single();
+  const file = process.env.KC_ROTATED_SEED_FILE;
+  const seed = file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+  let kid = '';
+  try {
+    const raw = Buffer.from(seed, 'base64url');
+    const priv = crypto.createPrivateKey({ key: Buffer.concat([Buffer.from('302e020100300506032b657004220420', 'hex'), raw]), format: 'der', type: 'pkcs8' });
+    const x = crypto.createPublicKey(priv).export({ format: 'jwk' }).x;
+    kid = 'nexus-' + crypto.createHash('sha256').update(Buffer.from(x, 'base64url')).digest('hex').slice(0, 12);
+  } catch (e) {
+    kid = 'unreadable:' + String(e).slice(0, 80);
+  }
+  const fresh = chain.find((c) => c.kid === kid) || {};
+  const prevKid = (fresh.attestation && fresh.attestation.signed_by_kid) || '';
+  const prev = chain.find((c) => c.kid === prevKid) || {};
+  const why = attestationVerifies(fresh.attestation, fresh.kid, fresh.jwk, fresh.created_at_epoch, prev.kid, prev.jwk);
+
+  check('K-6.6', 'the seed the subcommand wrote is the key the restarted core signs with: the kid derived from the file is the published active kid, one row was added, and its attestation verifies against its predecessor',
+    kid === kj.active_kid && one.kid === kid && chain.length === st.chain_len + 2 && fresh.attestation != null && why === '',
+    `derived=${kid} active=${kj.active_kid} single=${one.kid} chain=${chain.length} was=${st.chain_len} attestation=${why || 'ok'}`);
+
+  check('K-6.7', 'the key it replaced is retired and stays published, the new key is unretired with a 90-day rotation date, and chain_ok is still true',
+    prev.kid !== '' && prev.retired_at !== null && fresh.retired_at === null && fresh.alg === 'EdDSA' && kj.chain_ok === true && kj.broken_at === null &&
+    kj.active.rotation_due_epoch === fresh.created_at_epoch + 90 * DAY,
+    `prev=${prev.kid}/${prev.retired_at} fresh.retired=${fresh.retired_at} ok=${kj.chain_ok}/${kj.broken_at} ${JSON.stringify(kj.active)}`);
+
+  check('K-6.8', 'the receipt issued before both rotations still verifies: the supported path widens nothing about history',
+    receiptVerifies(st.receipt, chain.find((c) => c.kid === st.kid)?.jwk), 'genesis receipt does not verify after two rotations');
+}
+
 async function main() {
   console.log(`# ADR-039 key chain live checks | phase ${PHASE} | core ${BASE} | ${new Date().toISOString()}`);
   if (PHASE === 1) await phase1();
@@ -176,7 +213,8 @@ async function main() {
   else if (PHASE === 3) await phase3();
   else if (PHASE === 4) await phase4();
   else if (PHASE === 5) await phase5();
-  else throw new Error('KC_PHASE must be 1, 2, 3, 4 or 5');
+  else if (PHASE === 7) await phase7();
+  else throw new Error('KC_PHASE must be 1, 2, 3, 4, 5 or 7');
   const pass = results.filter((r) => r.ok).length;
   console.log(`\nRESULT phase ${PHASE}: ${pass}/${results.length} passed, ${results.length - pass} failed`);
   process.exit(pass === results.length ? 0 : 1);

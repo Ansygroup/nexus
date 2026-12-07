@@ -24,6 +24,7 @@ mod notify; // ADR-045: the core's own report channel
 use crate::notify as n;
 mod payments;
 mod registry;
+mod rotate; // ADR-039: `rotate-receipt-key`, the subcommand that appends a new receipt key
 mod runtime;
 #[cfg(feature = "live-github")]
 mod runtime_actions; // ADR-022: real GitHub Actions dispatch adapter
@@ -114,6 +115,10 @@ async fn main() {
     // token. It is a subcommand, not a route: nothing in the HTTP surface can reach it.
     if std::env::args().nth(1).as_deref() == Some("mint-admin-token") {
         let code = mint::mint_admin_token(&url, std::env::args().skip(2).collect()).await;
+        std::process::exit(code);
+    }
+    if std::env::args().nth(1).as_deref() == Some("rotate-receipt-key") {
+        let code = rotate::rotate_receipt_key(&url, std::env::args().skip(2).collect()).await;
         std::process::exit(code);
     }
     // ADR-041 step 3: the root token is local-dev only and optional. Setting it without the explicit

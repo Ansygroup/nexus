@@ -65,13 +65,73 @@ phase 4 "append-only history and a forged attestation"
 restart 0 || exit 2
 phase 5 "no seed: ephemeral key, chain untouched, warning in the log"
 
+# K-6: the supported rotation path. `rotate-receipt-key` appends an attested key and writes the new seed
+# exactly once, to a file it refuses to overwrite. The restarted core must then sign with that seed.
+echo "== K phase 7: rotate-receipt-key appends an attested key and writes the new seed once"
+ROT_OUT=/tmp/keychain-rot.$$.seed
+rm -f "$ROT_OUT"
+if NEXUS_RECEIPT_KEY="$SEED2" NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --out "$ROT_OUT" > /tmp/keychain-rot.log 2>&1; then
+  echo "PASS [K-6.1] rotate-receipt-key exited 0"; sed 's/^/  /' /tmp/keychain-rot.log
+else
+  echo "FAIL [K-6.1] rotate-receipt-key failed"; cat /tmp/keychain-rot.log; FAILS=$((FAILS + 1))
+fi
+if [ -f "$ROT_OUT" ] && [ "$(stat -c %a "$ROT_OUT")" = "600" ]; then
+  echo "PASS [K-6.2] the new seed is in a file with mode 600"
+else
+  echo "FAIL [K-6.2] seed file missing or wrong mode: $(stat -c %a "$ROT_OUT" 2>&1)"; FAILS=$((FAILS + 1))
+fi
+SEED3=$(cat "$ROT_OUT" 2>/dev/null)
+if node -e 'process.exit(Buffer.from(process.argv[1],"base64url").length === 32 ? 0 : 1)' "$SEED3"; then
+  echo "PASS [K-6.3] the file holds one 32-byte seed (base64url) and nothing else"
+else
+  echo "FAIL [K-6.3] the file is not a 32-byte seed"; FAILS=$((FAILS + 1))
+fi
+H1=$(sha256sum "$ROT_OUT" | cut -d' ' -f1)
+if NEXUS_RECEIPT_KEY="$SEED2" NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --out "$ROT_OUT" > /tmp/keychain-rot2.log 2>&1; then
+  echo "FAIL [K-6.4] a second run with the same --out succeeded"; cat /tmp/keychain-rot2.log; FAILS=$((FAILS + 1))
+else
+  echo "PASS [K-6.4] a second run refuses the existing seed file"; grep -F "already exists" /tmp/keychain-rot2.log | sed 's/^/  /'
+fi
+H2=$(sha256sum "$ROT_OUT" | cut -d' ' -f1)
+if [ "$H1" = "$H2" ]; then
+  echo "PASS [K-6.5] the refused run left the seed file byte for byte unchanged"
+else
+  echo "FAIL [K-6.5] the refused run changed the seed file"; FAILS=$((FAILS + 1))
+fi
+# The refusals are part of the contract, so each one is exercised here, not only described.
+NO_SEED_OUT=/tmp/keychain-noseed.$$.seed; rm -f "$NO_SEED_OUT"
+if env -u NEXUS_RECEIPT_KEY NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --out "$NO_SEED_OUT" > /tmp/keychain-noseed.log 2>&1; then
+  echo "FAIL [K-6.9] rotation ran with no NEXUS_RECEIPT_KEY"; FAILS=$((FAILS + 1))
+else
+  if grep -qF "was never added to the chain" /tmp/keychain-noseed.log && [ ! -f "$NO_SEED_OUT" ]; then
+    echo "PASS [K-6.9] with no seed it refuses, says why, and writes no file"; sed 's/^/  /' /tmp/keychain-noseed.log
+  else
+    echo "FAIL [K-6.9] refused but the message or the missing file is wrong"; cat /tmp/keychain-noseed.log; FAILS=$((FAILS + 1))
+  fi
+fi
+STRANGER_SEED=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("base64url"))')
+STRANGER_OUT=/tmp/keychain-stranger.$$.seed; rm -f "$STRANGER_OUT"
+if NEXUS_RECEIPT_KEY="$STRANGER_SEED" NEXUS_DB_URL="$NEXUS_DB_URL" ./target/debug/nexus-core rotate-receipt-key --out "$STRANGER_OUT" > /tmp/keychain-stranger.log 2>&1; then
+  echo "FAIL [K-6.10] rotation ran for a key the chain has never seen"; FAILS=$((FAILS + 1))
+else
+  if grep -qF "is not in the published chain" /tmp/keychain-stranger.log && [ ! -f "$STRANGER_OUT" ]; then
+    echo "PASS [K-6.10] a key the chain has never seen is refused, with no file written"; sed 's/^/  /' /tmp/keychain-stranger.log
+  else
+    echo "FAIL [K-6.10] refused but the message or the missing file is wrong"; cat /tmp/keychain-stranger.log; FAILS=$((FAILS + 1))
+  fi
+fi
+
+restart 0 NEXUS_RECEIPT_KEY="$SEED3" || exit 2
+export KC_ROTATED_SEED_FILE="$ROT_OUT"
+phase 7 "the key the subcommand added is active, attested by its predecessor, and the chain still verifies"
+
 # K-4: neither seed may appear anywhere in the server log the four starts wrote.
 echo "== K phase 6: the seeds never reach the server log"
-if grep -qF -e "$SEED1" -e "$SEED2" "$NEXUS_SERVER_LOG"; then
+if grep -qF -e "$SEED1" -e "$SEED2" -e "$SEED3" "$NEXUS_SERVER_LOG"; then
   echo "FAIL [K-4.1] a seed appears in $NEXUS_SERVER_LOG"
   FAILS=$((FAILS + 1))
 else
-  echo "PASS [K-4.1] neither seed appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
+  echo "PASS [K-4.1] none of the three seeds appears in $NEXUS_SERVER_LOG ($(wc -l < "$NEXUS_SERVER_LOG") lines checked)"
 fi
 
 pkill -x nexus-core 2>/dev/null

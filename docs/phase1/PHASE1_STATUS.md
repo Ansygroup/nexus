@@ -46,7 +46,7 @@
 Every line below was checked against the code on 2026-12-05. Four of them were already built when the list said they were not.
 
 - Real domain proof (well-known file / signed Agent Card over HTTPS) — still unbuilt: the core has no `/.well-known/...` route; the card endpoints are `/v1/a2a/agent-cards/...` behind the API.
-- ES256 keys; key add/rotate — partly built: ES256 is accepted for trusted-runner evidence keys and canonical signing (`services/core/src/auth.rs:36`, `canon.rs`), but the core's own receipt chain is Ed25519 only and there is no add/rotate endpoint (`main.rs` exposes `GET /v1/nexus/key` and `GET /v1/nexus/keys` only).
+- ES256 keys; key add/rotate — partly built: ES256 is accepted for trusted-runner evidence keys and canonical signing (`services/core/src/auth.rs:36`, `canon.rs`), and `nexus-core rotate-receipt-key` (2026-12-07) is now the supported rotation path: it appends an attested key, retires the outgoing one and writes the new seed once to a 0600 file it refuses to overwrite, without any HTTP surface. Still open: the core's own receipt chain is Ed25519 only, and there is no ES256 receipt key.
 - ~~A2A Agent Card import/export through the DB (T-A2A-1 DB path)~~ built: `POST /v1/a2a/agent-cards/import`, `GET /v1/a2a/agent-cards/{id}`, `GET /v1/a2a/agent-cards/{id}/export` (`services/core/src/a2a.rs`, `main.rs:216-218`). Still missing: cards produced by the real A2A SDKs.
 - ~~MCP adapter~~ built in the gateway: `services/gateway/mcp_adapter.mjs` and `mcp_client.mjs`, exercised by `services/gateway/tests/mcp_adapter_test.mjs` against a real stdio JSON-RPC server.
 - x402 simulation headers (T-X402-SIM-1/2) — still unbuilt: `payments.rs:46` only carries an x402-style comment on `settlement_pending`.
