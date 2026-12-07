@@ -102,13 +102,8 @@ def main():
     check("positive_control_a_reads_its_own_workspace", own.returncode == 0 and "OWN-A" in own.stdout, own.stdout.strip()[:40])
 
     # the secret is in project B's workspace only. Container A must not be able to find it anywhere.
-    # What A can see is decided by its mounts, so read them instead of walking the filesystem: a grep over /
-    # walks /proc and /sys, where one entry blocks for minutes, and the first run of this workflow hung there.
-    mounts = sh(["docker", "exec", "agentverse-a", "cat", "/proc/mounts"]).stdout
-    check("a_mounts_its_own_workspace_only",
-          "proj-a" in mounts and "proj-b" not in mounts,
-          f"proj-a={('proj-a' in mounts)} proj-b={('proj-b' in mounts)}")
-    # ...and the scan still happens, over the places a copied secret could actually live, with a hard timeout.
+    # A walk of / hangs (/proc and /sys have entries that block for minutes), so the scan is bounded and aimed at
+    # the places a copied secret could actually live, with a hard timeout.
     # grep's own exit status is captured rather than read through a pipe: in `grep ... | head`, the pipeline's
     # status is head's, which is 0 whether or not anything matched. That is what made the previous run report
     # rc=0 and look like a leak. The hit paths are printed, because "a match" without a path is not a finding.
@@ -136,6 +131,18 @@ def main():
     num("container_a_restart_s", t)
     seen = sh(["docker", "exec", "agentverse-a2", "cat", "/workspace/from-first.txt"])
     check("workspace_survives_a_new_container", seen.returncode == 0 and "PERSISTED" in seen.stdout, seen.stdout.strip()[:40])
+
+    # The name of a mount proves nothing; the path does. A writes a file in its own workspace, a fresh container on
+    # the same project reads it back, and the same path inside B's container is not there at all.
+    wrote = sh(["docker", "exec", "agentverse-a2", "sh", "-c",
+                "echo WRITTEN-BY-A > /workspace/a-owns-this.txt && cat /workspace/a-owns-this.txt"])
+    check("a_workspace_write_read_after_restart",
+          wrote.returncode == 0 and "WRITTEN-BY-A" in wrote.stdout, wrote.stdout.strip()[:40])
+    from_b = sh(["docker", "exec", "agentverse-b", "sh", "-c", "cat /workspace/a-owns-this.txt 2>&1 || true"])
+    host_path = sh(["docker", "exec", "agentverse-b", "sh", "-c", f"cat {proj['a']}/a-owns-this.txt 2>&1 || true"])
+    check("same_path_not_visible_from_b",
+          "WRITTEN-BY-A" not in from_b.stdout and "WRITTEN-BY-A" not in host_path.stdout,
+          (from_b.stdout.strip()[:40] + " | " + host_path.stdout.strip()[:40]).strip(" |"))
 
     print("RESULT " + json.dumps({"numbers": numbers, "checks": {n: ok for n, ok in checks}}), flush=True)
     failed = [n for n, ok in checks if not ok]
