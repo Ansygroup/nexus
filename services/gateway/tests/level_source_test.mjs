@@ -32,4 +32,10 @@ t('a successful invocation claims no level of its own', gw.describe('x.y').level
 coreLevel = 'claimed';
 t('and if the core falls back, callability falls back with it', (await gw.invoke('x.y', { q: 'a' })).error?.code === 'not_verified');
 
+// The cached level a search result shows says when the core last reported it, so a stale level reads as
+// "as of then" instead of contradicting the live answer the invocation gives.
+gw.applyCoreLevels([{ key: 'x.y', evidence_level: 'tested' }]);
+const s = gw.search({ query: 'x', min_level: 'tested' })[0];
+t('a search result carries the as-of time of the level it shows', typeof s?.level_as_of === 'string' && !Number.isNaN(Date.parse(s.level_as_of)), JSON.stringify(s?.level_as_of));
+
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
