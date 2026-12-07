@@ -22,11 +22,15 @@
 //   FAIL [CHAOS-3.2] ... -> state=VERIFIED settle=1 entries=3 sum=0
 //   RESULT 6/8 passed, 2 failed
 // i.e. a complete settle posting with the task not SETTLED: the half-posted state this file exists to catch.
-// Two further protections held on their own in the same experiment: the ledger post is keyed task:<id>:settle,
-// and a deferred trigger (ledger_nonnegative) refuses a wallet that would go negative, so the retry after a
-// half-posted settle cannot pay twice. With the idempotency key also replaced by a unique value the run still
-// failed CHAOS-3 (7/8) and the money still did not double: the worst reachable state is a stuck pending
-// settlement, never a second payment.
+//
+// Which protection we actually depend on (measured 2026-12-07, one removal at a time, a real kill each time):
+//   - the settle key `task:<id>:settle` is the primary protection: a retry after a half-posted settle finishes
+//     the task without paying again (removing only the transaction still ends at 2.85 -> 8.55);
+//   - the deferred `ledger_nonnegative` trigger is the backstop: with the key also gone it blocks the second
+//     payment, at the cost of leaving the settlement queued (7/8);
+//   - the single transaction is what stops the half-posted state from existing at all.
+// Removing any one of the three alone never doubled the money (2.85 -> 8.55 in every run). Removing all three
+// did: 2.85 -> 17.10, five postings over three rounds. Do not trade the key for the trigger.
 import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { Nexus, mintSuiteTokens, SandboxAgent, canonical, money } from './nexus_client.mjs';
