@@ -3,12 +3,16 @@
 // Until now the two halves were proven apart: goal routing ran the core's mock runtime, and the real dispatch
 // path (runner-evidence) was invoked directly against the core, never through the job surface. This closes the
 // join: a goal in human words goes to the job surface, the surface routes it with no capability named, the
-// chosen capability dispatches capability-dispatch.yml for real, the runner builds and runs ripgrep in the
-// NEXUS sandbox, and the core reads the result from that run's log itself. The job record must end `succeeded`
-// with the provider's run id on it and a real match count - not "succeeded" with nothing behind it.
+// chosen capability runs the tool for real, and the core reads the result itself. The job record must end
+// `succeeded` with the provider's id on it and a real match count - not "succeeded" with nothing behind it.
+//
+// Two adapters, one request: NEXUS_EXPECT_ADAPTER=github_actions (default) dispatches a second Actions run;
+// NEXUS_EXPECT_ADAPTER=container runs the digest-pinned image in this same job (owner decision 2026-12-07).
+// The container path prints TIMINGS: end-to-end, dispatch, container overhead and the tool's own work, which is
+// what decides whether the in-job path is the one to build on.
 //
 // Env: NEXUS_BASE, NEXUS_ROOT_TOKEN, NEXUS_RUN_URL, NEXUS_RESULT_FILE, NEXUS_MANIFEST, NEXUS_RUNNER_PRIV_JWK,
-//      NEXUS_JOBS_PORT (default 18092).
+//      NEXUS_JOBS_PORT (default 18092), NEXUS_EXPECT_ADAPTER, NEXUS_GOAL_PATTERN.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -20,6 +24,11 @@ const JOBS = `http://127.0.0.1:${PORT}`;
 const TOKEN = `g2r-${crypto.randomBytes(8).toString('hex')}`;
 const SHA = '4649aa9700619f94cf9c66876e9549d83420e16c';
 const RUN_URL = process.env.NEXUS_RUN_URL;
+const ADAPTER = process.env.NEXUS_EXPECT_ADAPTER || 'github_actions';
+const IN_JOB = ADAPTER === 'container';
+// The container runtime's policy ceiling is 60 s (ADR-021); a dispatched run rebuilds ripgrep, so it asks for
+// the whole budget the capability's own policy allows (1200 s).
+const TIMEOUT = IN_JOB ? 60 : 1200;
 const privJwk = JSON.parse(process.env.NEXUS_RUNNER_PRIV_JWK);
 const PATTERN = process.env.NEXUS_GOAL_PATTERN || 'hello';
 
@@ -40,8 +49,8 @@ const canon = (v) => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !
 const sign = (msg) => crypto.sign(null, Buffer.from(canon(msg)), crypto.createPrivateKey({ key: privJwk, format: 'jwk' })).toString('base64url');
 
 // ---------------------------------------------------------------- core side: a capability that really ran
-const adapter = await nx.adminCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: 'github_actions' });
-check('G2R-1', 'github_actions approved as an isolated adapter', adapter.status === 201, j(adapter));
+const adapter = await nx.adminCall('POST', '/v1/sandbox/runtime/isolated-adapters', { adapter: ADAPTER });
+check('G2R-1', `${ADAPTER} approved as an isolated adapter`, adapter.status === 201, j(adapter));
 
 const o = await nx.adminCall('POST', '/v1/sandbox/orgs', { name: `g2r-${Date.now()}` });
 if (o.status !== 201) { console.error('org create failed', o.status, o.text.slice(0, 300)); process.exit(1); }
@@ -64,7 +73,7 @@ const resJson = JSON.parse(resFile.toString());
 const envelope = {
   artifact_sha256: crypto.createHash('sha256').update(resFile).digest('hex'),
   capability_id: cap.id,
-  details: { pattern: resJson.pattern, image: resJson.image, exits: resJson.runs?.map((r) => r.exit) },
+  details: { pattern: resJson.pattern, image: resJson.image, exits: resJson.runs?.map((r) => r.exit), runtime: ADAPTER },
   level: 'executed',
   pinned_commit_sha: SHA,
   run_url: RUN_URL,
@@ -107,38 +116,58 @@ const api = async (method, path, body) => {
 };
 
 console.log(`GOAL ${JSON.stringify(GOAL)}`);
-// The capability's own policy caps this at 1200 s (TIMEOUT_ABOVE_POLICY, 400). The dispatch rebuilds ripgrep on a
-// fresh runner, so ask for the whole budget the policy allows rather than a number above it.
-const started = await api('POST', '/v1/jobs', { goal: GOAL, input: { pattern: PATTERN }, timeout_seconds: 1200 });
+console.log(`ADAPTER ${ADAPTER} timeout_seconds=${TIMEOUT}`);
+const t0 = Date.now();
+const started = await api('POST', '/v1/jobs', { goal: GOAL, input: { pattern: PATTERN }, timeout_seconds: TIMEOUT });
+const dispatchMs = Date.now() - t0;
 if (started.status !== 201 && started.status !== 202) {
   console.error('job refused', started.status, started.text.slice(0, 500));
   process.exit(1);
 }
 
-// The dispatch rebuilds ripgrep on a fresh runner (~8-12 min), so the surface may hand back 202 "running".
-// Poll the job record itself; the record is the thing under test.
+// A dispatched run rebuilds ripgrep on a fresh runner (~8-12 min), so the surface may hand back 202 "running";
+// the in-job container answers in seconds. Poll the job record itself; the record is the thing under test.
 let job = started.json;
 const deadline = Date.now() + 30 * 60 * 1000;
+const pollMs = IN_JOB ? 200 : 15000;
+let polls = 0;
 while (job?.status === 'running' && Date.now() < deadline) {
-  await new Promise((r) => setTimeout(r, 15000));
+  await new Promise((r) => setTimeout(r, pollMs));
+  polls++;
   const got = await api('GET', `/v1/jobs/${job.job_id}`);
   if (got.status === 200) job = got.json;
 }
+const endToEndMs = Date.now() - t0;
 
 console.log('JOB ' + JSON.stringify(job));
 const providerId = String(job?.provider_execution_id ?? '');
-const runUrl = `https://github.com/Ansygroup/nexus/actions/runs/${providerId}`;
+const runUrl = IN_JOB ? (process.env.NEXUS_RUN_URL ?? '') : `https://github.com/Ansygroup/nexus/actions/runs/${providerId}`;
 
 check('G2R-7', 'the goal routed with no capability named (source=goal, chosen=text.search)',
   job?.routing?.source === 'goal' && job?.routing?.chosen === 'text.search', j(job?.routing));
 check('G2R-8', 'the job finished succeeded', job?.status === 'succeeded', j(job));
-check('G2R-9', 'the record carries a real GitHub Actions run id (numeric, not a mock id)',
-  /^\d+$/.test(providerId) && Number(providerId) > 0, `provider_execution_id=${providerId}`);
-check('G2R-10', 'the result came from that run: sandbox.run_url ends with the provider run id',
-  String(job?.result?.sandbox?.run_url ?? '').endsWith(`/actions/runs/${providerId}`), j(job?.result?.sandbox));
+check('G2R-9', IN_JOB
+  ? 'the record carries a container provider id (docker-<uuid>), not a GitHub Actions run id'
+  : 'the record carries a real GitHub Actions run id (numeric, not a mock id)',
+  IN_JOB ? /^docker-[0-9a-f-]{36}$/.test(providerId) : (/^\d+$/.test(providerId) && Number(providerId) > 0),
+  `provider_execution_id=${providerId}`);
+check('G2R-10', IN_JOB
+  ? 'the result came from inside the pinned image: the tool timed itself there (tool_ms present)'
+  : 'the result came from that run: sandbox.run_url ends with the provider run id',
+  IN_JOB ? Number(job?.result?.tool_ms) >= 0 && job?.result?.tool_ms !== undefined
+    : String(job?.result?.sandbox?.run_url ?? '').endsWith(`/actions/runs/${providerId}`),
+  j(IN_JOB ? { tool_ms: job?.result?.tool_ms, total_ms: job?.result?.total_ms } : job?.result?.sandbox));
 check('G2R-11', 'the result is real work, not an empty success: match_count >= 1 at the pinned sha',
   Number(job?.result?.match_count) >= 1 && job?.result?.commit_sha === SHA
   && String(job?.result?.version ?? '').startsWith('ripgrep 14.1.1'), j(job?.result));
+check('G2R-12', 'the run used the runtime the manifest asks for first', String(job?.runtime ?? job?.adapter ?? '') === ADAPTER
+  || j(job?.routing).includes(ADAPTER), j({ runtime: job?.runtime, routing: job?.routing }));
+
+// The four numbers. end_to_end = the whole job request; dispatch = POST -> the surface accepting it;
+// tool_ms = ripgrep itself, measured inside the container; overhead = everything else in the run.
+const toolMs = Number(job?.result?.tool_ms ?? 0);
+const totalMs = Number(job?.result?.total_ms ?? 0);
+console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} container_ms=${totalMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - dispatchMs - toolMs} polls=${polls} poll_ms=${pollMs}`);
 
 console.log(`RUN_URL ${runUrl}`);
 console.log(`RESULT ${n - f}/${n} checks passed, ${f} failed`);
