@@ -377,6 +377,49 @@ jobs:
           scripts/up.sh 2>&1 | grep -E 'NEXUS is up|admin token'
           curl -sf http://127.0.0.1:18080/v1/health >/dev/null && echo "core healthy after stop/start"
           scripts/first-task.sh 2>&1 | grep -E 'RESULT|FAIL|rror'
+          echo "== telegram: every message the script can print is produced in the case it describes"
+          if scripts/telegram.sh test > /tmp/t0.log 2>&1; then echo "FAIL: test passed with the channel off"; exit 1; fi
+          cat /tmp/t0.log; grep -q 'Run scripts/telegram.sh to set the bot token and chat id' /tmp/t0.log
+          if NEXUS_TELEGRAM_BOT_TOKEN=not-a-token NEXUS_TELEGRAM_CHAT_ID=424242 scripts/telegram.sh --no-test > /tmp/t1.log 2>&1; then echo "FAIL: a bad token was accepted"; exit 1; fi
+          cat /tmp/t1.log; grep -q 'does not look like a bot token' /tmp/t1.log
+          if NEXUS_TELEGRAM_BOT_TOKEN=123456789:AAH_ci_standin_token_0123456789abcdef NEXUS_TELEGRAM_CHAT_ID=abc scripts/telegram.sh --no-test > /tmp/t2.log 2>&1; then echo "FAIL: a bad chat id was accepted"; exit 1; fi
+          cat /tmp/t2.log; grep -q 'chat id must be a number' /tmp/t2.log
+          grep -q '^NEXUS_TELEGRAM' .nexus.env && { echo "FAIL: a refused input was saved"; exit 1; } || echo "nothing saved after refused inputs"
+          echo "== telegram: configure, then prove delivery against a stand-in Telegram API inside the core's network namespace"
+          TGTOKEN=123456789:AAH_ci_standin_token_0123456789abcdef
+          cat > /tmp/standin.py <<'PY'
+          import http.server, sys
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  n = int(self.headers.get('content-length', 0)); b = self.rfile.read(n).decode()
+                  print('STANDIN PATH', self.path, 'BODY', b.replace(chr(10), ' '), flush=True)
+                  r = b'{"ok":true,"result":{"message_id":1}}'
+                  self.send_response(200); self.send_header('content-type', 'application/json')
+                  self.send_header('content-length', str(len(r))); self.end_headers(); self.wfile.write(r)
+              def log_message(self, *a): pass
+          http.server.HTTPServer(('127.0.0.1', 19999), H).serve_forever()
+          PY
+          NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 NEXUS_TELEGRAM_API_BASE=http://127.0.0.1:19999 scripts/telegram.sh --no-test
+          docker run -d --name tg-standin --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
+          sleep 3
+          scripts/telegram.sh test | tee /tmp/t3.log; grep -q 'delivered' /tmp/t3.log
+          docker logs tg-standin | tee /tmp/tg.log
+          grep -q "STANDIN PATH /bot$TGTOKEN/sendMessage" /tmp/tg.log && grep -q '"chat_id": "-100424242"' /tmp/tg.log && echo "stand-in received the test message with the right chat id"
+          echo "== telegram: digest sends one message, a second digest sends nothing"
+          scripts/telegram.sh digest | tee /tmp/d1.log; grep -q 'digest sent' /tmp/d1.log
+          scripts/telegram.sh digest | tee /tmp/d2.log; grep -q 'nothing to report' /tmp/d2.log
+          test "$(docker logs tg-standin | grep -c 'STANDIN PATH')" = "2" && echo "stand-in saw exactly 2 messages (test + one digest)"
+          echo "== telegram: the token appears nowhere it should not"
+          if docker compose logs core | grep -q "$TGTOKEN"; then echo "FAIL: token in core logs"; exit 1; fi
+          if cat /tmp/t3.log /tmp/d1.log /tmp/d2.log | grep -q "$TGTOKEN"; then echo "FAIL: token in script output"; exit 1; fi
+          set -a; . ./.nexus.env; set +a
+          STATUS=$(curl -s -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" http://127.0.0.1:18080/v1/sandbox/notifications/status); echo "$STATUS"
+          if echo "$STATUS" | grep -q "$TGTOKEN"; then echo "FAIL: token in status response"; exit 1; fi
+          echo "no token in core logs, script output or the status response"
+          stat -c '%a' .nexus.env | grep -qx 600
+          docker rm -f tg-standin >/dev/null
+          unset NEXUS_TELEGRAM_BOT_TOKEN NEXUS_TELEGRAM_CHAT_ID NEXUS_TELEGRAM_API_BASE
+
           echo "== stale .nexus.env after 'docker compose down -v' must be refused with a clear message"
           docker compose down -v
           if scripts/up.sh > /tmp/stale.log 2>&1; then echo "FAIL: up.sh accepted a stale .nexus.env"; exit 1; fi
