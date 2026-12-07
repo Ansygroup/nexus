@@ -69,12 +69,7 @@
         "region": "any"
       },
       "permissions": {
-        "network": "egress_allowlist",
-        "egress_allowlist": [
-          "github.com",
-          "index.crates.io",
-          "static.crates.io"
-        ],
+        "network": "none",
         "secrets": [],
         "filesystem": "scratch"
       },
@@ -154,12 +149,7 @@
         "region": "any"
       },
       "permissions": {
-        "network": "egress_allowlist",
-        "egress_allowlist": [
-          "github.com",
-          "index.crates.io",
-          "static.crates.io"
-        ],
+        "network": "none",
         "secrets": [],
         "filesystem": "scratch"
       },
