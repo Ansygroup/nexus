@@ -16,11 +16,19 @@ LINE="0 8 * * * cd $ROOT && scripts/digest-cron.sh run >> .nexus.digest.log 2>&1
 case "${1:-}" in
   install)
     command -v crontab >/dev/null || { echo "crontab is not installed on this machine. Run scripts/digest-cron.sh run from your own scheduler instead."; exit 1; }
-    { crontab -l 2>/dev/null | grep -v -F "$TAG" || true; echo "$LINE"; } | crontab -
+    # Read the current table completely before writing the new one. Piping 'crontab -l | ... | crontab -'
+    # lets the write start while the read is still running, and the read then comes back empty: the
+    # user's other cron lines were being lost that way.
+    CUR="$(crontab -l 2>/dev/null || true)"
+    KEPT="$(printf '%s\n' "$CUR" | grep -v -F "$TAG" | grep -v '^[[:space:]]*$' || true)"
+    if [ -z "$KEPT" ]; then printf '%s\n' "$LINE" | crontab -; else printf '%s\n' "$KEPT" "$LINE" | crontab -; fi
     echo "installed: $LINE" ;;
   uninstall)
     command -v crontab >/dev/null || { echo "crontab is not installed; nothing to remove"; exit 0; }
-    { crontab -l 2>/dev/null | grep -v -F "$TAG" || true; } | crontab -
+    CUR="$(crontab -l 2>/dev/null || true)"
+    KEPT="$(printf '%s\n' "$CUR" | grep -v -F "$TAG" | grep -v '^[[:space:]]*$' || true)"
+    # Nothing of ours and nothing of theirs: put the machine back to having no crontab at all.
+    if [ -n "$KEPT" ]; then printf '%s\n' "$KEPT" | crontab -; else crontab -r 2>/dev/null || true; fi
     echo "removed the nexus-digest cron entry" ;;
   run)
     # The lock is a symlink, because creating a symlink is one atomic step. A directory plus a pid

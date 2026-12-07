@@ -429,7 +429,7 @@ jobs:
           sleep 3
           scripts/telegram.sh test | tee /tmp/t3.log; grep -q 'delivered' /tmp/t3.log
           docker logs tg-standin | tee /tmp/tg.log
-          check "stand-in received the test message with the right chat id" 'grep -q "STANDIN PATH /bot$TGTOKEN/sendMessage" /tmp/tg.log && grep -q "\"chat_id\": \"-100424242\"" /tmp/tg.log'
+          check "stand-in received the test message with the right chat id" 'grep -q "STANDIN PATH /bot$TGTOKEN/sendMessage" /tmp/tg.log && grep -q "\"chat_id\":\"-100424242\"" /tmp/tg.log'
           echo "== telegram: digest sends one message, a second digest sends nothing"
           scripts/telegram.sh digest | tee /tmp/d1.log; grep -q 'digest sent' /tmp/d1.log
           scripts/telegram.sh digest | tee /tmp/d2.log; grep -q 'nothing to report' /tmp/d2.log
@@ -449,12 +449,12 @@ jobs:
           echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
           echo "== digest schedule: install twice gives one entry, other cron lines stay, uninstall removes only ours"
           sudo apt-get install -y -qq cron >/dev/null 2>&1
-          ( crontab -l 2>/dev/null; echo "5 4 * * * echo unrelated-ci-line" ) | crontab -
+          ( crontab -l 2>/dev/null; echo "5 4 * * * echo unrelated-ci-line"; echo "0 3 * * * /usr/bin/backup.sh" ) | crontab -
           scripts/digest-cron.sh install >/dev/null; scripts/digest-cron.sh install | tee /tmp/c1.log
           check "exactly one nexus-digest entry after installing twice" 'test "$(crontab -l | grep -c nexus-digest)" = 1'
-          check "unrelated cron line preserved" 'crontab -l | grep -q unrelated-ci-line'
+          check "unrelated cron lines preserved (two of them)" 'test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
           scripts/digest-cron.sh uninstall
-          check "uninstall removed only ours" 'test "$(crontab -l | grep -c nexus-digest)" = 0 && crontab -l | grep -q unrelated-ci-line'
+          check "uninstall removed only ours" 'test "$(crontab -l | grep -c nexus-digest)" = 0 && test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
           echo "== digest schedule: two runs at the same moment send one message"
           scripts/first-task.sh 2>&1 | grep -E 'RESULT'
           BEFORE=$(docker logs tg-standin | grep -c 'STANDIN PATH')
