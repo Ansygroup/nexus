@@ -20,7 +20,10 @@ if (STAGE !== 'invoke') {
   gw.register({ manifest, repo: 'Ansygroup/nexus', commitSha: PIN, examples: { 'deps.audit': [{ input: { repo: 'BurntSushi/ripgrep', ref: RIP_SHA } }] } });
   check('registered as claimed at the pinned commit', gw.describe('deps.audit').level === 'claimed' && gw.describe('deps.audit').commit_sha === PIN);
   check('invoke refused while only claimed', (await gw.invoke('deps.audit', { repo: 'BurntSushi/ripgrep', ref: RIP_SHA })).error?.code === 'not_verified');
-  const v = await gw.verify('deps.audit'); check('contract test passed on Actions -> tested', v.ok && v.level === 'tested', JSON.stringify(v));
+  const v = await gw.verify('deps.audit');
+check('the contract test passed on Actions and recorded evidence, and the level stays the core\'s', v.ok && v.level === 'claimed' && gw.describe('deps.audit').evidence.some((e) => e.type === 'contract_test'), JSON.stringify(v));
+gw.applyCoreLevels([{ key: 'deps.audit', evidence_level: 'tested' }]); // the core reporting tested is what makes it callable
+check('the core reporting tested is what makes it callable', gw.describe('deps.audit').level === 'tested');
   fs.writeFileSync(chk, JSON.stringify(checks));
 }
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
@@ -33,7 +36,7 @@ check('Cargo.lock detected as the crates lockfile', !!crates && crates.lockfile 
 check('dependency list is bounded and well-formed', r.ok && r.output.dependencies.length === Math.min(r.output.total_dependencies, 300) && r.output.dependencies.every((d) => d.name && d.ecosystem && d.source));
 const r2 = await gw.invoke('deps.audit', { repo: 'BurntSushi/ripgrep', ref: RIP_SHA });
 check('deterministic across runs at the same pin (same totals, same ecosystems)', r2.ok && r2.output.total_dependencies === r.output.total_dependencies && JSON.stringify(r2.output.ecosystems) === JSON.stringify(r.output.ecosystems));
-check('output bound to pinned commit; capability now executed', r.ok && r.execution.pinned_commit_sha === PIN && gw.describe('deps.audit').level === 'executed');
+check('output bound to pinned commit; the level is still the core level (no local executed claim)', r.ok && r.execution.pinned_commit_sha === PIN && gw.describe('deps.audit').level === 'tested');
 check('input with extra field refused before any run', (await gw.invoke('deps.audit', { repo: 'BurntSushi/ripgrep', ref: RIP_SHA, verbose: true })).error?.code === 'invalid_input');
 // the owner/name format itself is enforced by the entrypoint (offline fixture test: bad format exits 3, private refused)
 fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify({ date: new Date().toISOString(), pinned_commit: PIN, target: { repo: 'BurntSushi/ripgrep', ref: RIP_SHA }, totals: r.ok ? { total_dependencies: r.output.total_dependencies, ecosystems: r.output.ecosystems } : null, checks, passed: n - fail, total: n, evidence: gw.describe('deps.audit').evidence, execution: r.execution }, null, 2));

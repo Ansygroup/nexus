@@ -21,7 +21,10 @@ if (STAGE !== 'invoke') {
   gw.register({ manifest, repo: 'Ansygroup/nexus', commitSha: PIN, examples: { 'api.surface': [{ input: INPUT }] } });
   check('registered as claimed at the pinned commit', gw.describe('api.surface').level === 'claimed' && gw.describe('api.surface').commit_sha === PIN);
   check('invoke refused while only claimed', (await gw.invoke('api.surface', INPUT)).error?.code === 'not_verified');
-  const v = await gw.verify('api.surface'); check('contract test passed on Actions -> tested', v.ok && v.level === 'tested', JSON.stringify(v));
+  const v = await gw.verify('api.surface');
+check('the contract test passed on Actions and recorded evidence, and the level stays the core\'s', v.ok && v.level === 'claimed' && gw.describe('api.surface').evidence.some((e) => e.type === 'contract_test'), JSON.stringify(v));
+gw.applyCoreLevels([{ key: 'api.surface', evidence_level: 'tested' }]); // the core reporting tested is what makes it callable
+check('the core reporting tested is what makes it callable', gw.describe('api.surface').level === 'tested');
   fs.writeFileSync(chk, JSON.stringify(checks));
 }
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
@@ -33,7 +36,7 @@ check('route surface extracted at the cap (50) with real API paths', r.ok && r.o
 check('core Cargo.lock detected', r.ok && r.output.lockfiles.includes('services/core/Cargo.lock'), JSON.stringify(r.output?.lockfiles));
 const r2 = await gw.invoke('api.surface', INPUT);
 check('deterministic across runs at the same pin (same routes, same entry points)', r2.ok && r2.output.http_routes.count === r.output.http_routes.count && JSON.stringify(r2.output.entry_points) === JSON.stringify(r.output.entry_points));
-check('output bound to pinned commit; capability now executed', r.ok && r.execution.pinned_commit_sha === PIN && gw.describe('api.surface').level === 'executed');
+check('output bound to pinned commit; the level is still the core level (no local executed claim)', r.ok && r.execution.pinned_commit_sha === PIN && gw.describe('api.surface').level === 'tested');
 check('input with extra field refused before any run', (await gw.invoke('api.surface', { ...INPUT, verbose: true })).error?.code === 'invalid_input');
 // the owner/name format itself is enforced by the entrypoint (offline fixture test: bad format exits 3, private refused)
 fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify({ date: new Date().toISOString(), pinned_commit: PIN, target: { repo: 'Ansygroup/nexus', ref: TARGET_SHA }, totals: r.ok ? { entry_points: r.output.entry_points.length, routes: r.output.http_routes.count, lockfiles: r.output.lockfiles } : null, checks, passed: n - fail, total: n, evidence: gw.describe('api.surface').evidence, execution: r.execution }, null, 2));

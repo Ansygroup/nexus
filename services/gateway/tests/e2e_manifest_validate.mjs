@@ -21,7 +21,10 @@ if (STAGE !== 'invoke') {
   gw.register({ manifest, repo: 'Ansygroup/nexus', commitSha: PIN, examples: { 'manifest.validate': [{ input: { manifest: good } }] } });
   check('registered as claimed at the pinned commit', gw.describe('manifest.validate').level === 'claimed' && gw.describe('manifest.validate').commit_sha === PIN);
   check('invoke refused while only claimed', (await gw.invoke('manifest.validate', { manifest: good })).error?.code === 'not_verified');
-  const v = await gw.verify('manifest.validate'); check('contract test passed on Actions -> tested', v.ok && v.level === 'tested', JSON.stringify(v));
+  const v = await gw.verify('manifest.validate');
+check('the contract test passed on Actions and recorded evidence, and the level stays the core\'s', v.ok && v.level === 'claimed' && gw.describe('manifest.validate').evidence.some((e) => e.type === 'contract_test'), JSON.stringify(v));
+gw.applyCoreLevels([{ key: 'manifest.validate', evidence_level: 'tested' }]); // the core reporting tested is what makes it callable
+check('the core reporting tested is what makes it callable', gw.describe('manifest.validate').level === 'tested');
   fs.writeFileSync(chk, JSON.stringify(checks));
 }
 if (STAGE === 'verify') { console.log(`STAGE verify done ${n - fail}/${n}`); process.exit(fail ? 1 : 0); }
@@ -29,7 +32,7 @@ const r = await gw.invoke('manifest.validate', { manifest: good });
 check('invocation succeeded; a shipped manifest validates clean', r.ok && r.output.valid === true && r.output.error_count === 0 && r.output.schema_id.includes('capability-manifest'), JSON.stringify(r).slice(0, 400));
 const rb = await gw.invoke('manifest.validate', { manifest: bad });
 check('invalid manifest gets valid=false with errors (a verdict, not a crash)', rb.ok && rb.output.valid === false && rb.output.error_count >= 3 && rb.output.errors.length >= 1, JSON.stringify(rb.output ?? rb.error).slice(0, 300));
-check('output bound to pinned commit; capability now executed', r.ok && r.execution.pinned_commit_sha === PIN && gw.describe('manifest.validate').level === 'executed');
+check('output bound to pinned commit; the level is still the core level (no local executed claim)', r.ok && r.execution.pinned_commit_sha === PIN && gw.describe('manifest.validate').level === 'tested');
 check('input with extra field refused before any run', (await gw.invoke('manifest.validate', { manifest: good, strict: true })).error?.code === 'invalid_input');
 check('non-object manifest refused by the input schema', (await gw.invoke('manifest.validate', { manifest: 'x' })).error?.code === 'invalid_input');
 fs.writeFileSync(path.join(OUT, 'evidence.json'), JSON.stringify({ date: new Date().toISOString(), pinned_commit: PIN, checks, passed: n - fail, total: n, evidence: gw.describe('manifest.validate').evidence, execution: r.execution }, null, 2));
