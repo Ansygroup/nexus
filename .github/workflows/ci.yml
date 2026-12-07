@@ -237,26 +237,11 @@ jobs:
           # A new advisory turns this red without anyone touching the code, and the log is not always read.
           # Name the advisory, the crate and the version that fixes it in the annotation, so the red X says
           # what happened instead of "Process completed with exit code 1".
+          # The report is annotated by scripts/audit_report.py, which exits 1 when it cannot read its own input:
+          # a gate that cannot read the report has not passed. The `|| true` here is safe only because that script
+          # runs next and fails on a missing file, which its --self-test proves in this same workflow.
           cargo audit --json > /tmp/audit.json || true
-          python3 - <<'PY'
-          import json, sys
-          try:
-              d = json.load(open('/tmp/audit.json'))
-          except Exception as e:
-              print(f"::error title=cargo audit::could not parse the JSON report ({e}); see the log")
-              sys.exit(0)
-          vulns = (d.get('vulnerabilities') or {}).get('list') or []
-          for v in vulns:
-              a = v.get('advisory') or {}
-              p = v.get('package') or {}
-              patched = (v.get('versions') or {}).get('patched') or []
-              fix = ", ".join(patched) if patched else (a.get('patched_versions') or 'no patched version listed')
-              line = f"{a.get('id')}: {p.get('name')} {p.get('version')} is affected; patched: {fix}"
-              print(f"::error title={a.get('id')} {p.get('name')}::{line}")
-              print(line)
-          if not vulns:
-              print("::error title=cargo audit::cargo audit failed but named no advisory; see the log")
-          PY
+          python3 scripts/audit_report.py /tmp/audit.json
           exit 1
 
   keychain:
@@ -328,6 +313,7 @@ jobs:
           echo "== secrets rule: a report says where a secret is, never what it is (fixtures, offline)"; node services/analyzer/tests/secrets_redaction_test.mjs || FAILS=$((FAILS+1))
           echo "== push.notify entrypoint (loopback stub, nothing published to a real server)"; node capabilities/push-notify/tests/entrypoint_test.mjs || FAILS=$((FAILS+1))
           echo "== every service wait can fail (a step that cannot fail is not a check)"; node scripts/check_wait_loops.mjs --self-test && node scripts/check_wait_loops.mjs || FAILS=$((FAILS+1))
+          echo "== the cargo-audit gate fails when its report is unreadable"; python3 scripts/audit_report.py --self-test || FAILS=$((FAILS+1))
           echo "== gateway unit tests"; node services/gateway/tests/unit.mjs || FAILS=$((FAILS+1))
           echo "== job record catches up with a run that outlived the surface wait"; node --test services/gateway/tests/job_resume_test.mjs || FAILS=$((FAILS+1))
           # The core is the only source of the trust level: a passing contract test records evidence and raises nothing.
