@@ -61,9 +61,19 @@ schema is refused `422 INPUT_SCHEMA_MISMATCH`; an unknown capability is `404 CAP
 execution created; an unauthenticated job is `401`; the same job id twice returns one execution; the
 recent list shows what ran.
 
-## Not built yet (stated plainly)
-- No dashboard page yet, so no UI claim: this version is an API only.
-- `goal` is recorded, not interpreted. Planning a goal into several capability calls is the next ADR; the
-  gateway's planner already validates and runs DAGs and will be reused rather than rewritten.
-- No streaming, no queue: the call waits (bounded) for the result. Long jobs need the async form.
-- No per-tenant isolation beyond the org boundary, and no pricing.
+## Not built yet (checked 2026-12-07 at d320e21)
+Two of the four lines below went stale and are corrected here rather than left standing.
+
+- ~~No dashboard page yet, so no UI claim: this version is an API only.~~ Built since: `services/dashboard/`
+  serves the login gate, the task list, `jobs.html` and `projects.html`, and `services/dashboard/smoke_test.mjs`
+  asserts the gate, the page and the proxied task list.
+- ~~`goal` is recorded, not interpreted.~~ Built since: ADR-033 routes a goal to a capability and ADR-035 runs a
+  named plan. `POST /v1/jobs` takes `goal | capability | plan` (`services/gateway/server.mjs:4-7`), proven by
+  `services/core/sim/goal_route_e2e.mjs`.
+- Still true: no streaming and no job queue. `POST /v1/jobs` waits, bounded, for the result. There is no SSE
+  endpoint and no job worker: `grep -rn EventStream services/core/src services/gateway` returns nothing, and
+  the `queued` status in `services/gateway/jobs.mjs` is the core's execution status, not a job queue.
+- Partly superseded: ADR-043 gave every container run an owner, an org label and a per-org in-flight cap
+  (`NEXUS_SANDBOX_ORG_MAX`, default 2, refused `ORG_QUOTA`), so isolation is no longer only the bare org
+  boundary. ADR-047 added one price for one sandbox route (1000 micro-credits of `NXC_SANDBOX`), not a price
+  list. Product pricing still does not exist.
