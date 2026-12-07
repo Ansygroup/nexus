@@ -81,6 +81,13 @@ their own account.
   account.
 - **No distributed store.** Documented, not pretended. If the deployment becomes multi-instance, the
   limits become approximate and this ADR needs a successor.
+
+  Accepted as a constraint, not deferred silently (decision 2026-12-07): no Redis and no shared table now,
+  because there is no revenue to justify the operational surface and the deployment runs a single replica.
+  **Re-review trigger, and this is the condition that makes the gap temporary:** as soon as NEXUS runs more
+  than one replica, or takes its first paying customer, whichever comes first, the limiter must be shared
+  across instances. Until then the per-instance limits above are the whole limit, and any statement about
+  them has to say "per instance".
 - **No CAPTCHA, no email verification.** Out of scope; ADR-037 already says email verification is unbuilt.
 
 ## Tests this must carry
