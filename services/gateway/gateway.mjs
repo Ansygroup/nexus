@@ -44,7 +44,7 @@ export class Gateway {
     for (const it of items || []) {
       const c = this.reg.capabilities[it?.key];
       if (!c || !LEVELS.includes(it?.evidence_level)) continue;
-      if (c.level !== it.evidence_level) { c.level = it.evidence_level; changed++; }
+      if (c.level !== it.evidence_level) { c.level = it.evidence_level; c.level_as_of = new Date().toISOString(); changed++; }
     }
     if (changed) this.save();
     return changed;
@@ -60,7 +60,9 @@ export class Gateway {
     const q = query.toLowerCase().split(/\s+/).filter(Boolean);
     return Object.values(this.reg.capabilities)
       .filter((c) => rank(c.level) >= rank(min_level) && q.every((w) => (c.key + ' ' + c.description).toLowerCase().includes(w)))
-      .map((c) => ({ key: c.key, description: c.description, level: c.level, repo: c.repo, commit_sha: c.commit_sha, input_schema: c.input_schema, output_schema: c.output_schema, runtime: c.runtime.kinds, side_effects: c.permissions }));
+      // level_as_of: the level shown here is the last one the core reported, not a live read (invoke reads live).
+      // Without the timestamp, "search says tested" next to "invoke says not_verified" reads as a lie in the tool.
+      .map((c) => ({ key: c.key, description: c.description, level: c.level, level_as_of: c.level_as_of ?? null, repo: c.repo, commit_sha: c.commit_sha, input_schema: c.input_schema, output_schema: c.output_schema, runtime: c.runtime.kinds, side_effects: c.permissions }));
   }
   logExec(rec) { fs.appendFileSync(this.execFile, JSON.stringify(rec) + '\n'); }
   async run(c, input, { purpose }) {

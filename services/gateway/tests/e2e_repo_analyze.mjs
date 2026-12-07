@@ -1,3 +1,7 @@
+// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
+// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
+// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
+// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // E2E (real, not mocked): register repo.analyze at a pinned commit -> contract test on GitHub Actions -> discovery and invocation
 // through an MCP client over stdio -> structured result with execution evidence. Needs NEXUS_GH_TOKEN_FILE and network.
 // Usage: PIN=<40-hex commit containing capability-run.yml> NEXUS_GH_TOKEN_FILE=... node tests/e2e_repo_analyze.mjs OUTDIR

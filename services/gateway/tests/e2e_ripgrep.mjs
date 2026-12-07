@@ -1,3 +1,7 @@
+// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
+// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
+// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
+// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // REAL E2E: third-party project (ripgrep, approved sha) registered in the gateway and invoked through the registry on Actions.
 // The build stage has network (crates.io, no secrets); the run stage is the NEXUS sandbox (--network none). Usage: NEXUS_GH_TOKEN_FILE=... node e2e_ripgrep.mjs OUTDIR
 import fs from 'node:fs'; import path from 'node:path';

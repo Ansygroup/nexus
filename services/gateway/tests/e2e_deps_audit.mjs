@@ -1,3 +1,7 @@
+// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
+// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
+// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
+// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // REAL E2E: deps.audit (our own static-analysis code) registered in the gateway, contract-tested and invoked on GitHub Actions.
 // Staged like the manifest.validate E2E because each Actions round-trip takes minutes:
 //   PIN=<sha with capability-run.yml + entry> NEXUS_GH_TOKEN_FILE=... node e2e_deps_audit.mjs OUTDIR verify

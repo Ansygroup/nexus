@@ -1,3 +1,7 @@
+// DISABLED ON PURPOSE until issue #198: this file still asserts the rule cancelled in #197
+// ("a passing contract test raises the level to tested"). Since #197 the gateway derives no level: the core's
+// registry is the only source. Do not take a run of this file as a verdict, and do not change the gateway to
+// make it pass. The reference for the current rule is services/gateway/tests/level_source_test.mjs.
 // REAL 3-capability E2E: one task in (a repo name), one composed result out. All three capabilities execute
 // on GitHub Actions at a pinned commit: s1 repo.analyze -> layer 2: s2 manifest.draft + s3 deps.audit,
 // both consuming s1's pinned commit_sha through the ref alias. Static analysis only; no third-party code runs.
