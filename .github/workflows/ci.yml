@@ -147,6 +147,12 @@ jobs:
           python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" --prepare-live /tmp/nexus-gh-live || exit 1
           start 1 NEXUS_GITHUB_FIXTURES=/tmp/nexus-gh-live || exit 1
           echo "== lifecycle E2E (offline + live tier vs running core)"; python3 "$GITHUB_WORKSPACE/tests/e2e/lifecycle/e2e_lifecycle.py" 2>&1 | tee /tmp/lifecycle_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # E2E-3 chaos: a real SIGKILL of the core, twice (while escrow is held, and inside a settlement pass).
+          # The sim spawns and kills its own core on 18084, so the shell only prepares a fresh database and must
+          # leave no other core attached to it: the ledger-sum assertions are global to the database.
+          pkill -x nexus-core 2>/dev/null || true; sleep 0.5
+          psql -h 127.0.0.1 -U nexus -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS nexus WITH (FORCE)" -c "CREATE DATABASE nexus" >/dev/null || exit 1
+          echo "== E2E-3 chaos (real SIGKILL during escrow and during settlement)"; node sim/chaos_kill_e2e.mjs 2>&1 | tee /tmp/chaos.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           pkill -x nexus-core || true
           echo "failed suites: $FAILS"; exit $FAILS
       - name: report channel digest end to end (core -> loopback stand-in -> exactly one message)
@@ -186,6 +192,7 @@ jobs:
             /tmp/reputation.log
             /tmp/evidence_import_disabled.log
             /tmp/lifecycle_live.log
+            /tmp/chaos.log
             /tmp/nexus-core.log
 
   # ADR-039: the receipt key chain. Persistence, rotation and append-only history need process restarts and a
