@@ -76,3 +76,33 @@ What holds today:
 Still not measured, and it decides whether the IDE idea holds: a kernel-level proof that a process in one
 project cannot read another project's files. That needs a Docker host, and this sandbox is not one. The test says
 so in its own output rather than asserting around it.
+
+### The container host, measured on a runner (2026-12-07, run 47785820101)
+
+The paragraph above said the kernel-level proof needed a Docker host. GitHub Actions gives one for free on a
+public repository, and `tools/agentverse/measure.py` ran there: one container per project, each mounting only its
+own workspace. Numbers from that run:
+
+| Measurement                                           | Value        |
+| ----------------------------------------------------- | ------------ |
+| container start, project A / project B                | 0.46 / 0.20 s |
+| memory per container, A / B                           | 1.8 / 1.4 MB |
+| peak memory per container, A / B                      | 5.6 / 5.1 MB |
+| processes per container, A / B                        | 4 / 4        |
+| isolation scan: a bounded grep for B's secret, from A | 0.07 s       |
+| a second container on the same project                | 0.21 s       |
+
+All six checks passed in that run:
+
+- the positive control first: A reads its own workspace, because a container that cannot read its own files proves
+  nothing about isolation;
+- A cannot find B's secret anywhere the scan looks, and the scan reports grep's own status rather than a pipeline
+  status, so "no match" cannot hide behind `head`;
+- B's tree is not reachable by path from A;
+- the workspace outlives the container: A writes a file, a new container on the same project reads it back;
+- the same path inside B's container does not exist. This replaced a check that read `/proc/mounts` for a mount
+  named `proj-a`, which measured the name of the mount and not the boundary, and failed while every real isolation
+  check passed.
+
+What this does not prove: a persistent host. A runner is created and destroyed per job, so "stays up between runs"
+is still unmeasured, and that remains an owner decision.
