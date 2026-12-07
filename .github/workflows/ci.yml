@@ -228,8 +228,36 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo audit against Cargo.lock (RustSec advisories)
         run: |
+          set -euo pipefail
           cargo install cargo-audit --locked
-          cargo audit
+          if cargo audit; then
+            echo "cargo audit: no advisories"
+            exit 0
+          fi
+          # A new advisory turns this red without anyone touching the code, and the log is not always read.
+          # Name the advisory, the crate and the version that fixes it in the annotation, so the red X says
+          # what happened instead of "Process completed with exit code 1".
+          cargo audit --json > /tmp/audit.json || true
+          python3 - <<'PY'
+          import json, sys
+          try:
+              d = json.load(open('/tmp/audit.json'))
+          except Exception as e:
+              print(f"::error title=cargo audit::could not parse the JSON report ({e}); see the log")
+              sys.exit(0)
+          vulns = (d.get('vulnerabilities') or {}).get('list') or []
+          for v in vulns:
+              a = v.get('advisory') or {}
+              p = v.get('package') or {}
+              patched = (v.get('versions') or {}).get('patched') or []
+              fix = ", ".join(patched) if patched else (a.get('patched_versions') or 'no patched version listed')
+              line = f"{a.get('id')}: {p.get('name')} {p.get('version')} is affected; patched: {fix}"
+              print(f"::error title={a.get('id')} {p.get('name')}::{line}")
+              print(line)
+          if not vulns:
+              print("::error title=cargo audit::cargo audit failed but named no advisory; see the log")
+          PY
+          exit 1
 
   keychain:
     runs-on: ubuntu-latest
