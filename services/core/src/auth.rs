@@ -374,6 +374,33 @@ pub fn verify_attestation(att: &Value, kid: &str, jwk: &Value, created_at_epoch:
         .map(|sig| verify(prev, &canon, &sig)).unwrap_or(false)
 }
 
+/// One published link in the receipt key chain, as read from `nexus_keys`. A plain struct so the same walk
+/// runs in the HTTP handler and in `rotate-receipt-key`, instead of two copies drifting apart.
+pub struct ChainLink {
+    pub kid: String,
+    pub jwk: Value,
+    pub created_epoch: i64,
+    pub attestation: Option<Value>,
+}
+
+/// Returns the kid of the first link that does not verify against its predecessor, or None when the whole
+/// chain rebuilds. The genesis key has no predecessor and is pinned out of band, so it is never reported.
+pub fn first_broken_link(links: &[ChainLink]) -> Option<String> {
+    for (idx, link) in links.iter().enumerate() {
+        if idx == 0 {
+            continue;
+        }
+        let Some(att) = link.attestation.as_ref() else { return Some(link.kid.clone()) };
+        let prev_kid = att.get("signed_by_kid").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(prev) = links.iter().find(|l| l.kid == prev_kid) else { return Some(link.kid.clone()) };
+        let Some(prev_key) = crate::canon::jwk_to_key(&prev.jwk) else { return Some(link.kid.clone()) };
+        if !verify_attestation(att, &link.kid, &link.jwk, link.created_epoch, prev_kid, &prev_key) {
+            return Some(link.kid.clone());
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,6 +450,40 @@ mod receipt_key_tests {
         assert!(seed32(&crate::canon::b64url(&[1u8; 31])).is_none());
         assert!(seed32("not base64!!").is_none());
         assert!(seed32(&crate::canon::b64url(&[1u8; 32])).is_some());
+    }
+
+    fn link(kid: &str, jwk: Value, epoch: i64, attestation: Option<Value>) -> ChainLink {
+        ChainLink { kid: kid.to_string(), jwk, created_epoch: epoch, attestation }
+    }
+
+    #[test]
+    fn a_chain_walks_only_as_far_as_its_attestations_hold() {
+        let k1 = SigningKey::from_bytes(&[11u8; 32]);
+        let k2 = SigningKey::from_bytes(&[12u8; 32]);
+        let kid1 = kid_for(&k1.verifying_key());
+        let kid2 = kid_for(&k2.verifying_key());
+        let jwk1 = crate::canon::public_jwk(&k1);
+        let jwk2 = crate::canon::public_jwk(&k2);
+        let att = sign_attestation(&k1, &attestation_payload(&kid2, &jwk2, 1_800_000_000, &kid1));
+
+        // genesis alone is never reported, and a valid pair rebuilds.
+        assert_eq!(first_broken_link(&[link(&kid1, jwk1.clone(), 1_700_000_000, None)]), None);
+        let good = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, Some(att.clone()))];
+        assert_eq!(first_broken_link(&good), None);
+
+        // a missing attestation, a wrong payload hash, a signature by the wrong key and a predecessor that
+        // is not published each name that key and stop the walk.
+        let missing = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, None)];
+        assert_eq!(first_broken_link(&missing), Some(kid2.clone()));
+        let mut tampered = att.clone();
+        tampered["payload_sha256"] = json!("00");
+        let bad_hash = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, Some(tampered))];
+        assert_eq!(first_broken_link(&bad_hash), Some(kid2.clone()));
+        let stranger = sign_attestation(&SigningKey::from_bytes(&[13u8; 32]), &attestation_payload(&kid2, &jwk2, 1_800_000_000, &kid1));
+        let bad_sig = vec![link(&kid1, jwk1.clone(), 1_700_000_000, None), link(&kid2, jwk2.clone(), 1_800_000_000, Some(stranger))];
+        assert_eq!(first_broken_link(&bad_sig), Some(kid2.clone()));
+        let no_predecessor = vec![link(&kid2, jwk2.clone(), 1_800_000_000, Some(att))];
+        assert_eq!(first_broken_link(&no_predecessor), None, "the first row is genesis by position, whatever it claims");
     }
 
     #[test]

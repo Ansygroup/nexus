@@ -83,20 +83,15 @@ pub async fn nexus_keys(State(st): S) -> ApiResult<Json<Value>> {
         "attestation": r.get::<Option<Value>,_>("attestation"),
     })).collect();
     // Walk the chain: every key after the genesis one must be attested by its predecessor. A key whose
-    // attestation does not rebuild and verify is reported, never silently accepted.
-    let mut broken_at: Option<String> = None;
-    for (idx, r) in rows.iter().enumerate() {
-        let kid: String = r.get("kid");
-        let att: Option<Value> = r.get("attestation");
-        if idx == 0 { continue; } // genesis: no predecessor, pinned out of band
-        let Some(att) = att else { broken_at = Some(kid); break };
-        let prev_kid = att.get("signed_by_kid").and_then(|v| v.as_str()).unwrap_or("");
-        let Some(prev_row) = rows.iter().find(|x| x.get::<String,_>("kid") == prev_kid) else { broken_at = Some(kid); break };
-        let Some(prev_key) = jwk_to_key(&prev_row.get::<Value,_>("public_jwk")) else { broken_at = Some(kid); break };
-        let jwk: Value = r.get("public_jwk");
-        let epoch: i64 = r.get("created_epoch");
-        if !auth::verify_attestation(&att, &kid, &jwk, epoch, prev_kid, &prev_key) { broken_at = Some(kid); break; }
-    }
+    // attestation does not rebuild and verify is reported, never silently accepted. The walk itself lives in
+    // auth::first_broken_link so `rotate-receipt-key` refuses to append to a chain this handler would report.
+    let links: Vec<auth::ChainLink> = rows.iter().map(|r| auth::ChainLink {
+        kid: r.get("kid"),
+        jwk: r.get("public_jwk"),
+        created_epoch: r.get("created_epoch"),
+        attestation: r.get("attestation"),
+    }).collect();
+    let broken_at: Option<String> = auth::first_broken_link(&links);
     let active = rows.iter().find(|r| r.get::<String,_>("kid") == st.nexus_kid).map(|r| {
         let epoch: i64 = r.get("created_epoch");
         json!({"kid": st.nexus_kid, "created_at_epoch": epoch, "rotation_due_epoch": epoch + 90 * 86_400})
