@@ -69,6 +69,9 @@ LEVEL=$(body | python3 -c 'import json,sys;print(json.load(sys.stdin).get("level
 
 RES=$(curl -sS -X POST -H "authorization: Bearer $JOBS_TOKEN" -H 'content-type: application/json' \
   -d "{\"goal\":\"$GOAL\",\"input\":{\"url\":\"$URL\"}}" "$JOBS/v1/jobs")
+# The job as the surface returned it, one line: the dashboard screenshot and the report quote this exact object,
+# never a reconstruction of it.
+printf 'JOB_JSON %s\n' "$(printf '%s' "$RES" | python3 -c 'import json,sys;print(json.dumps(json.load(sys.stdin),sort_keys=True))')"
 python3 - "$RES" "$MODE" <<'PY'
 import json, sys
 job = json.loads(sys.argv[1]); mode = sys.argv[2]
