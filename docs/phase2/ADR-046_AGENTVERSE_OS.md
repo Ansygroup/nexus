@@ -31,9 +31,22 @@ Docker, from the vendors' own pages (checked 2026-12-06):
 - Oracle Always Free and Google Cloud e2-micro need a billing account or card. Not usable without the owner.
 
 ## Decision
-Proposed first step: run code-server per project as a plain process under the existing sandbox runner
-(no container) to prove the browser IDE flow, measured the same way. No container isolation claim until a
-Docker host exists. Real isolation and any hosting stay owner decisions.
+**Decided 2026-12-07 by the owner: the host is GitHub Actions.** The repositories are public, so the runner is
+free, it has a real Docker daemon, and it needs no card. OCI Always Free was dropped for the reason that decides
+it, not for size: it wants a card on the owner's account.
+
+**Codespaces was the first choice and was dropped the same day.** The token we hold is a fine-grained PAT with
+no Codespaces permission; asking for one returned 403, and the decision was not to mint another token and not to
+ask for a card. That is a limit of the credential, not of Codespaces, and it is recorded here so nobody
+re-proposes it without knowing why it stopped.
+
+What that buys and what it does not: a runner proves the per-project container - startup, memory, and that one
+project cannot read another - and prints the numbers in its log. It does not give a persistent host, so "stays up
+between runs" is still unproven; a runner is created and destroyed per job. The measurement lives in
+`tools/agentverse/measure.py` and the `agentverse-isolation` workflow.
+
+The browser IDE stays the interface on top (code-server runs with no Docker, measured above) and the container is
+the isolation underneath it. No container isolation claim is made on any host that does not have a Docker daemon.
 
 ## Cross-project isolation, measured (2026-12-07)
 
