@@ -388,19 +388,34 @@ jobs:
           echo "== telegram: configure, then prove delivery against a stand-in Telegram API inside the core's network namespace"
           TGTOKEN=123456789:AAH_ci_standin_token_0123456789abcdef
           cat > /tmp/standin.py <<'PY'
-          import http.server, sys
+          import http.server, os, time
+          EXPECT = os.environ['EXPECT_TOKEN']
           class H(http.server.BaseHTTPRequestHandler):
               def do_POST(self):
                   n = int(self.headers.get('content-length', 0)); b = self.rfile.read(n).decode()
-                  print('STANDIN PATH', self.path, 'BODY', b.replace(chr(10), ' '), flush=True)
-                  r = b'{"ok":true,"result":{"message_id":1}}'
-                  self.send_response(200); self.send_header('content-type', 'application/json')
+                  time.sleep(2)
+                  ok = self.path == '/bot%s/sendMessage' % EXPECT
+                  print('STANDIN', 'PATH' if ok else 'REJECT', self.path if ok else '(wrong token)', 'BODY', b.replace(chr(10), ' '), flush=True)
+                  r = b'{"ok":true,"result":{"message_id":1}}' if ok else b'{"ok":false,"error_code":401,"description":"Unauthorized"}'
+                  self.send_response(200 if ok else 401); self.send_header('content-type', 'application/json')
                   self.send_header('content-length', str(len(r))); self.end_headers(); self.wfile.write(r)
               def log_message(self, *a): pass
           http.server.HTTPServer(('127.0.0.1', 19999), H).serve_forever()
           PY
+          WRONGTOKEN=987654321:ZZZ_ci_wrong_token_0123456789abcdef
+          NEXUS_TELEGRAM_BOT_TOKEN=$WRONGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 NEXUS_TELEGRAM_API_BASE=http://127.0.0.1:19999 scripts/telegram.sh --no-test
+          docker run -d --name tg-standin -e EXPECT_TOKEN=$TGTOKEN --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
+          sleep 3
+          echo "== telegram: a wrong token produces a clear failure that does not echo the token"
+          if scripts/telegram.sh test > /tmp/w1.log 2>&1; then echo "FAIL: a wrong token was reported delivered"; exit 1; fi
+          cat /tmp/w1.log; grep -q 'failed: TELEGRAM_SEND_FAILED' /tmp/w1.log
+          if grep -q "987654321" /tmp/w1.log; then echo "FAIL: the wrong token is in the error message"; exit 1; fi
+          if docker compose logs core | grep -q "987654321"; then echo "FAIL: the wrong token is in the core logs"; exit 1; fi
+          echo "wrong token: refused, token absent from the error message and the core logs"
+          # reconfigure with the right token recreates the core, so restart the stand-in inside its new namespace
+          docker rm -f tg-standin >/dev/null
           NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 NEXUS_TELEGRAM_API_BASE=http://127.0.0.1:19999 scripts/telegram.sh --no-test
-          docker run -d --name tg-standin --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
+          docker run -d --name tg-standin -e EXPECT_TOKEN=$TGTOKEN --network container:$(docker compose ps -q core) -v /tmp/standin.py:/s.py python:3-alpine python3 /s.py >/dev/null
           sleep 3
           scripts/telegram.sh test | tee /tmp/t3.log; grep -q 'delivered' /tmp/t3.log
           docker logs tg-standin | tee /tmp/tg.log
@@ -417,6 +432,29 @@ jobs:
           if echo "$STATUS" | grep -q "$TGTOKEN"; then echo "FAIL: token in status response"; exit 1; fi
           echo "no token in core logs, script output or the status response"
           stat -c '%a' .nexus.env | grep -qx 600
+          echo "== telegram: the token is in .nexus.env and nowhere else that was written"
+          if grep -rl "$TGTOKEN" . --exclude=.nexus.env --exclude-dir=.git 2>/dev/null | grep .; then echo "FAIL: token found in a file above"; exit 1; fi
+          if docker compose exec -T db pg_dump -U nexus nexus | grep -q "$TGTOKEN"; then echo "FAIL: token stored in the database"; exit 1; fi
+          if grep -l "$TGTOKEN" /tmp/t*.log /tmp/w*.log /tmp/d*.log 2>/dev/null | grep .; then echo "FAIL: token in a script log above"; exit 1; fi
+          echo "token only in .nexus.env: not in the checkout, the database dump, or any script output"
+          echo "== digest schedule: install twice gives one entry, other cron lines stay, uninstall removes only ours"
+          sudo apt-get install -y -qq cron >/dev/null 2>&1
+          ( crontab -l 2>/dev/null; echo "5 4 * * * echo unrelated-ci-line" ) | crontab -
+          scripts/digest-cron.sh install >/dev/null; scripts/digest-cron.sh install | tee /tmp/c1.log
+          test "$(crontab -l | grep -c 'nexus-digest')" = "1" && echo "exactly one nexus-digest entry after installing twice"
+          crontab -l | grep -q 'unrelated-ci-line' && echo "unrelated cron line preserved"
+          scripts/digest-cron.sh uninstall
+          test "$(crontab -l | grep -c 'nexus-digest')" = "0" && crontab -l | grep -q 'unrelated-ci-line' && echo "uninstall removed only ours"
+          echo "== digest schedule: two runs at the same moment send one message"
+          scripts/first-task.sh 2>&1 | grep -E 'RESULT'
+          BEFORE=$(docker logs tg-standin | grep -c 'STANDIN PATH')
+          ( scripts/digest-cron.sh run > /tmp/r1.log 2>&1 & scripts/digest-cron.sh run > /tmp/r2.log 2>&1 & wait )
+          cat /tmp/r1.log /tmp/r2.log
+          test "$(cat /tmp/r1.log /tmp/r2.log | grep -c 'digest sent')" = "1" && echo "exactly one run sent the digest"
+          grep -h -q 'another digest run is in progress' /tmp/r1.log /tmp/r2.log && echo "the other run was skipped by the lock"
+          AFTER=$(docker logs tg-standin | grep -c 'STANDIN PATH')
+          test "$AFTER" = "$((BEFORE+1))" && echo "the stand-in received exactly one more message ($BEFORE -> $AFTER)"
+          test ! -d .nexus.digest.lock.d && echo "lock released after the run"
           docker rm -f tg-standin >/dev/null
           unset NEXUS_TELEGRAM_BOT_TOKEN NEXUS_TELEGRAM_CHAT_ID NEXUS_TELEGRAM_API_BASE
 

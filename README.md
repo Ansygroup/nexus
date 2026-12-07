@@ -17,6 +17,8 @@ Then open http://127.0.0.1:3900 (user `ops`, password is `DASH_PASSWORD` in `.ne
 - The first `up.sh` builds the Rust core and two images. Measured on a GitHub runner (4-core, 16 GB): about 115 s. **Estimate, not measured:** 4-8 minutes on a 2-core laptop, more on a slow disk or connection. Later runs reuse the images.
 - Memory: on a GitHub runner the whole machine used about 280 MB more with the stack running than before it (870 MB to 1150 MB, `quickstart` run 47715870180). That is a rough upper bound taken from `free`, with the runner as the source; it is not a product figure, and a per-container breakdown is printed by the `quickstart` job.
 - Reports to Telegram (optional): `scripts/telegram.sh` asks for the bot token and chat id (get them from @BotFather and your bot's getUpdates page), saves them to `.nexus.env`, restarts the core and sends one test message. `scripts/telegram.sh digest` sends the digest now. Verified in CI against a stand-in Telegram API, not against the real Telegram: the first real message is still the proof.
+- Daily digest: `scripts/digest-cron.sh install` adds this cron line (08:00 local time), `uninstall` removes only that line, and `run` is what cron runs. Two runs at the same moment send one message (lock). The line it installs:
+  `0 8 * * * cd /path/to/nexus && scripts/digest-cron.sh run >> .nexus.digest.log 2>&1 # nexus-digest`
 - Running `up.sh` again reuses `.nexus.env`. To start over: `docker compose down -v` (deletes the sandbox data), delete `.nexus.env`, run `scripts/up.sh`. `up.sh` refuses, with a message, when only one of the two is gone.
 
 ## Phase 1 (`services/core/`)
