@@ -9,11 +9,11 @@
 # then open its getUpdates page on api.telegram.org to read "chat":{"id":...}.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-ENVF=.nexus.env
+ENVF="${NEXUS_ENV_FILE:-.nexus.env}"
 [ -f "$ENVF" ] || { echo "run scripts/up.sh first (there is no $ENVF)"; exit 1; }
 
 call() { # call METHOD PATH -> prints "<http_code> <body>"
-  set -a; . "./$ENVF"; set +a
+  set -a; . "$ENVF"; set +a
   local out; out=$(curl -s -w '\n%{http_code}' -X "$1" -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" -H 'content-type: application/json' "http://127.0.0.1:18080$2") \
     || { echo "000 the core is not reachable on 127.0.0.1:18080 (is the stack up? run scripts/up.sh)"; return; }
   echo "$(echo "$out" | tail -1) $(echo "$out" | sed '$d')"
@@ -51,11 +51,15 @@ if ! printf %s "$CHAT" | grep -Eq '^-?[0-9]{3,20}$'; then
   echo "the chat id must be a number such as 123456789 or -100123456789. Nothing was saved."; exit 1
 fi
 umask 077
+# Never replace the file with a copy that lost the rest of its values: a failed read used to leave an
+# empty copy behind, and the rename below then threw away every other secret in it.
+grep -q '^NEXUS_ADMIN_TOKEN=' "$ENVF" || { echo "$ENVF does not look like a NEXUS env file (no admin token in it). Nothing was saved."; exit 1; }
 grep -v -E '^NEXUS_TELEGRAM_(BOT_TOKEN|CHAT_ID|API_BASE)=' "$ENVF" > "$ENVF.tmp" || true
+grep -q '^NEXUS_ADMIN_TOKEN=' "$ENVF.tmp" || { echo "refusing to replace $ENVF: the copy lost its other values. Nothing was saved."; rm -f "$ENVF.tmp"; exit 1; }
 { echo "NEXUS_TELEGRAM_BOT_TOKEN=$TOKEN"; echo "NEXUS_TELEGRAM_CHAT_ID=$CHAT"
   [ -z "${NEXUS_TELEGRAM_API_BASE:-}" ] || echo "NEXUS_TELEGRAM_API_BASE=$NEXUS_TELEGRAM_API_BASE"; } >> "$ENVF.tmp"
 mv "$ENVF.tmp" "$ENVF"; chmod 600 "$ENVF"
-set -a; . "./$ENVF"; set +a
+set -a; . "$ENVF"; set +a
 echo "saved to $ENVF; restarting the core with the channel on"
 docker compose up -d --wait core >/dev/null
 [ "${1:-}" = "--no-test" ] && { echo "configured (no test message sent)"; exit 0; }

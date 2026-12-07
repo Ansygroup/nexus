@@ -455,6 +455,16 @@ jobs:
           check "unrelated cron lines preserved (two of them)" 'test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
           scripts/digest-cron.sh uninstall
           check "uninstall removed only ours" 'test "$(crontab -l | grep -c nexus-digest)" = 0 && test "$(crontab -l | grep -c "unrelated-ci-line\|backup.sh")" = 2'
+          echo "== digest schedule: a crontab that cannot be read is refused, not overwritten"
+          mkdir -p /tmp/fakebin
+          printf '#!/bin/sh\necho "crontab: permission denied" >&2\nexit 1\n' > /tmp/fakebin/crontab
+          chmod +x /tmp/fakebin/crontab
+          if PATH=/tmp/fakebin:$PATH scripts/digest-cron.sh install > /tmp/cd.log 2>&1; then echo "FAIL: install wrote a crontab it could not read"; exit 1; fi
+          cat /tmp/cd.log
+          check "an unreadable crontab is refused with the reason" 'grep -q "could not read the current crontab" /tmp/cd.log'
+          check "the real crontab was not touched by the refused install" 'test "$(crontab -l | grep -c nexus-digest)" = 0'
+          if PATH=/tmp/fakebin:$PATH scripts/digest-cron.sh uninstall > /tmp/cu.log 2>&1; then echo "FAIL: uninstall acted on a crontab it could not read"; exit 1; fi
+          check "an unreadable crontab is refused by uninstall too" 'grep -q "could not read the current crontab" /tmp/cu.log'
           echo "== digest schedule: two runs at the same moment send one message"
           scripts/first-task.sh 2>&1 | grep -E 'RESULT'
           BEFORE=$(docker logs tg-standin | grep -c 'STANDIN PATH')
@@ -490,6 +500,12 @@ jobs:
           check "a lock older than a whole run is taken over even though its pid is alive" 'grep -q "digest sent" /tmp/r5.log'
           check "the hung run's lock is released" 'test ! -L .nexus.digest.lock'
           kill $LP 2>/dev/null || true; rm -f .nexus.digest.lock
+          echo "== telegram: a file that is not a NEXUS env file is refused and left alone"
+          printf 'JUST_A_LINE=1\n' > /tmp/notnexus.env
+          if NEXUS_ENV_FILE=/tmp/notnexus.env NEXUS_TELEGRAM_BOT_TOKEN=$TGTOKEN NEXUS_TELEGRAM_CHAT_ID=-100424242 scripts/telegram.sh --no-test > /tmp/n1.log 2>&1; then echo "FAIL: telegram.sh rewrote a file that is not a NEXUS env file"; exit 1; fi
+          cat /tmp/n1.log
+          check "a file without an admin token is refused" 'grep -q "does not look like a NEXUS env file" /tmp/n1.log'
+          check "the refused file is left exactly as it was" 'test "$(cat /tmp/notnexus.env)" = "JUST_A_LINE=1"'
           docker rm -f tg-standin >/dev/null
           unset NEXUS_TELEGRAM_BOT_TOKEN NEXUS_TELEGRAM_CHAT_ID NEXUS_TELEGRAM_API_BASE
 

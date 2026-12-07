@@ -11,7 +11,23 @@ TAG="# nexus-digest"
 LOCK="$ROOT/.nexus.digest.lock"
 # A run takes about a second. A lock held longer than this is treated as a crashed run, not a live one.
 STALE="${NEXUS_DIGEST_LOCK_STALE:-1800}"
-LINE="0 8 * * * cd $ROOT && scripts/digest-cron.sh run >> .nexus.digest.log 2>&1 $TAG"
+# $ROOT is quoted inside the cron line: cron runs it through sh -c, and an unquoted path with a space breaks it.
+LINE="0 8 * * * cd \"$ROOT\" && scripts/digest-cron.sh run >> .nexus.digest.log 2>&1 $TAG"
+[ -n "$ROOT" ] && [ "$ROOT" != "/" ] || { echo "could not work out the project directory: nothing was changed"; exit 1; }
+
+# Read the whole table first. A read that fails for any reason other than "no crontab yet" stops the
+# command: treating that as an empty table would wipe the user's other entries.
+read_crontab() {
+  local err rc=0
+  err="$(mktemp)"
+  CUR="$(crontab -l 2>"$err")" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if grep -qi 'no crontab' "$err"; then CUR=""; else
+      echo "could not read the current crontab, so nothing was changed: $(tr '\n' ' ' < "$err")"; rm -f "$err"; return 1
+    fi
+  fi
+  rm -f "$err"; return 0
+}
 
 case "${1:-}" in
   install)
@@ -19,13 +35,13 @@ case "${1:-}" in
     # Read the current table completely before writing the new one. Piping 'crontab -l | ... | crontab -'
     # lets the write start while the read is still running, and the read then comes back empty: the
     # user's other cron lines were being lost that way.
-    CUR="$(crontab -l 2>/dev/null || true)"
+    read_crontab || exit 1
     KEPT="$(printf '%s\n' "$CUR" | grep -v -F "$TAG" | grep -v '^[[:space:]]*$' || true)"
     if [ -z "$KEPT" ]; then printf '%s\n' "$LINE" | crontab -; else printf '%s\n' "$KEPT" "$LINE" | crontab -; fi
     echo "installed: $LINE" ;;
   uninstall)
     command -v crontab >/dev/null || { echo "crontab is not installed; nothing to remove"; exit 0; }
-    CUR="$(crontab -l 2>/dev/null || true)"
+    read_crontab || exit 1
     KEPT="$(printf '%s\n' "$CUR" | grep -v -F "$TAG" | grep -v '^[[:space:]]*$' || true)"
     # Nothing of ours and nothing of theirs: put the machine back to having no crontab at all.
     if [ -n "$KEPT" ]; then printf '%s\n' "$KEPT" | crontab -; else crontab -r 2>/dev/null || true; fi
