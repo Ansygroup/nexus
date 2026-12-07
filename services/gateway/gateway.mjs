@@ -20,7 +20,7 @@ export class Gateway {
   save() { fs.writeFileSync(this.regFile, JSON.stringify(this.reg, null, 2)); }
   // Register every capability of a manifest for a repo pinned at an exact commit. Starts at `detected` only if the manifest
   // declares evidence of analysis; otherwise `claimed`. Re-registering at a different SHA resets the level (trust decreases on change).
-  register({ manifest, repo, commitSha, examples = {}, level = 'claimed', evidence = [] }) {
+  register({ manifest, repo, commitSha, examples = {}, evidence = [] }) {
     if (!/^[0-9a-f]{40}$/.test(commitSha)) throw new Error('commitSha must be 40 hex');
     const out = [];
     for (const c of manifest.capabilities) {
@@ -29,7 +29,7 @@ export class Gateway {
       this.reg.capabilities[c.key] = {
         key: c.key, repo, commit_sha: commitSha, description: c.description, input_schema: c.input_schema, output_schema: c.output_schema,
         runtime: c.runtime, permissions: c.permissions, execution_policy: c.execution_policy, entrypoint: c.entrypoint,
-        examples: examples[c.key] || [], level: sameSha ? prev.level : level, evidence: sameSha ? prev.evidence : evidence,
+        examples: examples[c.key] || [], level: sameSha ? prev.level : 'claimed', evidence: sameSha ? prev.evidence : evidence,
         registered_at: new Date().toISOString(),
       };
       if (prev && !sameSha) this.reg.capabilities[c.key].evidence.push({ type: 'reset', reason: `source commit changed ${prev.commit_sha.slice(0, 7)} -> ${commitSha.slice(0, 7)}; re-verification required`, at: new Date().toISOString() });
@@ -56,13 +56,18 @@ export class Gateway {
     return c.level ?? 'claimed';
   }
   // Discovery: keyword match on key/description; filter by minimum trust level. Never returns input_schema internals beyond the contract.
-  search({ query = '', min_level = 'claimed' } = {}) {
+  // Discovery reads each level through levelOf() like invoke does, so a stale local copy can neither hide nor show a
+  // capability. level_as_of is set only when the live level equals the one the core last reported.
+  async search({ query = '', min_level = 'claimed' } = {}) {
     const q = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return Object.values(this.reg.capabilities)
-      .filter((c) => rank(c.level) >= rank(min_level) && q.every((w) => (c.key + ' ' + c.description).toLowerCase().includes(w)))
-      // level_as_of: the level shown here is the last one the core reported, not a live read (invoke reads live).
-      // Without the timestamp, "search says tested" next to "invoke says not_verified" reads as a lie in the tool.
-      .map((c) => ({ key: c.key, description: c.description, level: c.level, level_as_of: c.level_as_of ?? null, repo: c.repo, commit_sha: c.commit_sha, input_schema: c.input_schema, output_schema: c.output_schema, runtime: c.runtime.kinds, side_effects: c.permissions }));
+    const out = [];
+    for (const c of Object.values(this.reg.capabilities)) {
+      if (!q.every((w) => (c.key + ' ' + c.description).toLowerCase().includes(w))) continue;
+      const level = await this.levelOf(c);
+      if (rank(level) < rank(min_level)) continue;
+      out.push({ key: c.key, description: c.description, level, level_as_of: level === c.level ? (c.level_as_of ?? null) : null, repo: c.repo, commit_sha: c.commit_sha, input_schema: c.input_schema, output_schema: c.output_schema, runtime: c.runtime.kinds, side_effects: c.permissions });
+    }
+    return out;
   }
   logExec(rec) { fs.appendFileSync(this.execFile, JSON.stringify(rec) + '\n'); }
   async run(c, input, { purpose }) {

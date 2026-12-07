@@ -34,8 +34,21 @@ t('and if the core falls back, callability falls back with it', (await gw.invoke
 
 // The cached level a search result shows says when the core last reported it, so a stale level reads as
 // "as of then" instead of contradicting the live answer the invocation gives.
+coreLevel = 'tested';
 gw.applyCoreLevels([{ key: 'x.y', evidence_level: 'tested' }]);
-const s = gw.search({ query: 'x', min_level: 'tested' })[0];
+const s = (await gw.search({ query: 'x', min_level: 'tested' }))[0];
 t('a search result carries the as-of time of the level it shows', typeof s?.level_as_of === 'string' && !Number.isNaN(Date.parse(s.level_as_of)), JSON.stringify(s?.level_as_of));
+
+// A local caller cannot write a level: register() takes no level argument, so a capability can never arrive above claimed.
+const gw2 = new Gateway({ dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'lvl2-')), runtime: rt, levelOf: async () => 'claimed' });
+gw2.register({ manifest: man, repo: 'o/r', commitSha: 'b'.repeat(40), level: 'executed' });
+t('register cannot be handed a level: a fresh capability is claimed whatever the caller passes', gw2.describe('x.y').level === 'claimed', gw2.describe('x.y').level);
+
+// Discovery reads the core too: the cache says tested, the core says claimed, so a tested-only search must come back empty.
+coreLevel = 'claimed';
+gw.applyCoreLevels([{ key: 'x.y', evidence_level: 'tested' }]);
+const liveSearch = await gw.search({ query: 'x', min_level: 'tested' });
+t('search filters on the level the core reports now, not the cached copy', liveSearch.length === 0, JSON.stringify(liveSearch.map((c) => [c.key, c.level])));
+t('...and still lists the capability at the level the core does report', (await gw.search({ query: 'x', min_level: 'claimed' })).length === 1);
 
 console.log(`RESULT ${n - f}/${n} passed, ${f} failed`); process.exit(f ? 1 : 0);
