@@ -80,6 +80,13 @@ try {
   const jhtml = await jp.text();
   check('DASH-5', 'jobs page serves and carries the run form and the recent list', jp.status === 200 && jhtml.includes('NEXUS jobs') && jhtml.includes('/api/jobs') && jhtml.includes('Recent jobs'), `status=${jp.status}`);
 
+  // A job whose evidence is a mock run proves the path, not a capability. The badge has to be its own chip with
+  // its own colour, not the dim runtime text it used to be (owner decision 2026-12-07).
+  check('DASH-7', 'the mock-runtime badge is a visible chip that says what it proves, not dim text',
+    jhtml.includes('.rt.mock {') && jhtml.includes('mock runtime · proves the path, not a capability')
+      && !jhtml.includes('<span class="meta" style="margin:0">${esc(j.runtime'),
+    `badge-css=${jhtml.includes('.rt.mock {')} label=${jhtml.includes('proves the path, not a capability')}`);
+
   const jl = await fetch(`${base}/api/jobs`, { headers: h });
   const jbody = await jl.json().catch(() => ({}));
   // No job surface runs in this suite: the proxy must say so (502 + code), never pretend an empty list.
