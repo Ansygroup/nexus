@@ -174,3 +174,42 @@ warm-up, because before ADR-049 the same path measured 458-515 ms in the contain
 cold daemon would fail on something that is not a regression. A run that cannot be measured prints
 `GUARD not_measured` instead of passing. `NEXUS_GUARD_CEILING_SCALE` shrinks the ceilings so the guard can be
 shown failing on purpose.
+
+## The three parts of the dispatch overhead (#235, 2026-12-08, run `48083646862`, n=8)
+
+Issue #235 recorded `overhead_ms=1089` of `end_to_end_ms=1094` (99.5%) in run `47885749448` on `2d2fcc4` and
+asked for that overhead split before any fix. Same harness, same adapter (`container`, profile `container-eu`),
+main at `61909ba`, `repeat=8`. Every run printed its own `SPLIT` and `CORE_TIMINGS` line and
+`RESULT 16/16 checks passed`.
+
+| part | ms (median, n=8) | share of dispatch | what it measures |
+| --- | --- | --- | --- |
+| request -> dispatch accepted | 90.0 | 16.0% | `core_gateway_ms` = `dispatch - container`: gateway + core routing, execution row, audit, outbox, HTTP |
+| container cold start | 381.5 | 67.8% | `runner.start_to_first_byte_ms`: the runner's gates mark to its first byte, so docker create/start, image layers, python boot, imports |
+| interpreter spawn and teardown outside those gates | 70.0 | 12.4% | `child_wall_ms - gates_to_exit_ms` |
+| the program and its exit inside the container | 14.0 | 2.5% | `first_byte_to_exit_ms`; the program itself is 4 ms and the tool 2 ms |
+| result read-back in the core | 0 | 0% | `post_ms`: parse, schema gate, cleanup |
+
+Medians for the two headline numbers: `dispatch_ms` 562.5, `container_ms` 473.0.
+
+The parts add up per run, not only in the medians: `core_gateway + (child_wall - gates_to_exit) +
+start_to_first_byte + first_byte_to_exit` equals `dispatch` within 1 ms on all eight runs
+(565/561/560/571/564/560/562/563 against 565/562/560/572/564/561/562/563).
+
+**What this says.** The container's own cost is 451.5 ms of 562.5 (80.3%): 381.5 ms before the first byte and
+70 ms of interpreter spawn and teardown around the program. The work is 4 ms. The core and gateway together are
+90 ms, and the core's own pre-dispatch parts (`prep_ms`, `handoff_ms`) are 0 ms at its millisecond resolution.
+
+**What it does not say.**
+- "Request -> dispatch accepted" is not its own timestamp. `core_gateway_ms` is the whole core+gateway span
+  around the container, and `prep_ms`/`handoff_ms` at 0 ms mean the accept side is below the core clock's
+  resolution, not that it is free. Separating it needs a timestamp at the moment the core accepts the job,
+  which does not exist yet.
+- "Result read-back" is `post_ms` (0 ms) plus the container's exit path. The HTTP read of the finished record
+  is inside `core_gateway_ms`, not in a field of its own.
+- These are one runner on 2026-12-08 with the `container-eu` profile, not a distribution across machines. They
+  are lower than the earlier `48055818779` numbers (dispatch 557.5, container 421.5, core+gateway 134) on the
+  container part, so the container figure moves by machine; the shares are what carry over.
+
+No fix is chosen here. The split points at the container cold start, which is the question "The pool decision"
+above already measured (n=3 per state).
