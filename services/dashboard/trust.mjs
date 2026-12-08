@@ -80,7 +80,10 @@ export function truthOf(job) {
   return unique.length ? { state: 'unproven', reasons: unique } : { state: 'real', reasons: [] };
 }
 
-const when = (iso) => (iso ? esc(String(iso)) : '—');
+// Timestamps and the pinned sha are left-to-right tokens: in an RTL line the surrounding punctuation lands on
+// the wrong side of them without their own direction.
+const ltr = (s) => `<span dir="ltr">${esc(s)}</span>`;
+const when = (iso) => (iso ? ltr(String(iso)) : '—');
 
 function duration(job) {
   const a = Date.parse(job.created_at || '');
@@ -103,7 +106,7 @@ const CSS = `
   .sub { color: var(--dim); font-size: 13px; }
   nav { margin-left: auto; font-size: 13px; color: var(--dim); }
   nav a { color: #58a6ff; text-decoration: none; }
-  main { padding: 18px 20px 40px; max-width: 980px; }
+  main { padding: 18px 20px 40px; max-width: 980px; margin: 0 auto; }
   .job { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
   .top { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .chip { font-size: 13px; font-weight: 700; padding: 3px 12px; border-radius: 999px; border: 1px solid; }
@@ -124,8 +127,12 @@ const CSS = `
   ul.why li { margin: 4px 0; font-size: 14px; }
   .lead { margin: 0; font-size: 14px; }
   .ok { color: var(--ok); }
+  /* JSON is code: it reads left to right even when the page does not. Without this the braces and commas
+     come out mirrored, which is exactly the kind of quiet wrongness a trust page cannot afford. */
   pre { margin: 8px 0 0; padding: 10px 12px; background: #0b0f14; border: 1px solid var(--line);
-    border-radius: 8px; font-size: 12.5px; overflow-x: auto; }
+    border-radius: 8px; font-size: 12.5px; overflow-x: auto; direction: ltr; text-align: left; }
+  /* A timestamp or a sha broken across two lines reads as two values. Keep ltr tokens whole. */
+  [dir="ltr"] { white-space: nowrap; }
   .foot { margin-top: 18px; color: var(--dim); font-size: 12.5px; border-top: 1px solid var(--line); padding-top: 10px; }
   @media (max-width: 720px) {
     header { padding: 16px 14px 12px; } main { padding: 14px; }
@@ -187,7 +194,7 @@ export function renderJobPage(job, verdict = truthOf(job)) {
       <h2>اللي اتعمل</h2>
       <dl>
         <dt>القدرة</dt><dd>${esc(cap.key || '—')}</dd>
-        <dt>الكوميت المثبت</dt><dd>${esc(pin)}</dd>
+        <dt>الكوميت المثبت</dt><dd>${pin === '—' ? '—' : `<code dir="ltr">${esc(pin)}</code>`}</dd>
         <dt>مستوى الدليل</dt><dd>${esc(cap.trust || '—')}</dd>
         <dt>بدأ</dt><dd>${when(j.created_at)}</dd>
         <dt>خلص</dt><dd>${when(j.finished_at)}</dd>
@@ -198,7 +205,7 @@ export function renderJobPage(job, verdict = truthOf(job)) {
       ${reasonsBlock(verdict)}
       ${resultJson ? `<pre>${esc(resultJson)}</pre>` : ''}
 
-      <p class="foot">الحالة دي محسوبة على السيرفر من السجل المتخزن وقت ما الصفحة اتطلبت (${when(new Date().toISOString())})، والمتصفح مش بيحسب حاجة.</p>
+      <p class="foot">الحالة دي محسوبة على السيرفر من السجل المتخزن، والمتصفح مش بيحسب حاجة · آخر قراءة للسجل: ${when(new Date().toISOString())}</p>
     </article>`;
 
   return shell(`${cap.key || 'جوب'} · دليل الشغل`, inner);
