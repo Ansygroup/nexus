@@ -51,12 +51,26 @@ its checks into the core). This is the only option aimed at the ~290–370 ms, w
 - **Cold start moves, it does not vanish.** A deploy, a new image digest, or a new host has an empty pool, so the
   first request after any of those pays the full cost. The dashboard would show a fast median and a slow tail.
 
-## Cost on the server
+## Cost on the server (measured 2026-12-08, n=1 per K, run `48004529987`)
 
-A created-but-not-started container costs runtime metadata and a small amount of memory; a started-and-idle one
-holds the image's memory for as long as it sits. **I do not have a measured number for either, so this design does
-not claim one.** The measurement to run before any decision: memory per idle created container, memory per idle
-started container, and how both scale at 10 / 50 / 200 idle containers on one host.
+The image is 51,188,529 bytes (48.8 MiB) on disk. Idle cost, from each container's own cgroup and `docker stats`
+for the same set:
+
+| K | created, never started | started, idle (`sleep 300`) | per idle container |
+| --- | --- | --- | --- |
+| 1 | no cgroup exists, 0.0 MiB | 0.78 MiB | 0.78 MiB |
+| 10 | no cgroup exists, 0.0 MiB | 5.06 MiB | 0.51 MiB |
+| 50 | no cgroup exists, 0.0 MiB | 21.99 MiB | 0.44 MiB |
+
+Host available memory moved by less than the measurement noise (±60 MiB) at every K.
+
+**What this says:** a *created* container costs no memory until it starts, so a pool of created containers is
+nearly free in RAM. Fifty started-and-idle containers cost about 22 MiB, which is nothing next to the 48.8 MiB
+image they came from. The cost of a pool is therefore not memory; it is the bookkeeping that keeps a container
+per org and the concurrency ceiling the pool size imposes.
+
+**What this does not say:** these were `sleep 300` processes. A real capability's process adds its own RSS on top
+(n=1 per K here; three samples each would be the honest figure to quote in a decision).
 
 ## What I would do first
 
