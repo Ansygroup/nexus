@@ -22,6 +22,15 @@
   #err { color: #f85149; margin: 10px 0; white-space: pre-wrap; }
   .mono { color: #8b949e; }
   .warn { color: #d29922; }
+.repo{background:#161a21;border:1px solid #2c313c;border-radius:10px;padding:16px;margin:18px 0 22px}
+.repo label{display:block;font-size:13px;color:#a8adb8;margin-bottom:8px}
+.repo .row{display:flex;gap:10px;flex-wrap:wrap}
+.repo input{flex:1 1 220px;padding:10px;border-radius:6px;border:1px solid #2c313c;background:#0f1115;color:#e8eaed;font:inherit}
+.repo button{padding:10px 18px;border:0;border-radius:6px;background:#3b82f6;color:#fff;font-weight:600;font:inherit;cursor:pointer}
+.repo button:disabled{opacity:.6}
+.repo .hint{color:#a8adb8;font-size:13px;margin-top:10px}
+.repo .hint.bad{color:#f87171}
+@media (max-width:420px){.repo{padding:14px}.repo .row{flex-direction:column}.repo button{width:100%}}
 </style>
 </head>
 <body>
@@ -29,6 +38,14 @@
 <h1 id="title">NEXUS projects</h1>
 <div class="sub" id="sub">one org's projects, with the workspace the core keeps for each one</div>
 <div id="err"></div>
+<form id="repo" class="repo">
+  <label for="reponame">bring a repo</label>
+  <div class="row">
+    <input id="reponame" name="repo" placeholder="owner/name" autocomplete="off" spellcheck="false" required>
+    <button id="repogo" type="submit">analyze it</button>
+  </div>
+  <div class="hint" id="repohint">Public GitHub repo. It is analyzed, no code from it is run, and the pinned commit becomes the project's commit.</div>
+</form>
 <div id="body"></div>
 <script>
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -37,6 +54,29 @@ const bytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) +
 const when = (s) => (s ? String(s).slice(0, 19).replace('T', ' ') : '—');
 const params = new URLSearchParams(location.search);
 const id = params.get('id');
+
+// "bring a repo": one action, three steps the person should not have to know the order of - analyze (that is what
+// resolves the pinned commit), register the project with that commit, open the evidence page.
+document.getElementById('repo').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const go = document.getElementById('repogo'), hint = document.getElementById('repohint');
+  go.disabled = true; hint.className = 'hint'; hint.textContent = 'working: analyzing, then registering the project...';
+  try {
+    const r = await fetch('/api/repo', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ repo: document.getElementById('reponame').value.trim() }) });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok || !b.job_id) {
+      hint.className = 'hint bad';
+      hint.textContent = b.message || ('could not start: HTTP ' + r.status);
+      return;
+    }
+    hint.textContent = b.project ? 'project registered at ' + (b.commit_sha || '').slice(0, 12) + ' - opening the evidence...'
+      : (b.project_error ? 'analysis ran, project not registered: ' + b.project_error : 'opening the evidence...');
+    location.href = '/job?id=' + encodeURIComponent(b.job_id);
+  } catch (err) {
+    hint.className = 'hint bad'; hint.textContent = 'could not reach the dashboard';
+  } finally { go.disabled = false; }
+});
 
 async function json(url) {
   const r = await fetch(url);
@@ -53,7 +93,7 @@ async function list() {
   const { items } = await json('/api/projects');
   const el = document.getElementById('body');
   if (!items.length) {
-    el.innerHTML = '<div class="sub">no projects in this org yet. Register one with <span class="mono">POST /v1/projects</span>.</div>';
+    el.innerHTML = '<div class="sub">no projects in this org yet. Type a repo above and press analyze: the project is registered from it.</div>';
     return;
   }
   el.innerHTML = `<table><thead><tr><th>name</th><th>source</th><th>last commit</th><th>trust</th><th>created</th><th></th></tr></thead><tbody>` +
