@@ -161,6 +161,15 @@ try {
     Boolean(otherId) && (adminTasks.tasks || []).some((x) => x.id === otherId) && bRead.status === 404,
     `id=${otherId} person=${bRead.status} ops_list=${(adminTasks.tasks || []).length}`);
 
+  // ADR-056: "bring a repo" refuses a bad shape before calling anything, and says so when the job surface is
+  // missing instead of pretending the analysis ran.
+  const badRepo = await fetch(`${base}/api/repo`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ repo: 'not-a-repo' }) });
+  check('DASH-P7', 'a repo that is not owner/name is refused (422) before anything is called', badRepo.status === 422, `status=${badRepo.status}`);
+  const noSurface = await fetch(`${base}/api/repo`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify({ repo: 'ansygroup/nexus' }) });
+  const nsBody = await noSurface.json().catch(() => ({}));
+  check('DASH-P8', 'with no job surface the repo action reports 502, it does not pretend the analysis ran',
+    noSurface.status === 502 && nsBody.code === 'JOBS_SURFACE_UNREACHABLE', `status=${noSurface.status} code=${nsBody.code}`);
+
   // ADR-053: a copy of the cookie taken before logout must stop working. This check is the reason the session
   // moved to a store: on the previous design the cookie was the session, so this copy kept working until it
   // expired, and the old version of this check asserted only that the *cleared* value was refused - which is

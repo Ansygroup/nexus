@@ -232,6 +232,56 @@ export function createDashboard() {
       res.writeHead(r.status, { 'content-type': 'application/json' });
       return res.end(await r.text());
     }
+    // ADR-056 (#245 item 2): "bring a repo". Three steps in the order the person should not have to know:
+    // analyze (that is what resolves the pinned commit), register the project with that commit, hand back the job
+    // id so the page opens the evidence. The analysis runs with the job surface's own token; the project is
+    // registered with the person's key, so it lands in their org and nowhere else.
+    if (url === '/api/repo') {
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      let f = {};
+      try { f = JSON.parse(body || '{}'); } catch { f = {}; }
+      const repo = String(f.repo || '').trim();
+      if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) {
+        res.writeHead(422, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ code: 'BAD_REPO', message: 'a repo looks like owner/name' }));
+      }
+      let job = null;
+      try {
+        const r = await fetch(`${JOBS_BASE}/v1/jobs`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...(JOBS_TOKEN ? { authorization: `Bearer ${JOBS_TOKEN}` } : {}) },
+          body: JSON.stringify({ capability: 'repo.analyze', input: { repo } }),
+        });
+        job = await r.json().catch(() => null);
+        if (!r.ok && !job) {
+          res.writeHead(r.status, { 'content-type': 'application/json' });
+          return res.end(JSON.stringify({ code: 'JOB_REFUSED', message: `the job surface answered ${r.status}` }));
+        }
+      } catch (e) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ code: 'JOBS_SURFACE_UNREACHABLE', message: `no job surface at ${JOBS_BASE}` }));
+      }
+      // A job that failed still has a job id: the person gets the evidence page and reads why, never a silent nothing.
+      const sha = String(job?.result?.commit_sha || '');
+      let project = null, projectError = null;
+      if (/^[0-9a-f]{40}$/.test(sha)) {
+        const name = (repo.split('/')[1] || 'repo').toLowerCase().replace(/[^a-z0-9._-]/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'repo';
+        const pr = await fetch(BASE + '/v1/projects', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${sess.key}`, 'idempotency-key': `repo-${job.job_id}` },
+          body: JSON.stringify({ name, source: { kind: 'github', repo, commit_sha: sha } }),
+        });
+        project = await pr.json().catch(() => null);
+        if (pr.status !== 201) projectError = project?.message || `HTTP ${pr.status}`;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      return res.end(JSON.stringify({
+        job_id: job?.job_id || null, status: job?.status || null, summary: job?.summary || null,
+        error: job?.error || null, commit_sha: sha || null, project, project_error: projectError,
+      }));
+    }
     const pm = url.match(/^\/api\/projects\/([0-9a-fA-F-]{36})$/);
     if (pm) {
       const [pr, wr] = await Promise.all([
