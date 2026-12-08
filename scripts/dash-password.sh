@@ -62,6 +62,22 @@ ensure() {
   return 0
 }
 
+# The dashboard answers before a rotate is called done. `docker compose up -d` returns when the container is
+# started, not when the process inside is listening; a person who runs rotate and immediately signs in would hit
+# that gap, so rotate waits it out instead of printing "done" over it.
+wait_ready() {
+  local base="${NEXUS_DASHBOARD_BASE:-http://127.0.0.1:3900}" limit="${NEXUS_DASHBOARD_WAIT_S:-60}"
+  local i code
+  for i in $(seq 1 "$limit"); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$base/login" 2>/dev/null || true)"
+    if [ "$code" = "200" ]; then say "the dashboard answers on $base/login (200)"; return 0; fi
+    sleep 1
+  done
+  say "the dashboard did not answer on $base/login within ${limit}s. It has the new password, but it is not"
+  say "reachable yet: check 'docker compose logs dashboard'."
+  return 1
+}
+
 rotate() {
   [ -f "$ENVF" ] || die "$ENVF does not exist. Run scripts/up.sh first."
   local plain; plain="$(rnd 8)"
@@ -77,6 +93,7 @@ rotate() {
     # The new values are passed explicitly: a shell that sourced the old file still exports the old hash, and
     # compose lets the environment win over the file. Without this the container would restart with the old one.
     DASH_PASSWORD_SHA256="$(sha "$plain")" DASH_SESSION_SECRET="$secret" docker compose up -d dashboard >/dev/null
+    wait_ready || exit 1
     say "the dashboard restarted with the new hash"
   else
     say "docker is not available here, so the dashboard was not restarted. Restart it to apply the new password."

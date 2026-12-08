@@ -70,6 +70,8 @@ check "rotate writes the sha256 of the new password" test "$(sha_in "$ENVF")" = 
 check "rotate changes DASH_SESSION_SECRET, so signed-in browsers are signed out" test "$(secret_of "$ENVF")" != "$SECRET_BEFORE"
 check "rotate leaves no plaintext password" no_plaintext "$ENVF"
 check "the rotated file is mode 600" mode_600 "$ENVF"
+check_fails "with NEXUS_NO_RESTART=1 rotate does not claim the dashboard restarted" bash -c 'printf "%s" "$1" | grep -q "the dashboard restarted"' _ "$OUT4"
+check "rotate says the dashboard was not restarted when it did not restart it" bash -c 'printf "%s" "$1" | grep -q "the dashboard was not restarted"' _ "$OUT4"
 
 # 5. Negative control: the same assertions against a file that does have the plaintext line must fail.
 printf 'DASH_PASSWORD=%s\n' "$OLD" > "$TMP/with-plain"

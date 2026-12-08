@@ -21,7 +21,10 @@ asked of a new user was to manage a credential out of a file.
   `DASH_SESSION_SECRET`**. The session cookie is signed with that secret, so a password change that leaves a
   signed-in browser signed in is not a password change. The container is restarted with the new values passed
   explicitly: a shell that sourced the old file still exports the old hash, and compose lets the environment win
-  over the file.
+  over the file. Rotate then waits until `$NEXUS_DASHBOARD_BASE/login` answers 200 (60s, `NEXUS_DASHBOARD_WAIT_S`)
+  before it prints that the dashboard is back. `docker compose up -d` returns when the container starts, not when
+  the process inside is listening; a person who rotates and immediately signs in would hit that gap, and a test
+  that fired into it read `000` instead of `401` on both CI runs of this branch.
 - `README.md`, `docs/deploy.md` and `scripts/status.sh` say where the password comes from and how to change it.
 
 ## Options rejected
@@ -36,9 +39,10 @@ asked of a new user was to manage a credential out of a file.
 ## How it is verified
 
 `scripts/dash-password-test.sh` needs no docker, no stack and no network: it rewrites an env file in a temp
-directory. 19 checks, all passing: the printed value hashes to what is stored, the file keeps its other keys and
+directory. 21 checks, all passing: the printed value hashes to what is stored, the file keeps its other keys and
 stays mode 600, a second run is silent and changes nothing, the migration prints the old value once and removes
-the line, and rotate changes the password and the session secret.
+the line, rotate changes the password and the session secret, and with `NEXUS_NO_RESTART=1` rotate does not claim
+the dashboard was restarted when it did not restart it.
 
 **The negative control, run in full.** The old behaviour was put back (write the plaintext alongside the hash):
 
