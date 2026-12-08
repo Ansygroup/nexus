@@ -148,6 +148,15 @@ impl DockerRuntime {
         self.runner.display().to_string()
     }
 
+    /// The runner's own breakdown, if it printed one (NEXUS_RUNNER_TIMINGS=1). Pure string work.
+    /// The core adds its own marks around this; the two together are the split of `duration_ms`.
+    fn runner_timings(stderr: &[u8]) -> Option<Value> {
+        let text = String::from_utf8_lossy(stderr);
+        let line = text.lines().find(|l| l.contains("RUNNER_TIMINGS "))?;
+        let at = line.find("RUNNER_TIMINGS ")? + "RUNNER_TIMINGS ".len();
+        serde_json::from_str::<Value>(&line[at..]).ok()
+    }
+
     /// Turn the runner's process result into a RuntimeResult. Pure string/JSON work, unit-tested without Docker.
     fn interpret(job: &JobSpec, runner_exit: i32, runner_stdout: &[u8], runner_stderr: &[u8], started: Instant) -> RuntimeResult {
         let usage = |extra: Value| {
@@ -257,6 +266,9 @@ impl RuntimeAdapter for DockerRuntime {
             }
             jobs.insert(id.clone(), JobState::Running);
         }
+        // Everything before this point is the core preparing the run: validate, the org slot, the workspace
+        // quota walk, and staging input.json. Everything after it is the child process.
+        let staged = Instant::now();
         let argv: Vec<String> = job.entrypoint["argv"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let image = job.entrypoint["image"].as_str().unwrap_or("").to_string();
         let runner = self.runner.clone();
@@ -270,8 +282,10 @@ impl RuntimeAdapter for DockerRuntime {
         let quota_s = self.workspace_quota_mb.to_string();
         // tokio's `process` feature is not enabled in this crate; the runner is a bounded blocking call
         // on its own OS thread (the sandbox wall clock caps it at <=60s + grace).
+        let timings_on = std::env::var("NEXUS_RUNNER_TIMINGS").ok().as_deref() == Some("1");
         std::thread::spawn(move || {
             let _slot = slot; // freed when the thread ends, however it ends
+            let t_spawned = Instant::now();
             let mut cmd = std::process::Command::new("python3");
             cmd.arg(&runner)
                 .arg("--execute")
@@ -287,11 +301,31 @@ impl RuntimeAdapter for DockerRuntime {
                 .arg("--") // argparse: everything after is the entrypoint argv, even dash-leading args like `-c`
                 .args(&argv);
             let out = cmd.output();
-            let result = match out {
-                Ok(o) => DockerRuntime::interpret(&job, o.status.code().unwrap_or(-1), &o.stdout, &o.stderr, started),
-                Err(e) => RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "SANDBOX_REFUSED_OR_FAILED", "message": format!("sandbox runner failed to start: {}", e)})), usage: json!({"duration_ms": started.elapsed().as_millis() as u64, "runtime": "container"}) },
+            let t_child = Instant::now();
+            let (mut result, child_stderr) = match out {
+                Ok(o) => (DockerRuntime::interpret(&job, o.status.code().unwrap_or(-1), &o.stdout, &o.stderr, started), Some(o.stderr)),
+                Err(e) => (RuntimeResult { status: RunStatus::Failed, output: None, error: Some(json!({"code": "SANDBOX_REFUSED_OR_FAILED", "message": format!("sandbox runner failed to start: {}", e)})), usage: json!({"duration_ms": started.elapsed().as_millis() as u64, "runtime": "container"}) }, None),
             };
             let _ = std::fs::remove_dir_all(&dir); // staged input does not outlive the run
+            if timings_on {
+                // The four parts of `duration_ms` the adapter used to report as one number, plus the runner's
+                // own marks passed through unchanged so the child's share is not a subtraction we made up.
+                let mut t = json!({
+                    "prep_ms": staged.duration_since(started).as_millis() as u64,
+                    "handoff_ms": t_spawned.duration_since(staged).as_millis() as u64,
+                    "child_wall_ms": t_child.duration_since(t_spawned).as_millis() as u64,
+                    "post_ms": t_child.elapsed().as_millis() as u64,
+                });
+                if let Some(err) = &child_stderr {
+                    if let Some(rt) = DockerRuntime::runner_timings(err) {
+                        // The runner prints {"runner_timings": {...}}; keep the marks, not the wrapper, so a
+                        // reader of `usage.extra.timings.runner` sees gates_to_exit_ms directly.
+                        t["runner"] = rt.get("runner_timings").cloned().unwrap_or(rt);
+                    }
+                }
+                if !result.usage["extra"].is_object() { result.usage["extra"] = json!({}); }
+                result.usage["extra"]["timings"] = t;
+            }
             let mut m = jobs.lock().unwrap();
             // A cancel that landed while the container ran wins: the kill is the truth.
             if matches!(m.get(&jid), Some(JobState::Running)) {

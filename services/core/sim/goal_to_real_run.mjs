@@ -205,6 +205,36 @@ check('G2R-13', 'negative control: an absent pattern finishes with match_count 0
 // overhead = everything that is neither (docker start, staging, schema gate, HTTP).
 const toolMs = Number(job?.result?.tool_ms ?? 0);
 const programMs = Number(job?.result?.total_ms ?? 0);
+
+// The split of the overhead, from numbers that are already recorded - no new instrumentation:
+//   dispatch_ms      = the whole POST to the job surface (gateway + core + the adapter's run, since the surface
+//                      answers only when the run is terminal for a job this short)
+//   container_ms     = the container adapter's own clock for that run (`usage.duration_ms`): docker start plus
+//                      the program inside it
+//   core_gateway_ms  = dispatch_ms - container_ms: routing, the execution row, audit, outbox, HTTP
+// A split that does not add up is not evidence, so G2R-14 checks the ordering instead of trusting it.
+const containerMs = Number(exec.json?.usage?.duration_ms ?? NaN);
+const coreGatewayMs = Number.isFinite(containerMs) ? dispatchMs - containerMs : null;
+// The core's own split of `container_ms` (NEXUS_RUNNER_TIMINGS=1): prep = validate/slot/workspace quota/staging,
+// handoff = thread spawn, child_wall = the whole python3 runner process, post = parse + schema gate + cleanup,
+// runner = the runner's own marks passed through. G2R-15 checks the containment rather than trusting the parts.
+const coreTimings = exec.json?.usage?.extra?.timings ?? null;
+if (coreTimings) console.log('CORE_TIMINGS ' + JSON.stringify(coreTimings));
+console.log(`SPLIT dispatch_ms=${dispatchMs} container_ms=${Number.isFinite(containerMs) ? containerMs : 'n/a'} ` +
+  `core_gateway_ms=${coreGatewayMs ?? 'n/a'} program_ms=${programMs} tool_ms=${toolMs}`);
+if (ADAPTER === 'container' && coreTimings) {
+  const parts = ['prep_ms', 'handoff_ms', 'child_wall_ms', 'post_ms'].map((k) => Number(coreTimings[k] ?? NaN));
+  const runnerSpan = Number(coreTimings?.runner?.gates_to_exit_ms ?? NaN);
+  check('G2R-15', 'the core timings contain the run: the four parts add up to the adapter clock, and the runner span sits inside the child',
+    parts.every(Number.isFinite) && Math.abs(parts.reduce((a, b) => a + b, 0) - containerMs) <= 50
+      && Number.isFinite(runnerSpan) && runnerSpan <= coreTimings.child_wall_ms,
+    `container=${containerMs} parts=${JSON.stringify(coreTimings)}`);
+}
+if (ADAPTER === 'container') {
+  check('G2R-14', 'the split adds up: the container run sits inside the dispatch, and the program inside the container',
+    Number.isFinite(containerMs) && containerMs <= dispatchMs && programMs <= containerMs,
+    `dispatch=${dispatchMs} container=${containerMs} program=${programMs}`);
+}
 console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} program_ms=${programMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - programMs} polls=${polls} poll_ms=${pollMs}`);
 
 console.log(`RUN_URL ${runUrl}`);

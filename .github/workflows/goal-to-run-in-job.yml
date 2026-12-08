@@ -20,13 +20,16 @@ on:
       profile:
         description: the container profile this run enables and expects the router to choose
         default: container-eu
+      pool:
+        description: also measure the four warm-pool states (adds ~35 minutes of deliberate idling)
+        default: "0"
 permissions:
   contents: read
   packages: read
 jobs:
   in-job:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:16
@@ -74,6 +77,18 @@ jobs:
           docker pull "$IMAGE"
           grep -qxF "$IMAGE" sandbox/images.allowlist || echo "$IMAGE" >> sandbox/images.allowlist
           echo "allowlist for this job:"; cat sandbox/images.allowlist
+      - name: cold vs warm start, same image, same task (the pool question, measured)
+        # The pull above is the only reason this step is here: the FIRST create+start of an image on a fresh
+        # runner is the cold one, and every start after it is what a warm pool would serve. Same image, same
+        # argv, ten starts in a row, so the difference between sample 0 and the rest is warmth and nothing else.
+        run: |
+          python3 scripts/measure_container_start.py "$IMAGE" --samples 10 --argv "rg --version"
+      - name: the four warm-pool states (create, started, started after 5 and after 30 minutes of quiet)
+        if: always() && inputs.pool == '1'
+        # Deliberately slow: it idles 35 minutes to answer the only question that decides the design - does a
+        # quiet pool stay warm. Off by default so no pull request ever pays for it.
+        run: |
+          python3 scripts/measure_warm_pool.py "$IMAGE" --samples 3 --idle 300,1800 --argv "rg --version"
       - name: cache the core's cargo registry and target dir
         uses: Swatinem/rust-cache@v2
         with:
@@ -107,7 +122,7 @@ jobs:
           export NEXUS_ROOT_TOKEN="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
-            NEXUS_DOCKER_DISPATCH=1 NEXUS_SANDBOX_ENABLE=1 NEXUS_ENABLE_RUNTIME_PROFILES=${{ inputs.profile || 'container-eu' }} \
+            NEXUS_DOCKER_DISPATCH=1 NEXUS_SANDBOX_ENABLE=1 NEXUS_RUNNER_TIMINGS=1 NEXUS_ENABLE_RUNTIME_PROFILES=${{ inputs.profile || 'container-eu' }} \
             NEXUS_ALLOW_ROOT_TOKEN=1 \
             ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health > /dev/null && break; sleep 1; done
@@ -134,6 +149,21 @@ jobs:
           export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
           node sim/goal_to_real_run.mjs 2>&1 | tee /tmp/goal_to_run_in_job.log
           exit "${PIPESTATUS[0]}"
+      - name: where the container start goes (prep vs start -> first byte)
+        if: always()
+        env:
+          # The runner refuses real runs unless this is set; the job already runs the real container path, and
+          # every gate below it (allowlist, digest pin, negative-test log) still applies.
+          NEXUS_SANDBOX_ENABLE: "1"
+        run: |
+          # Three samples against the same pinned image. The prepare step above already pulled it, so these are
+          # warm-cache numbers: prep is what a container costs when the layers are local, which is the case this
+          # measurement is about. first_byte is what a caller waits for before anything useful is visible.
+          # Ten samples, not three: three give a spread, ten give a number (owner request 2026-12-08).
+          python3 scripts/measure_container_start.py "$IMAGE" --samples 10
+          python3 scripts/measure_container_start.py "$IMAGE" --runner --samples 10
+          # What an idle container costs the host: the number the warm-container design could not state.
+          python3 scripts/measure_container_memory.py "$IMAGE" --sizes 1,10,50
       - name: job step durations (what the four numbers are measured against)
         if: always()
         run: |
