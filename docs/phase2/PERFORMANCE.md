@@ -92,6 +92,36 @@ earlier one, against 133 / 226 ms warm. The expensive thing is being cold, not b
 What this does not cover: one runner, a simple task, `sleep` containers rather than a real capability, and
 quiet periods only up to 30 minutes.
 
+## The container's floor against the interpreter's boot (2026-12-08, run `48057633167`, n=5 per row)
+
+Issue #235 asked where the 99.5% goes. Run `48055818779` (n=8) put the container at 421.5 of 557.5 ms of the
+dispatch, and 312 ms of that was "docker start until the program's first byte" - one number that cannot say
+whether the 312 is docker, the interpreter, or the program. This row set separates them: same runner, same policy
+flags, two digest-pinned images, four commands that differ in one way. Each command ran 5 times; sample 0 of each
+series is the cold one, so every figure below is the median of the 4 warm samples.
+
+| command | total | create (prep) | start -> first byte |
+| --- | --- | --- | --- |
+| `python:3.12-slim`, `sh -c echo` (floor) | 108 | 29 | 62 |
+| `python:3.12-slim`, `python3 -c print(1)` | 121 | 29 | 69 |
+| `node:20-slim`, `sh -c echo` (floor) | 109 | 27 | 64 |
+| `node:20-slim`, `node -e console.log(1)` | 130 | 27 | 84 |
+
+**The difference inside an image is the interpreter's boot: CPython 13 ms, Node 21 ms.** A container that runs
+nothing at all still costs 108-130 ms. Cold, the first `sh -c echo` in the python image took 1,002 ms against a
+108 ms warm median (delta 894 ms, n=4 warm), which is the image's first contact and not a per-request cost.
+
+**So the 312 ms on the real path is: docker 110-130 + interpreter 13-21 + about 160-190 ms of the program's own
+startup** (loading the SDK, the first HTTP call, the gates). The last part is the only one not yet measured on its
+own; the fix for it depends on which piece dominates, and that is the next measurement, not a decision.
+
+What this killed: an earlier reading of a single sample said the container was 85.8% of the dispatch and that the
+interpreter was where the money was. With n=8 the container is 421.5 of 557.5 ms (75.6%), and with n=5 per
+command the interpreter's boot is 13-21 ms of it. A single sample is a story, not a number.
+
+Reproduce: workflow `container-boot-evidence.yml` (`workflow_dispatch`, input `samples`), which runs
+`scripts/measure_container_start.py` for the four rows above and uploads the samples as an artifact.
+
 ## What the cold start pays for (2026-12-08, run `48014431107`, fresh runner, n=1 for the cold path)
 
 The cold number was never pull time: the probe runs after the image is pulled. Timing the pull itself, on the
