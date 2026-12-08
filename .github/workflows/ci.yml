@@ -500,13 +500,12 @@ jobs:
           curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED
           echo "== rotate the dashboard password: the old one stops working and a live session is signed out"
           OLD_PW="$DASH_PW"
-          ROT="$(scripts/dash-password.sh rotate 2>&1)"
+          # rotate waits for the dashboard itself, so this step does not wait at all: if the promise holds the
+          # very next curl answers. A rotate that exits non-zero is a failure here, with its own output shown.
+          if ! ROT="$(scripts/dash-password.sh rotate 2>&1)"; then echo "FAIL: rotate did not finish"; printf '%s\n' "$ROT"; exit 1; fi
           DASH_PW="$(printf '%s\n' "$ROT" | sed -n 's/^dashboard password: //p' | head -1)"
           check "rotate printed a new password" 'test -n "$DASH_PW" && test "$DASH_PW" != "$OLD_PW"'
-          # rotate recreates the container; `docker compose up -d` returns before the new process is listening,
-          # and a check that fires in that gap reads 000 instead of 401. Wait for it the way the core restart
-          # above waits, and put the code in the message so a red run says which code it saw.
-          for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3900/login)" = 200 ] && break; sleep 1; done
+          check "the dashboard answers on the very next request after rotate (rotate waited for it)" 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3900/login)" = 200'
           OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$OLD_PW" http://127.0.0.1:3900/login)"
           NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)"
           COOKIE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/j http://127.0.0.1:3900/api/tasks)"
