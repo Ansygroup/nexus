@@ -52,6 +52,7 @@
      not a capability doing real work. That has to be readable at a glance, so it gets its own colour and
      words, never dim grey text. */
   .rt.mock { color: #d29922; border-color: #d29922; background: #d299221a; font-weight: 600; }
+  .open { margin-inline-start: auto; color: #58a6ff; font-size: 12.5px; text-decoration: none; }
   .goal { margin-top: 8px; }
   .summary { margin-top: 6px; color: var(--ink); font-size: 13px; }
   .local-proof { margin-top: 8px; padding: 8px 10px; border-left: 3px solid #a371f7; background: #1f1730;
@@ -139,6 +140,7 @@ function render(jobs) {
         <span class="st ${esc(j.status)}">${esc(j.status)}</span>
         <span class="rt ${j.runtime === 'mock' ? 'mock' : ''}">${j.runtime === 'mock'
           ? 'mock runtime · proves the path, not a capability' : esc(j.runtime || 'runtime —')}</span>
+        <a class="open" href="/job?id=${esc(j.job_id)}">الدليل →</a>
       </div>
       ${j.goal ? `<div class="goal">${esc(j.goal)}</div>` : ''}
       ${j.routing && j.routing.locally_proved ? '<div class="local-proof">مُثبت على الجهاز — مش من الـCI · proved on this machine, not by CI</div>' : ''}
