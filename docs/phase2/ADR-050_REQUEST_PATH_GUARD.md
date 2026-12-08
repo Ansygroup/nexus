@@ -44,3 +44,45 @@ whether the code regressed.
 1. A single slow run no longer turns the guard red; a sustained 1.5x regression does.
 2. The guard needs `repeat >= 3` to speak. A run with fewer samples is explicitly unmeasured, not green.
 3. The ceilings are a ceiling on a GitHub runner with a warm daemon, not a product promise.
+
+## The distribution between jobs (2026-12-08, ten separate `workflow_dispatch` runs, `repeat=3` each, commit `e13ce7b`)
+
+Ten jobs, three full runs each, no code change between them. The median-of-3 per job:
+
+| run | dispatch_ms | container_ms | core+gateway_ms |
+| --- | --- | --- | --- |
+| 48022466886 | 551 | 348 | 199 |
+| 48022472042 | 543 | 357 | 186 |
+| 48022478600 | 561 | 463 | 185 |
+| 48022484835 | 556 | 457 | 99 |
+| 48022491358 | 1063 | 523 | 539 |
+| 48022497301 | 555 | 412 | 141 |
+| 48022502835 | 562 | 469 | 104 |
+| 48022509349 | 562 | 466 | 96 |
+| 48022515112 | 568 | 468 | 90 |
+| 48022521050 | 568 | 479 | 89 |
+
+Between jobs: dispatch 543-1063 (median 561.5), container 348-523 (median 464.5), core+gateway 89-539 (median 122.5).
+
+**Within a job against between jobs:**
+
+| | worst within one job | worst between jobs | ratio |
+| --- | --- | --- | --- |
+| dispatch_ms | 561 | 1063 | 1.9x |
+| container_ms | 467 | 523 | 1.1x |
+| core_gateway_ms | 143 | 539 | 3.8x |
+
+The container part is stable between jobs (1.1x); the part that never touches a container - routing, the execution
+row, the HTTP surface - moves 3.8x. One runner out of ten (48022491358) was degraded for its whole run: all three
+samples sat at 1059-1171 ms dispatch and 520-858 ms container, so it is the machine, not one slow moment.
+
+## Ceilings, and the problem with them
+As instructed, the ceilings are the worst between-jobs median-of-3 times 1.5: **dispatch 1595 ms, container
+785 ms, core+gateway 809 ms**. That is honest, and it is too wide to be useful: the typical container median is
+464 ms, so a 1.7x container regression would pass. The guard now catches only gross breakage.
+
+The cause is not the code, it is that a GitHub runner's speed varies by up to 3.8x on the HTTP/DB path between
+machines. An absolute ceiling on a shared runner cannot separate "the code got slower" from "this machine is
+slower". The fix is to normalise per job - measure a same-job baseline (the warm raw create+start this workflow
+already measures, or a fixed probe) and guard the ratio - which is a decision for the owner, not a code change to
+make quietly. Recorded here with the numbers so the decision is made against them.
