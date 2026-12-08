@@ -104,3 +104,25 @@ that distribution exists the guard says `ratio_not_guarded` in words rather than
 
 The wide absolute ceilings (1595 / 785 / 809) are withdrawn: they caught only gross breakage, and a guard that
 cannot see a 1.7x regression is not a guard.
+
+## The baseline that was tried and rejected (2026-12-08, ten jobs on `b61de57`)
+
+The first normalisation used twenty `GET /v1/health` round trips per job. It measured `p50 = 1 ms` (min 0, max 2)
+on **every** job - including the compressed one whose dispatch was 1056 ms and whose container part was 671-721 ms.
+A memory ping does not touch the database, and the database and the HTTP path are what vary. The ratio to it was
+the absolute number under another name, so it guarded nothing. It is recorded here because it is the mistake
+anyone would make first.
+
+The baseline is now twenty reads of the job record through the same core (`GET /v1/jobs/{id}`), printed as
+`BASELINE db_read_p50_ms=... p95_ms=... n=...` so the artifact carries what the ratio was measured against.
+
+## The guard as decided
+1. **Ratio** to that DB baseline for all three parts: dispatch, core+gateway, and the container too. The container
+   is not immune: its worst between-jobs median was 671 ms against a fleet median of 464.
+2. **One absolute ceiling, for gross breakage only:** a container run above 3x the fleet median is red whatever
+   the baseline says, so a real regression cannot hide behind a slow baseline.
+3. **Compression net:** a job whose baseline p50 is above 1.5x the fleet baseline median prints
+   `GUARD not_measured reason=runner_compressed baseline_p50_ms=... threshold=...` - marked with its number, not
+   red and not silently dropped.
+4. The earlier absolute ceiling of 700 ms is withdrawn; the number it was standing in for is the ratio ceiling
+   derived from the between-jobs ratio distribution.
