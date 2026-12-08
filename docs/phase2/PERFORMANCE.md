@@ -1,0 +1,39 @@
+# Performance numbers: the rule, and the numbers of record
+
+## The rule (owner decision 2026-12-08)
+
+**Every performance number carries its sample count and its date.** A number without them is not evidence, and
+it is not repeated in a report or a PR until it has them.
+
+Why this rule exists: on 2026-12-08 a goal measured 555 ms end to end after the same measurement read 1,094 ms
+the day before. Both were single samples from a CI runner that had just started. One number had been quoted as if
+it were a constant, and it was off by 2x. A single sample is a data point, not a measurement.
+
+Labels to use, exactly:
+- `n=1` — one sample, one date, one commit. Read it as "a run", never as "the speed".
+- `n=N` — N samples, with the range or the median printed next to it.
+- any number from a CI runner is a **fresh-runner** number unless the report says otherwise; a warm steady state
+  on a long-lived host is a different measurement that has not been made yet.
+
+## Numbers of record
+
+| what it measures | number | n | date | source |
+| --- | --- | --- | --- | --- |
+| goal end to end (job surface, container path) | 547 ms, 555 ms | 2 | 2026-12-08 | runs `48002548331`, `48002706600` |
+| goal end to end (same path, day before) | 1,094 ms | 1 | 2026-12-07 | run `47885749448` |
+| `docker create` for the pinned image, warm cache | 24–26 ms | 3 | 2026-12-08 | run `48003328780` |
+| `docker start -a` to first byte | 62–65 ms | 3 | 2026-12-08 | run `48003328780` |
+| full `docker start -a` to exit | 79–81 ms | 3 | 2026-12-08 | run `48003328780` |
+| the adapter's `container_ms` (its own clock around the runner) | 392 ms, 472 ms, 477 ms | 3 | 2026-12-08 | runs above |
+| the program inside the container | 4 ms, 52 ms | 2 | 2026-12-08 | runs above |
+| whole `goal-to-run` job, including runner provisioning | 204 s → 148 s → 96 s → 77 s | 1 each | 2026-12-07 | four separate runs, one sample per change |
+
+The 204→148→96→77 s series is four `n=1` points from four different changes. It shows direction, not a rate, and
+each point is a fresh runner that also pulled and built images.
+
+## What these numbers do not say
+
+- Nothing here is a warm steady-state figure. Every sample came from a CI runner that had just started.
+- The gap between the adapter's `container_ms` (392–477 ms) and a bare `docker create` + `start` (103–106 ms) is
+  the wrapper around the container: `python3 runner.py`, its gates, staging, the JSON handoff. That is measured by
+  `scripts/measure_container_start.py --runner` (ten samples), not yet in this table.

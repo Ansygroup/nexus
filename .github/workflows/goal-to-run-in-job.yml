@@ -140,7 +140,9 @@ jobs:
           # Three samples against the same pinned image. The prepare step above already pulled it, so these are
           # warm-cache numbers: prep is what a container costs when the layers are local, which is the case this
           # measurement is about. first_byte is what a caller waits for before anything useful is visible.
-          for i in 1 2 3; do python3 scripts/measure_container_start.py "$IMAGE" rg --version; done
+          # Ten samples, not three: three give a spread, ten give a number (owner request 2026-12-08).
+          python3 scripts/measure_container_start.py "$IMAGE" --samples 10
+          python3 scripts/measure_container_start.py "$IMAGE" --runner --samples 10
       - name: job step durations (what the four numbers are measured against)
         if: always()
         run: |

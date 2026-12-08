@@ -1,6 +1,31 @@
 """NEXUS sandbox runner (ADR-021). Builds a locked-down `docker run` command.
 Default is dry-run. Real execution is gated (see _check_gates)."""
-import os, re, sys, json, subprocess, uuid, pathlib
+import os, re, sys, json, subprocess, uuid, pathlib, time
+
+# Where a run's time goes (owner request 2026-12-08). The adapter measures one number around `docker run` and
+# calls it "container"; this says which part is which. Off by default: with NEXUS_RUNNER_TIMINGS unset the
+# runner prints exactly what it printed before.
+_T_IMPORT = time.time()
+_FIRST_BYTE = [None]
+_PHASES = {}
+
+def _mark(name):
+    _PHASES[name] = time.time()
+
+def _emit_timings():
+    if os.environ.get("NEXUS_RUNNER_TIMINGS") != "1" or not _PHASES:
+        return
+    marks = dict(_PHASES)
+    marks["import"] = _T_IMPORT
+    line = {"runner_timings": {
+        "import_to_build_ms": round((marks.get("built", marks["import"]) - marks["import"]) * 1000),
+        "gates_ms": round((marks.get("gates", marks["import"]) - marks.get("built", marks["import"])) * 1000),
+        "start_to_first_byte_ms": round((_FIRST_BYTE[0] - marks["gates"]) * 1000) if _FIRST_BYTE[0] and "gates" in marks else None,
+        "first_byte_to_exit_ms": round((marks.get("exit", 0) - _FIRST_BYTE[0]) * 1000) if _FIRST_BYTE[0] and "exit" in marks else None,
+        "gates_to_exit_ms": round((marks.get("exit", 0) - marks.get("gates", 0)) * 1000) if "gates" in marks and "exit" in marks else None,
+    }}
+    sys.stderr.write("RUNNER_TIMINGS " + json.dumps(line, sort_keys=True) + "\n")
+    sys.stderr.flush()
 
 HERE = pathlib.Path(__file__).resolve().parent
 UUID_RE = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
@@ -166,6 +191,7 @@ def _run_capped(cmd, timeout, workspace=None, max_mb=None):
         while True:
             chunk = f.read(4096)
             if not chunk: return
+            if _FIRST_BYTE[0] is None: _FIRST_BYTE[0] = time.time()
             room = MAX_OUT - len(bufs[name])
             if room > 0: bufs[name] += chunk[:room]
             if len(chunk) > room: over.set(); return
@@ -193,10 +219,14 @@ def _run_capped(cmd, timeout, workspace=None, max_mb=None):
 
 def run(image, code_dir, argv, dry_run=True, commit_sha=None, require_approval="commit", workspace_max_mb=None, **kw):
     cmd, name, t = build_command(image, code_dir, argv, **kw)
+    _mark("built")
     if dry_run:
         return {"dry_run": True, "command": cmd}
     _check_gates(commit_sha, require_approval)
+    _mark("gates")
     out = _run_capped(cmd, t + 5, workspace=kw.get("workspace"), max_mb=workspace_max_mb)
+    _mark("exit")
+    _emit_timings()
     subprocess.run(["docker", "rm", "-f", name], capture_output=True)
     return out
 
