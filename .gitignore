@@ -1,5 +1,6 @@
 __pycache__/
 *.pyc
 .nexus.env
+.nexus.env.*
 .nexus.digest.log
 .nexus.digest.lock.d/
