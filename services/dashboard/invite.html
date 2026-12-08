@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>NEXUS invite</title>
+<meta name="viewport" content="width=device-width, initial-scale=1"><style>
+:root{--bg:#0f1115;--card:#171a21;--ink:#e8eaed;--dim:#a8adb8;--line:#2c313c;--ok:#3fb950;--bad:#f87171;--link:#58a6ff}
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,sans-serif;margin:0;background:var(--bg);color:var(--ink);min-height:100vh;display:grid;place-items:center;padding:24px}
+main{background:var(--card);padding:28px;border-radius:10px;width:100%;max-width:520px}
+h1{font-size:20px;margin:0 0 4px}
+p.sub{color:var(--dim);font-size:14px;margin:0 0 20px}
+label{display:block;margin:14px 0 4px;font-size:14px;color:var(--dim)}
+input{width:100%;padding:10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit}
+input:focus{outline:2px solid #1f6feb;outline-offset:1px;border-color:transparent}
+button{margin-top:20px;width:100%;padding:11px;border:0;border-radius:6px;background:#3b82f6;color:#fff;font-weight:600;font:inherit}
+button:disabled{opacity:.6}
+.note{color:var(--dim);font-size:13px;margin:16px 0 0}
+.out{margin-top:18px;padding:14px;border-radius:8px;border:1px solid var(--line);font-size:14px;display:none}
+.out.show{display:block}
+.out.bad{border-color:var(--bad);color:var(--bad)}
+.out.good{border-color:var(--ok)}
+code{display:block;margin-top:8px;padding:10px;background:#0b0f14;border-radius:6px;word-break:break-all;font-size:13px;color:var(--ink)}
+a{color:var(--link)}
+@media (max-width:420px){main{padding:20px;border-radius:0;max-width:none}body{padding:0;place-items:start stretch}}
+</style></head><body><main>
+<h1>Invite one person</h1>
+<p class="sub">Creates a real NEXUS account. The admin token is used for this one request and is never stored.</p>
+<form id="f">
+  <label for="token">Admin token</label>
+  <input id="token" name="token" type="password" autocomplete="off" required placeholder="nxs_admin_...">
+  <label for="email">Their email</label>
+  <input id="email" name="email" type="email" autocomplete="off" required placeholder="name@example.com">
+  <label for="org">Org name</label>
+  <input id="org" name="org" type="text" autocomplete="off" placeholder="their-team">
+  <button id="go" type="submit">Create the account</button>
+</form>
+<p class="note">No token, no account: this page holds no credential of its own.</p>
+<div id="out" class="out"></div>
+<script>
+const f = document.getElementById('f'), out = document.getElementById('out'), go = document.getElementById('go');
+f.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  go.disabled = true; out.className = 'out'; out.textContent = '';
+  try {
+    const r = await fetch('/api/invite', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token: document.getElementById('token').value, email: document.getElementById('email').value,
+        org_name: document.getElementById('org').value || undefined }) });
+    const b = await r.json().catch(() => ({}));
+    if (r.status === 201 && b.api_key) {
+      out.className = 'out show good';
+      out.textContent = 'Account created. Show these to them once: they are not shown again.';
+      const c = document.createElement('code'); c.textContent = 'email: ' + (b.email || '') + '\npassword: ' + (b.password || '') + '\napi key: ' + b.api_key;
+      c.style.whiteSpace = 'pre-wrap'; out.appendChild(c);
+      f.reset();
+    } else {
+      out.className = 'out show bad';
+      out.textContent = b.message || ('refused: HTTP ' + r.status);
+    }
+  } catch (err) {
+    out.className = 'out show bad'; out.textContent = 'could not reach the dashboard';
+  } finally { go.disabled = false; }
+});
+</script></main></body></html>
