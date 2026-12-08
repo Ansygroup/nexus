@@ -199,10 +199,18 @@ export function createDashboard() {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(fs.readFileSync(OPS_PAGE));
     }
+    // A page that polls these must never receive HTML where it expects JSON: with the core down, fetch() throws
+    // here, and without this the request would hang instead of answering. The ops page then shows one clear line
+    // instead of a JSON parse error.
     if (url === '/api/health') {
-      const r = await fetch(BASE + '/v1/health');
-      res.writeHead(r.status, { 'content-type': 'application/json' });
-      return res.end(await r.text());
+      try {
+        const r = await fetch(BASE + '/v1/health');
+        res.writeHead(r.status, { 'content-type': 'application/json' });
+        return res.end(await r.text());
+      } catch (e) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ status: 'unreachable', code: 'CORE_UNREACHABLE', message: `no core at ${BASE}` }));
+      }
     }
     if (url === '/jobs' || url === '/jobs.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -328,9 +336,14 @@ export function createDashboard() {
       }
     }
     if (url === '/api/tasks') {
-      const r = endOn401(req, await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${sess.key}` } }));
-      res.writeHead(r.status, { 'content-type': 'application/json' });
-      return res.end(await r.text());
+      try {
+        const r = endOn401(req, await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${sess.key}` } }));
+        res.writeHead(r.status, { 'content-type': 'application/json' });
+        return res.end(await r.text());
+      } catch (e) {
+        res.writeHead(502, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ code: 'CORE_UNREACHABLE', message: `no core at ${BASE}` }));
+      }
     }
     res.writeHead(404); res.end('not found');
   });
