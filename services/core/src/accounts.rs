@@ -219,6 +219,52 @@ pub async fn login(State(st): S, ConnectInfo(addr): ConnectInfo<SocketAddr>, h: 
     })))
 }
 
+/// `POST /v1/auth/password` {current_password, new_password} -> the password changes and every key of the org is
+/// revoked in the same transaction.
+///
+/// #245 stage 2: a person's session holds one of these keys, so revoking them is what "signed out everywhere"
+/// means. The old dashboard had a single password and a rotate script; with a real account per person, rotation
+/// has to reach the sessions, and a session that survives a password change is the gap this closes. Revoking
+/// the org's keys rather than only this person's is deliberate: the org is the security boundary here, and a
+/// key minted before the change must not outlive it.
+pub async fn change_password(State(st): S, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let b = jbody(&body)?;
+    let current = s(&b, "current_password")?;
+    let new = s(&b, "new_password")?;
+    check_password(&new)?;
+    if current == new { return Err(ApiError::bad("SAME_PASSWORD", "the new password must be different from the current one")); }
+    let (org, key_id) = auth::bearer_key(&st, &h).await?;
+    let key_id = key_id.ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "this key cannot change a password"))?;
+    let mut tx = st.pool.begin().await?;
+    // The key has to belong to a person: an org-wide key with no user has no password behind it.
+    let row = sqlx::query(
+        "SELECT u.id, u.password_hash, u.salt, u.iterations FROM org_tokens t \
+         JOIN users u ON u.id = t.user_id \
+         WHERE t.id = $1 AND t.org_id = $2 AND t.revoked_at IS NULL")
+        .bind(key_id).bind(org).fetch_optional(&mut *tx).await?;
+    let r = row.ok_or_else(|| ApiError::unauth("UNAUTHORIZED", "this key is not a person's key"))?;
+    let (user, stored, salt, iters): (Uuid, String, String, i32) = (r.get("id"), r.get("password_hash"), r.get("salt"), r.get("iterations"));
+    let candidate = hex32(&pbkdf2(current.as_bytes(), salt.as_bytes(), iters.max(100_000) as u32));
+    // One message for a wrong password: the caller already holds a live key, so there is no account to protect
+    // here, but a distinct message would still tell a stolen key whether the password it guesses is right.
+    if !ct_eq(candidate.as_bytes(), stored.as_bytes()) {
+        return Err(ApiError::unauth("UNAUTHORIZED", "current password is incorrect"));
+    }
+    let nsalt = new_salt();
+    let niters = iterations();
+    let nhash = hex32(&pbkdf2(new.as_bytes(), nsalt.as_bytes(), niters));
+    sqlx::query("UPDATE users SET password_hash = $1, salt = $2, iterations = $3 WHERE id = $4")
+        .bind(&nhash).bind(&nsalt).bind(niters as i32).bind(user).execute(&mut *tx).await?;
+    let revoked = sqlx::query("UPDATE org_tokens SET revoked_at = now() WHERE org_id = $1 AND revoked_at IS NULL")
+        .bind(org).execute(&mut *tx).await?.rows_affected();
+    db::audit(&mut tx, Some(org), "human", &user.to_string(), "auth.password_change", "password", json!({"keys_revoked": revoked})).await?;
+    tx.commit().await?;
+    Ok(reply(StatusCode::OK, json!({
+        "password_changed": true, "keys_revoked": revoked,
+        "note": "every key and session minted from the old password has stopped working; sign in again"
+    })))
+}
+
 /// `GET /v1/auth/keys` -> every key of the calling org, without any secret.
 pub async fn list_keys(State(st): S, h: HeaderMap) -> ApiResult<Response> {
     let org = auth::bearer_org(&st, &h).await?;

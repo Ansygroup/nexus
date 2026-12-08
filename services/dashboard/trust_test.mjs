@@ -64,8 +64,27 @@ const jobsSrv = http.createServer((req, res) => {
 });
 await new Promise((ok) => jobsSrv.listen(JOBS_PORT, '127.0.0.1', ok));
 
-process.env.DASH_USER = 'ops';
-process.env.DASH_PASSWORD_SHA256 = crypto.createHash('sha256').update(PASSWORD).digest('hex');
+// ADR-054: sign-in is a real account checked by the core, so this test brings a two-line core: it answers
+// /v1/auth/login for the account below and nothing else. The dashboard holds no password of its own any more.
+const EMAIL = 'trust@test.local';
+const CORE_PORT = 39716;
+const coreSrv = http.createServer((req, res) => {
+  const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+  if ((req.url || '') === '/v1/auth/login' && req.method === 'POST') {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      let f = {};
+      try { f = JSON.parse(b || '{}'); } catch { f = {}; }
+      if (f.email === EMAIL && f.password === PASSWORD) return send(201, { api_key: 'trust-test-key', email: EMAIL });
+      return send(401, { code: 'UNAUTHORIZED', message: 'email or password is incorrect' });
+    });
+    return;
+  }
+  send(404, { code: 'NOT_FOUND' });
+});
+await new Promise((ok) => coreSrv.listen(CORE_PORT, '127.0.0.1', ok));
+process.env.NEXUS_BASE = `http://127.0.0.1:${CORE_PORT}`;
 process.env.DASH_SESSION_SECRET = 'trust-session-secret-0123456789';
 process.env.NEXUS_DASHBOARD_TOKEN = 'read-token-for-the-trust-test';
 process.env.NEXUS_JOBS_BASE = `http://127.0.0.1:${JOBS_PORT}`;
@@ -85,7 +104,7 @@ await new Promise((ok) => srv.listen(PORT, '127.0.0.1', ok));
 const base_url = `http://127.0.0.1:${PORT}`;
 
 try {
-  const login = await fetch(`${base_url}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ user: 'ops', password: PASSWORD }) });
+  const login = await fetch(`${base_url}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: EMAIL, password: PASSWORD }) });
   const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
   const h = { cookie };
   check('T-0', 'the trust test can sign in to the dashboard it is testing', login.status === 303 && cookie.startsWith('nexus_dash='), `status=${login.status}`);

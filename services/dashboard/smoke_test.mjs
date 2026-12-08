@@ -1,41 +1,46 @@
-// Dashboard smoke test: boots the dashboard against a running core and asserts the login
-// gate, the page and the proxied task list actually work.
-// Needs: nexus-core on NEXUS_BASE with NEXUS_ROOT_TOKEN (used only to mint the dashboard's token).
-// Sets the dashboard's own auth env itself.
+// Dashboard smoke test: boots the dashboard against a running core and asserts the login gate, the page and
+// the proxied views actually work.
+// Needs: nexus-core on NEXUS_BASE with NEXUS_ROOT_TOKEN (used only to mint the ops `read` token that proves the
+// person's view is narrower). ADR-054: the dashboard has no password of its own and no shared credential, so
+// this test signs up real accounts and signs in with them.
 import crypto from 'node:crypto';
 
 const PORT = 39713;
 const PASSWORD = 'smoke-pass-' + crypto.randomBytes(6).toString('hex');
-process.env.DASH_USER = process.env.DASH_USER || 'ops';
-process.env.DASH_PASSWORD_SHA256 = crypto.createHash('sha256').update(PASSWORD).digest('hex');
 process.env.DASH_SESSION_SECRET = 'smoke-session-secret-0123456789';
 
-// ADR-041 step 4: the dashboard runs on a minted `read` token, so this test mints one and then removes
-// NEXUS_ROOT_TOKEN from the environment before the dashboard is imported. If the dashboard still had a
-// root-token fallback, that would be invisible here - which is why the token is minted, not borrowed.
 const CORE = (process.env.NEXUS_BASE || 'http://127.0.0.1:18080').replace(/\/$/, '');
+const idem = () => crypto.randomBytes(16).toString('hex');
+const rootAuth = { 'content-type': 'application/json', authorization: `Bearer ${process.env.NEXUS_ROOT_TOKEN}`, 'idempotency-key': idem() };
+
+// The ops token, minted here and held only by this test: it is the negative control. If it did not see more
+// than the person sees, "the person sees less" would prove nothing.
 const mintRes = await fetch(`${CORE}/v1/admin/tokens`, {
   method: 'POST',
   headers: { 'content-type': 'application/json', authorization: `Bearer ${process.env.NEXUS_ROOT_TOKEN}` },
   body: JSON.stringify({ name: `smoke-read-${Date.now()}`, scopes: ['read'], expires_in_days: 1 }),
 });
-if (mintRes.status !== 201) { console.error(`FATAL: could not mint a read token for the dashboard: ${mintRes.status} ${await mintRes.text()}`); process.exit(2); }
-process.env.NEXUS_DASHBOARD_TOKEN = (await mintRes.json()).token;
+if (mintRes.status !== 201) { console.error(`FATAL: could not mint the ops read token: ${mintRes.status} ${await mintRes.text()}`); process.exit(2); }
+const ADMIN = (await mintRes.json()).token;
 
-// The projects view is org-scoped, so it needs an org token: create an org and one project with the root
-// token while it is still here, then drop the root token as before.
-const idem = () => crypto.randomBytes(16).toString('hex');
-const rootAuth = { 'content-type': 'application/json', authorization: `Bearer ${process.env.NEXUS_ROOT_TOKEN}`, 'idempotency-key': idem() };
-const orgRes = await fetch(`${CORE}/v1/sandbox/orgs`, { method: 'POST', headers: rootAuth, body: JSON.stringify({ name: 'dash-projects' }) });
-if (orgRes.status !== 201) { console.error(`FATAL: could not create the dashboard org: ${orgRes.status} ${await orgRes.text()}`); process.exit(2); }
-const org = await orgRes.json();
+// Two real people, two real orgs. A owns the project below; B is the one who must not see it.
+const signup = async (tag) => {
+  const email = `dash-${tag}-${crypto.randomBytes(4).toString('hex')}@smoke.test`;
+  const r = await fetch(`${CORE}/v1/auth/signup`, { method: 'POST', headers: rootAuth, body: JSON.stringify({ email, password: PASSWORD, org_name: `dash-${tag}` }) });
+  const body = await r.json().catch(() => null);
+  if (r.status !== 201 || !body?.api_key) { console.error(`FATAL: could not sign up ${tag}: ${r.status} ${JSON.stringify(body)}`); process.exit(2); }
+  return { email, api_key: body.api_key, org_id: body.org_id };
+};
+const A = await signup('a');
+const B = await signup('b');
+
 const projRes = await fetch(`${CORE}/v1/projects`, {
-  method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${org.dev_token}`, 'idempotency-key': idem() },
+  method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${A.api_key}`, 'idempotency-key': idem() },
   body: JSON.stringify({ name: 'dash-project', source: { kind: 'local_fixture', fixture: 'word_tools.json', commit_sha: crypto.randomBytes(20).toString('hex') } }),
 });
 if (projRes.status !== 201) { console.error(`FATAL: could not create the dashboard project: ${projRes.status} ${await projRes.text()}`); process.exit(2); }
 const PROJECT = await projRes.json();
-const ORG_TOKEN = org.dev_token;
+const org = { org_id: A.org_id };
 delete process.env.NEXUS_ROOT_TOKEN;
 
 const { createDashboard } = await import('./server.mjs');
@@ -53,12 +58,12 @@ try {
   const anonPage = await fetch(`${base}/`, { redirect: 'manual' });
   check('DASH-0b', 'an anonymous browser is redirected to the sign-in page', anonPage.status === 302 && anonPage.headers.get('location') === '/login', `status=${anonPage.status} loc=${anonPage.headers.get('location')}`);
 
-  const wrong = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ user: 'ops', password: 'not-the-password' }) });
-  check('DASH-0c', 'a wrong password is refused (401) and sets no session cookie', wrong.status === 401 && !wrong.headers.get('set-cookie'), `status=${wrong.status}`);
+  const wrong = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: A.email, password: 'not-the-password' }) });
+  check('DASH-0c', 'a wrong password is refused by the core (401) and sets no session cookie', wrong.status === 401 && !wrong.headers.get('set-cookie'), `status=${wrong.status}`);
 
-  const login = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ user: 'ops', password: PASSWORD }) });
+  const login = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: A.email, password: PASSWORD }) });
   const cookie = (login.headers.get('set-cookie') || '').split(';')[0];
-  check('DASH-0d', 'the right password returns a signed session cookie and a redirect to /', login.status === 303 && cookie.startsWith('nexus_dash='), `status=${login.status}`);
+  check('DASH-0d', 'the right password signs in against the core and returns a session cookie with a redirect to /', login.status === 303 && cookie.startsWith('nexus_dash='), `status=${login.status}`);
 
   const forged = await fetch(`${base}/api/tasks`, { redirect: 'manual', headers: { cookie: 'nexus_dash=ops.9999999999.deadbeef' } });
   check('DASH-0e', 'a forged cookie is refused (401)', forged.status === 401, `status=${forged.status}`);
@@ -85,8 +90,12 @@ try {
 
   const t = await fetch(`${base}/api/tasks`, { headers: h });
   const body = await t.json();
-  check('DASH-3', 'proxied task list: root auth works server-side, tasks array present with entries created by the earlier suites',
-    t.status === 200 && Array.isArray(body.tasks) && body.tasks.length > 0 && Boolean(body.tasks[0].state) && Boolean(body.tasks[0].budget_max?.amount_micro), `status=${t.status} n=${body.tasks?.length}`);
+  // The control is the same core, the same moment, the ops token: it must see the work the earlier suites left.
+  // Without it, an empty person's list would be indistinguishable from a broken query.
+  const adminTasks = await fetch(`${CORE}/v1/tasks`, { headers: { authorization: `Bearer ${ADMIN}` } }).then((r) => r.json());
+  check('DASH-3', 'the signed-in person sees only their own org (empty here) while the ops token sees the earlier suites work at the same moment',
+    t.status === 200 && Array.isArray(body.tasks) && body.tasks.length === 0 && body.scope === 'org' && (adminTasks.tasks || []).length > 0,
+    `status=${t.status} person=${body.tasks?.length} scope=${body.scope} admin=${adminTasks.tasks?.length}`);
 
   const jp = await fetch(`${base}/jobs`, { headers: h });
   const jhtml = await jp.text();
@@ -105,14 +114,14 @@ try {
   check('DASH-6', 'job proxy reports a missing job surface instead of faking an empty list',
     jl.status === 502 && jbody.code === 'JOBS_SURFACE_UNREACHABLE', `status=${jl.status} ${JSON.stringify(jbody).slice(0, 120)}`);
 
-  // The projects view: no org token must refuse, never show an empty list that looks like data.
-  delete process.env.NEXUS_DASHBOARD_ORG_TOKEN;
-  const pjNoToken = await fetch(`${base}/api/projects`, { headers: h });
-  const pjNoTokenBody = await pjNoToken.json().catch(() => ({}));
-  check('DASH-P1', 'without an org token the projects view refuses (503 ORG_TOKEN_REQUIRED), it does not return an empty list',
-    pjNoToken.status === 503 && pjNoTokenBody.code === 'ORG_TOKEN_REQUIRED', `status=${pjNoToken.status} ${JSON.stringify(pjNoTokenBody).slice(0, 160)}`);
+  // Check 1 for the projects view: another person's session must not list this org's project.
+  const loginB = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', body: new URLSearchParams({ email: B.email, password: PASSWORD }) });
+  const cookieB = (loginB.headers.get('set-cookie') || '').split(';')[0];
+  const pjB = await fetch(`${base}/api/projects`, { headers: { cookie: cookieB } });
+  const pjBBody = await pjB.json().catch(() => ({}));
+  check('DASH-P1', 'another person (org B) does not see org A project in the list, and their own list answers 200',
+    pjB.status === 200 && !(pjBBody.items || []).some((x) => x.id === PROJECT.id), `status=${pjB.status} n=${pjBBody.items?.length} b_login=${loginB.status}`);
 
-  process.env.NEXUS_DASHBOARD_ORG_TOKEN = ORG_TOKEN;
   const pj = await fetch(`${base}/api/projects`, { headers: h });
   const pjBody = await pj.json().catch(() => ({}));
   check('DASH-P2', 'with an org token the list carries the org project with its last commit',
@@ -142,8 +151,15 @@ try {
   check('DASH-P5', 'a project that does not exist is reported as 404, not as an empty success',
     missing.status === 404, `status=${missing.status}`);
 
-  const states = new Set(body.tasks.map((x) => x.state));
-  check('DASH-4', 'earlier suites left settled work visible (SETTLED present)', states.has('SETTLED'), [...states].join(','));
+  // Main's check 1, at the id level: another org's task is not there at all (404), never "exists but forbidden" (403).
+  // The ops token is an admin token, and the single-task route accepts an org key or an agent signature, not an
+  // admin token: so the "this row exists" side of the control is the ops list above (it contains the id), and the
+  // person's side is the 404. Both facts are needed: a 404 for an id that does not exist proves nothing.
+  const otherId = (adminTasks.tasks || [])[0]?.id;
+  const bRead = await fetch(`${CORE}/v1/tasks/${otherId}`, { headers: { authorization: `Bearer ${B.api_key}` } });
+  check('DASH-4', "check 1: another org's task is in the ops list and 404 for a person key (404, not 403)",
+    Boolean(otherId) && (adminTasks.tasks || []).some((x) => x.id === otherId) && bRead.status === 404,
+    `id=${otherId} person=${bRead.status} ops_list=${(adminTasks.tasks || []).length}`);
 
   // ADR-053: a copy of the cookie taken before logout must stop working. This check is the reason the session
   // moved to a store: on the previous design the cookie was the session, so this copy kept working until it

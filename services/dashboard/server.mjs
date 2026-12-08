@@ -1,12 +1,12 @@
 // NEXUS ops dashboard (minimal). Serves a static page and proxies the root-only
 // task list so the root token never reaches the browser. Zero dependencies, Node >= 20.
-// Env: NEXUS_BASE (core URL), NEXUS_DASHBOARD_TOKEN (required: a minted read-scoped admin token, ADR-041),
-//      NEXUS_ROOT_TOKEN (fallback only, until ADR-041 step 4), PORT (default 3900),
-//      NEXUS_JOBS_BASE (job surface, default http://127.0.0.1:18090), NEXUS_JOBS_TOKEN,
-//      DASH_USER (default "ops"), DASH_PASSWORD_SHA256 (required: sha256 hex of the password),
-//      DASH_SESSION_SECRET (required: 16+ random chars), DASH_SECURE_COOKIE=1 behind TLS,
-//      DASH_SESSION_TTL_S (default 12h), NEXUS_DASHBOARD_ORG_TOKEN (an org-scoped token; without it the
-//      projects view refuses to pretend it has data).
+// Env: NEXUS_BASE (core URL), PORT (default 3900), NEXUS_JOBS_BASE (job surface, default
+//      http://127.0.0.1:18090), NEXUS_JOBS_TOKEN, DASH_SESSION_SECRET (required: 16+ random chars),
+//      DASH_SECURE_COOKIE=1 behind TLS, DASH_SESSION_TTL_S (default 12h).
+//
+// ADR-054 (#245 stage 2): this process holds no shared credential at all. A person signs in with their own
+// NEXUS account (POST /v1/auth/login) and the session carries THAT person's key, so every user route acts as
+// them: what a person sees is decided by their own org, not by a login page in front of one admin token.
 //
 // ADR-040: this process used to answer every request with no login while holding the root
 // token server-side, so anyone who could reach the port was an admin. Every route now needs a
@@ -19,16 +19,10 @@ import { fileURLToPath } from 'node:url';
 import { renderJobPage, renderNoJob, truthOf } from './trust.mjs';
 
 const BASE = (process.env.NEXUS_BASE || 'http://127.0.0.1:18080').replace(/\/$/, '');
-// ADR-041 step 1: the dashboard talks to the core with its own scoped token, not the root token.
-// ADR-041 step 4: there is no fallback. The dashboard holds a minted token with the `read` scope and
-// nothing else; without it the process refuses to start rather than reaching for the root token.
-const TOKEN = process.env.NEXUS_DASHBOARD_TOKEN;
 const PORT = Number(process.env.PORT || 3900);
 const JOBS_BASE = (process.env.NEXUS_JOBS_BASE || 'http://127.0.0.1:18090').replace(/\/$/, '');
 const JOBS_TOKEN = process.env.NEXUS_JOBS_TOKEN || '';
 const BIND = process.env.DASH_BIND || '127.0.0.1'; // 0.0.0.0 inside a container; the host port stays loopback-published
-const USER = process.env.DASH_USER || 'ops';
-const PASS_SHA = (process.env.DASH_PASSWORD_SHA256 || '').trim().toLowerCase();
 const SESSION_SECRET = process.env.DASH_SESSION_SECRET || '';
 const SECURE_COOKIE = process.env.DASH_SECURE_COOKIE === '1';
 const SESSION_TTL_S = Number(process.env.DASH_SESSION_TTL_S || 12 * 3600);
@@ -36,22 +30,10 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(DIR, 'index.html');
 const JOBS_PAGE = path.join(DIR, 'jobs.html');
 const PROJECTS_PAGE = path.join(DIR, 'projects.html');
-// The projects view is org-scoped on purpose: a project is only visible to its own org. The read-scoped
-// token above is cross-org and org-less, so it cannot list projects; an org token is what answers. Read per
-// request so the page can say plainly when it is missing instead of showing an empty list that looks like data.
-const orgToken = () => (process.env.NEXUS_DASHBOARD_ORG_TOKEN || '').trim();
-
-if (!TOKEN) {
-  console.error('NEXUS_DASHBOARD_TOKEN is required: mint a token with the read scope (POST /v1/admin/tokens) and set it. There is no root-token fallback (ADR-041 step 4).');
-  process.exit(1);
-}
-if (!/^[0-9a-f]{64}$/.test(PASS_SHA)) {
-  console.error('DASH_PASSWORD_SHA256 is required: the sha256 hex of the dashboard password (printf %s "$DASH_PASSWORD" | sha256sum)');
-  process.exit(1);
-}
+// ADR-054: a person's key is org-scoped, which is exactly what the projects view needs: a project is only
+// visible to its own org, and the org is derived from the key rather than passed as a parameter.
 if (SESSION_SECRET.length < 16) { console.error('DASH_SESSION_SECRET is required: 16+ random characters'); process.exit(1); }
 
-const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const same = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const mac = (payload) => crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
 
@@ -65,11 +47,11 @@ const SESSION_MAX = 10_000; // a bounded store: past this the oldest session is 
 const now_s = () => Math.floor(Date.now() / 1000);
 const purge = () => { const t = now_s(); for (const [sid, v] of sessions) if (v.exp <= t) sessions.delete(sid); };
 
-const issue = () => {
+const issue = (user, key) => {
   purge();
   if (sessions.size >= SESSION_MAX) sessions.delete(sessions.keys().next().value); // Map keeps insertion order
   const sid = crypto.randomBytes(32).toString('base64url');
-  sessions.set(sid, { user: USER, exp: now_s() + SESSION_TTL_S });
+  sessions.set(sid, { user, key, exp: now_s() + SESSION_TTL_S });
   return `${sid}.${mac(sid)}`;
 };
 
@@ -87,7 +69,21 @@ function sessionOf(cookieHeader) {
   if (row.exp <= now_s()) { sessions.delete(sid); return null; }
   return { sid, ...row };
 }
-const sessionValid = (cookieHeader) => sessionOf(cookieHeader) !== null;
+/// ADR-054: a key can die under a live session (a password change revokes every key of the org), and a session
+/// that outlives its key would keep showing a signed-in page that answers 401 on every call. So a 401 from the
+/// core ends the session here, and the person lands on the sign-in page.
+const endOn401 = (req, r) => { if (r.status === 401) revokeSession(req.headers.cookie); return r; };
+
+/// ADR-054: the core is the only place a password is checked. The dashboard never stores one.
+async function coreLogin(email, password) {
+  const r = await fetch(`${BASE}/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const body = await r.json().catch(() => null);
+  return { status: r.status, body };
+}
 /// Drop the session the request carries. Returns true when there was one to drop.
 const revokeSession = (cookieHeader) => {
   const row = sessionOf(cookieHeader);
@@ -96,7 +92,7 @@ const revokeSession = (cookieHeader) => {
   return true;
 };
 
-const cookieHeader = () => `nexus_dash=${issue()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_S}${SECURE_COOKIE ? '; Secure' : ''}`;
+const cookieHeader = (user, key) => `nexus_dash=${issue(user, key)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_S}${SECURE_COOKIE ? '; Secure' : ''}`;
 
 const loginPage = (err) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>NEXUS dashboard sign-in</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>
@@ -106,7 +102,7 @@ input{width:100%;padding:9px;border-radius:6px;border:1px solid #2c313c;backgrou
 button{margin-top:18px;width:100%;padding:10px;border:0;border-radius:6px;background:#3b82f6;color:#fff;font-weight:600}
 p.err{color:#f87171;margin:0 0 8px;font-size:14px}</style></head><body>
 <form method="post" action="/login">${err ? `<p class="err">${err}</p>` : ''}
-<h2>NEXUS ops</h2><label for="user">User</label><input id="user" name="user" autocomplete="username" required>
+<h2>NEXUS ops</h2><label for="email">Email</label><input id="email" name="email" type="email" autocomplete="username" required>
 <label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
 <button type="submit">Sign in</button></form></body></html>`;
 
@@ -126,14 +122,29 @@ export function createDashboard() {
       if (req.method === 'POST') {
         if (limited(ip)) { res.writeHead(429, { 'content-type': 'text/html; charset=utf-8' }); return res.end(loginPage('too many attempts, try again in five minutes')); }
         const f = new URLSearchParams(await readBody(req));
-        if (same(f.get('user') || '', USER) && same(sha256(f.get('password') || ''), PASS_SHA)) {
+        const email = (f.get('email') || '').trim();
+        const password = f.get('password') || '';
+        let out;
+        try { out = await coreLogin(email, password); } catch (e) {
+          res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
+          return res.end(loginPage('sign-in is unavailable right now'));
+        }
+        if (out.status === 201 && out.body && out.body.api_key) {
           attempts.delete(ip);
-          res.writeHead(303, { 'set-cookie': cookieHeader(), location: '/' });
+          res.writeHead(303, { 'set-cookie': cookieHeader(out.body.email || email, out.body.api_key), location: '/' });
           return res.end();
+        }
+        if (out.status === 429) {
+          res.writeHead(429, { 'content-type': 'text/html; charset=utf-8' });
+          return res.end(loginPage('too many attempts, try again in a little while'));
+        }
+        if (out.status >= 500) {
+          res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
+          return res.end(loginPage('sign-in is unavailable right now'));
         }
         noteFail(ip);
         res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(loginPage('wrong user or password'));
+        return res.end(loginPage('wrong email or password'));
       }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(loginPage(''));
@@ -144,7 +155,8 @@ export function createDashboard() {
       res.writeHead(303, { 'set-cookie': 'nexus_dash=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', location: '/login' });
       return res.end();
     }
-    if (!sessionValid(req.headers.cookie)) {
+    const sess = sessionOf(req.headers.cookie);
+    if (!sess) {
       if (url.startsWith('/api/')) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'UNAUTHORIZED', message: 'sign in at /login' })); }
       res.writeHead(302, { location: '/login' });
       return res.end();
@@ -188,27 +200,17 @@ export function createDashboard() {
       return res.end(fs.readFileSync(PROJECTS_PAGE));
     }
     // Projects are org-scoped (GET /v1/projects derives the org from the credential and refuses tenant query
-    // parameters), so this view needs an org token. Without one it says so: an empty list would be a lie.
+    // parameters). The person's own key is org-scoped, so this view is their org's list and nothing else.
     if (url === '/api/projects') {
-      const t = orgToken();
-      if (!t) {
-        res.writeHead(503, { 'content-type': 'application/json' });
-        return res.end(JSON.stringify({ code: 'ORG_TOKEN_REQUIRED', message: 'set NEXUS_DASHBOARD_ORG_TOKEN to an org-scoped token: projects are only visible to their own org' }));
-      }
-      const r = await fetch(BASE + '/v1/projects', { headers: { authorization: `Bearer ${t}` } });
+      const r = endOn401(req, await fetch(BASE + '/v1/projects', { headers: { authorization: `Bearer ${sess.key}` } }));
       res.writeHead(r.status, { 'content-type': 'application/json' });
       return res.end(await r.text());
     }
     const pm = url.match(/^\/api\/projects\/([0-9a-fA-F-]{36})$/);
     if (pm) {
-      const t = orgToken();
-      if (!t) {
-        res.writeHead(503, { 'content-type': 'application/json' });
-        return res.end(JSON.stringify({ code: 'ORG_TOKEN_REQUIRED', message: 'set NEXUS_DASHBOARD_ORG_TOKEN to an org-scoped token' }));
-      }
       const [pr, wr] = await Promise.all([
-        fetch(`${BASE}/v1/projects/${pm[1]}`, { headers: { authorization: `Bearer ${t}` } }),
-        fetch(`${BASE}/v1/projects/${pm[1]}/workspace`, { headers: { authorization: `Bearer ${t}` } }),
+        fetch(`${BASE}/v1/projects/${pm[1]}`, { headers: { authorization: `Bearer ${sess.key}` } }),
+        fetch(`${BASE}/v1/projects/${pm[1]}/workspace`, { headers: { authorization: `Bearer ${sess.key}` } }),
       ]);
       const project = await pr.json().catch(() => null);
       const workspace = { status: wr.status, body: await wr.json().catch(() => null) };
@@ -243,7 +245,7 @@ export function createDashboard() {
       }
     }
     if (url === '/api/tasks') {
-      const r = await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${TOKEN}` } });
+      const r = endOn401(req, await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${sess.key}` } }));
       res.writeHead(r.status, { 'content-type': 'application/json' });
       return res.end(await r.text());
     }

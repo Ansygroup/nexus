@@ -86,6 +86,8 @@ jobs:
           echo "== E2E (M1+M2)"; node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== SDK live lifecycle (real server, executed entirely via sdk/js)"; node ../../sdk/js/test/live_e2e.mjs 2>&1 | tee /tmp/sdk_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== dashboard smoke (real server)"; node ../dashboard/smoke_test.mjs 2>&1 | tee /tmp/dashboard.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # #245 stage 2, main's check 4: a signed-in person must be served by their own credential, never the shared one.
+          echo "== dashboard static checks (no shared credential on a user route)"; node ../dashboard/static_checks.mjs 2>&1 | tee /tmp/dash_static.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # ADR-051: the trust page's state is the server's. No core needed: a fake job surface is the input.
           echo "== trust page (fake job surface, the record is the only input)"; node ../dashboard/trust_test.mjs 2>&1 | tee /tmp/trust.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # ADR-037: real accounts. PBKDF2 cost is lowered for the suite only (the migration's CHECK floors it at 100k),
@@ -364,9 +366,7 @@ jobs:
         run: |
           export NEXUS_DB_PASSWORD="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           export NEXUS_JOBS_TOKEN="ci-jobs-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          export DASH_USER=ops
-          export DASH_PASSWORD="ci-dash-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          export DASH_PASSWORD_SHA256="$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d' ' -f1)"
+          # ADR-054: the dashboard takes no password and no user from the environment any more.
           export DASH_SESSION_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           trap 'docker compose logs; docker compose down -v' EXIT
           echo "== ADR-041 step 3: the stack has no root token; bootstrap the first admin token with the CLI"
@@ -379,12 +379,11 @@ jobs:
           echo "== core up on the bootstrapped token"
           docker compose up -d --build --wait core
           echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health
-          echo; echo "== mint the dashboard read token and the job surface's core token"
+          echo; echo "== mint a read-scoped token (for the scope check) and the job surface's core token"
           DASH_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -d '{"name":"ci-dashboard-read","scopes":["read"],"expires_in_days":1}' \
             http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           test -n "$DASH_TOKEN"
-          export NEXUS_DASHBOARD_TOKEN="$DASH_TOKEN"
           export NEXUS_CORE_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -d '{"name":"ci-jobs-core","scopes":["registry:write","read","capabilities:write"],"expires_in_days":1}' \
             http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -393,10 +392,12 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $DASH_TOKEN" \
             -H 'content-type: application/json' -d '{"name":"ci-scope-check"}' http://127.0.0.1:18080/v1/sandbox/orgs)" = "403"
           docker compose build dashboard
-          echo "== the dashboard refuses to start without NEXUS_DASHBOARD_TOKEN (no root-token fallback)"
-          if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'NEXUS_DASHBOARD_TOKEN is required'; then echo "refused as expected"; else echo "FAIL: the dashboard started without a token"; exit 1; fi
-          echo "== the dashboard image carries no root-token fallback"
-          if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'falling back to NEXUS_ROOT_TOKEN'; then echo "FAIL: the fallback is still there"; exit 1; else echo "no fallback path"; fi
+          # ADR-054 (#245 check 4): the dashboard needs no shared credential. It starts without any admin
+          # token and refuses only on the one secret it still needs, the session MAC key.
+          echo "== the dashboard starts with no shared admin token (it refuses only on the missing session secret)"
+          if docker compose run --rm --no-deps -e DASH_SESSION_SECRET= dashboard 2>&1 | grep -q 'DASH_SESSION_SECRET is required'; then echo "no shared token needed"; else echo "FAIL: the dashboard did not reach the session-secret check"; exit 1; fi
+          echo "== the dashboard source carries no admin-token fallback"
+          if grep -q 'NEXUS_DASHBOARD_TOKEN' services/dashboard/server.mjs; then echo "FAIL: a shared admin token is back in the dashboard"; exit 1; else echo "no shared admin token in the dashboard source"; fi
           echo "== the job surface gets its org before the stack boots (scripts/goal.sh registers into this one)"
           export NEXUS_JOBS_ORG_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -H 'idempotency-key: ci-org-bootstrap-0001' -d '{"name":"ci-local"}' http://127.0.0.1:18080/v1/sandbox/orgs \
@@ -406,15 +407,19 @@ jobs:
           every migration and panic; ADR-042 makes a second boot a no-op)"
           docker compose up -d --build --wait
           echo "== dashboard refuses an anonymous API caller"; test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3900/api/tasks)" = "401"
-          echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d 'user=ops&password=wrong' http://127.0.0.1:3900/login)" = "401"
-          echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
+          # ADR-054: sign-in is a real NEXUS account, so this stack needs one before the door can be tested.
+          echo "== dashboard sign-in uses a real account (sign one up on this stack)"
+          DASH_EMAIL="ci-dash-$(date +%s)@ci.test"; DASH_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')
+          curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PASSWORD\",\"org_name\":\"ci-dash\"}" http://127.0.0.1:18080/v1/auth/signup | grep -q '"api_key"'
+          echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=wrong" http://127.0.0.1:3900/login)" = "401"
+          echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "email=$DASH_EMAIL&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
           echo "== dashboard page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
-          echo "== dashboard proxied task list"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
+          echo "== dashboard proxied task list is this account org, not the whole platform"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/tasks | grep -q '"scope":"org"'
           echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
           echo "== dashboard jobs page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
           echo "== dashboard job proxy reaches the surface"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
-          echo "== the dashboard really has the scoped token in its environment"
-          docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN | grep -q '^nxs_admin_'
+          echo "== the dashboard has no shared admin token in its environment"
+          if docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN >/dev/null 2>&1; then echo "FAIL: the dashboard still has NEXUS_DASHBOARD_TOKEN"; exit 1; else echo "no shared admin token in the dashboard"; fi
           # The expected count comes from the repo itself, so adding a migration never breaks this check.
           EXPECTED_MIGRATIONS=$(ls services/core/migrations/*.sql | wc -l)
           echo "== ADR-042: the ledger holds all $EXPECTED_MIGRATIONS migrations after the recreate, a restart runs none and the core comes back healthy"
@@ -495,26 +500,25 @@ jobs:
           check "status says no digest has run yet" 'grep -q "last-digest  *never" /tmp/st1.log'
           echo "== first-task a second time on the same database (full output)"
           scripts/first-task.sh 2>&1 | tee /tmp/ft2.log | grep -E 'RESULT|FAIL|rror' ; grep -q 'RESULT 13/13 passed' /tmp/ft2.log
-          echo "== the settled task shows on the dashboard"
+          echo "== the dashboard is a person now: sign a real account up on this stack and sign in with it (ADR-054)"
           set -a; . ./.nexus.env; set +a
-          check "the password up.sh printed signs in" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
-          curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login
-          curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED
-          echo "== rotate the dashboard password: the old one stops working and a live session is signed out"
-          OLD_PW="$DASH_PW"
-          # rotate waits for the dashboard itself, so this step does not wait at all: if the promise holds the
-          # very next curl answers. A rotate that exits non-zero is a failure here, with its own output shown.
-          if ! ROT="$(scripts/dash-password.sh rotate 2>&1)"; then echo "FAIL: rotate did not finish"; printf '%s\n' "$ROT"; exit 1; fi
-          DASH_PW="$(printf '%s\n' "$ROT" | sed -n 's/^dashboard password: //p' | head -1)"
-          check "rotate printed a new password" 'test -n "$DASH_PW" && test "$DASH_PW" != "$OLD_PW"'
-          check "the dashboard answers on the very next request after rotate (rotate waited for it)" 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3900/login)" = 200'
-          OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$OLD_PW" http://127.0.0.1:3900/login)"
-          NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)"
+          DASH_EMAIL="qs-$(date +%s)@qs.test"; DASH_PW="qs-pass-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PW\",\"org_name\":\"qs\"}" http://127.0.0.1:18080/v1/auth/signup | grep -q '"api_key"'
+          check "a real account signs in on the dashboard" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "email=$DASH_EMAIL&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
+          curl -s -c /tmp/j -o /dev/null -d "email=$DASH_EMAIL&password=$DASH_PW" http://127.0.0.1:3900/login
+          check "a person's task list does not carry another org's settled work" '! curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED'
+          check "the control at the same moment: the ops token does see the settled work" 'curl -sf -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" http://127.0.0.1:18080/v1/tasks | grep -q SETTLED'
+          echo "== change the password: the old one stops working, and every session and key from it dies with it"
+          PERSON_KEY="$(curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PW\"}" http://127.0.0.1:18080/v1/auth/login | python3 -c 'import json,sys;print(json.load(sys.stdin)["api_key"])')"
+          test -n "$PERSON_KEY"
+          NEW_PW="qs-new-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          curl -sf -X POST -H "authorization: Bearer $PERSON_KEY" -H 'content-type: application/json' -d "{\"current_password\":\"$DASH_PW\",\"new_password\":\"$NEW_PW\"}" http://127.0.0.1:18080/v1/auth/password | grep -q '"password_changed":true'
+          OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=$DASH_PW" http://127.0.0.1:3900/login)"
+          NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=$NEW_PW" http://127.0.0.1:3900/login)"
           COOKIE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/j http://127.0.0.1:3900/api/tasks)"
-          check "the old password is refused after rotate (got $OLD_CODE)" 'test "$OLD_CODE" = 401'
+          check "the old password is refused after the change (got $OLD_CODE)" 'test "$OLD_CODE" = 401'
           check "the new password signs in (got $NEW_CODE)" 'test "$NEW_CODE" = 303'
-          check "the session cookie taken before the rotate is refused (the session secret rotated too, got $COOKIE_CODE)" 'test "$COOKIE_CODE" = 401'
-          check "the env file still holds no plaintext password" '! grep -q "^DASH_PASSWORD=" .nexus.env'
+          check "the session cookie taken before the change is refused, because its key was revoked (got $COOKIE_CODE)" 'test "$COOKIE_CODE" = 401'
           echo "== memory (host total MB used, peak) and per-container usage"
           echo "host used MB before the stack: $(cat /tmp/base_used.txt)"
           awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB with the stack running (after the build): /'
