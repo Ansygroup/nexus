@@ -3,59 +3,66 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NEXUS ops dashboard</title>
+<title>NEXUS</title>
 <style>
   :root { color-scheme: dark; }
   body { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #0d1117; color: #c9d1d9; margin: 0; padding: 24px; }
-  h1 { font-size: 18px; margin: 0 0 4px; }
-  .sub { color: #8b949e; margin-bottom: 20px; }
-  .cards { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 20px; }
-  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 10px 14px; min-width: 110px; }
-  .card b { display: block; font-size: 20px; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #21262d; white-space: nowrap; }
-  th { color: #8b949e; font-weight: normal; }
-  .st { padding: 1px 8px; border-radius: 10px; font-size: 12px; }
-  .SETTLED { background: #1a7f3733; color: #3fb950; }
-  .RUNNING, .AUTHORIZED, .ACCEPTED { background: #1f6feb33; color: #58a6ff; }
-  .DISPUTED, .FAILED { background: #f8514933; color: #f85149; }
-  .REFUNDED, .EXPIRED, .CANCELLED, .REJECTED { background: #8b949e33; color: #8b949e; }
-  .VERIFIED, .SUBMITTED { background: #d2992233; color: #d29922; }
-  #err { color: #f85149; margin: 10px 0; }
+  a { color: #58a6ff; }
+  h1 { font-size: 20px; margin: 24px 0 4px; }
+  .sub { color: #8b949e; margin-bottom: 22px; max-width: 640px; }
+  .goal { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 18px; max-width: 720px; }
+  .goal label { display: block; font-size: 13px; color: #8b949e; margin-bottom: 8px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .goal input { flex: 1 1 260px; padding: 12px; border-radius: 6px; border: 1px solid #30363d; background: #0d1117; color: #e8eaed; font: inherit; }
+  .goal button { padding: 12px 20px; border: 0; border-radius: 6px; background: #3b82f6; color: #fff; font-weight: 600; font: inherit; cursor: pointer; }
+  .goal button:disabled { opacity: .6; }
+  .hint { color: #8b949e; font-size: 13px; margin-top: 12px; }
+  .hint.bad { color: #f85149; }
+  .what { color: #8b949e; font-size: 13px; max-width: 720px; margin-top: 22px; }
+  .what b { color: #c9d1d9; font-weight: normal; }
+  @media (max-width: 420px) { .goal { padding: 14px; } .row { flex-direction: column; } .goal input { flex: 0 0 auto; width: 100%; box-sizing: border-box; } .goal button { width: 100%; } }
 </style>
 </head>
 <body>
-<h1>NEXUS ops dashboard</h1>
-<div class="sub">core: <span id="base"></span> · auto-refresh 3s · sandbox credits only</div>
-<p style="margin:0 0 16px"><b>tasks</b> · <a href="/jobs" style="color:#58a6ff">jobs</a> · <a href="/projects" style="color:#58a6ff">projects</a></p>
-<div class="cards" id="cards"></div>
-<div id="err"></div>
-<table>
-  <thead><tr><th>created</th><th>state</th><th>capability</th><th>budget</th><th>task</th><th>requester</th></tr></thead>
-  <tbody id="rows"></tbody>
-</table>
+<p><b>home</b> · <a href="/jobs">jobs</a> · <a href="/projects">projects</a> · <a href="/ops">ops</a></p>
+
+<h1>what do you want done?</h1>
+<div class="sub">One box, one action. Today NEXUS does one thing: it reads a public GitHub repo, pins the commit it read, and shows you what it found.</div>
+
+<form class="goal" id="goal">
+  <label for="g">the repo to read, as owner/name</label>
+  <div class="row">
+    <input id="g" name="g" placeholder="owner/name" autocomplete="off" spellcheck="false" required>
+    <button id="go" type="submit">run it</button>
+  </div>
+  <div class="hint" id="hint">Nothing from the repo is executed. The commit NEXUS reads becomes the project's commit.</div>
+</form>
+
+<div class="what">
+  <b>what happens next:</b> the repo is analyzed, the project is registered from the commit that was read, and the evidence page opens with the verdict. If the analysis cannot run, the page says so instead of showing an empty result.
+</div>
+
 <script>
-const fmt = (micro) => (micro / 1e6).toFixed(2) + ' cr';
-async function tick() {
+const hint = document.getElementById('hint');
+const go = document.getElementById('go');
+function say(text, bad) { hint.textContent = text; hint.className = 'hint' + (bad ? ' bad' : ''); }
+document.getElementById('goal').onsubmit = async (e) => {
+  e.preventDefault();
+  const repo = document.getElementById('g').value.trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return say('a repo looks like owner/name', true);
+  go.disabled = true;
+  say('analyzing ' + repo + '…');
   try {
-    const [h, t] = await Promise.all([fetch('/api/health'), fetch('/api/tasks')]);
-    const health = await h.json();
-    const { tasks } = await t.json();
-    document.getElementById('err').textContent = '';
-    document.getElementById('base').textContent = health.status || 'ok';
-    const counts = {};
-    for (const x of tasks) counts[x.state] = (counts[x.state] || 0) + 1;
-    document.getElementById('cards').innerHTML =
-      `<div class="card"><b>${tasks.length}</b>tasks (last 200)</div>` +
-      Object.entries(counts).sort((a, b) => b[1] - a[1]).map(([s, n]) => `<div class="card"><b>${n}</b><span class="st ${s}">${s}</span></div>`).join('');
-    document.getElementById('rows').innerHTML = tasks.map((x) =>
-      `<tr><td>${x.created_at.slice(0, 19).replace('T', ' ')}</td><td><span class="st ${x.state}">${x.state}</span></td><td>${x.capability}</td><td>${fmt(x.budget_max.amount_micro)}</td><td>${x.id.slice(0, 8)}</td><td>${x.requester_agent.slice(0, 8)}</td></tr>`).join('');
-  } catch (e) {
-    document.getElementById('err').textContent = 'refresh failed: ' + e.message;
+    const r = await fetch('/api/repo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ repo }) });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(b.message || 'HTTP ' + r.status);
+    if (!b.job_id) throw new Error(b.message || 'the job surface returned no job');
+    location.href = '/job?id=' + encodeURIComponent(b.job_id);
+  } catch (err) {
+    go.disabled = false;
+    say(err.message, true);
   }
-}
-tick();
-setInterval(tick, 3000);
+};
 </script>
 </body>
 </html>

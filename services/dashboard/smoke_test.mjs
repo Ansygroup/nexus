@@ -148,6 +148,15 @@ try {
     ppq.status === 200 && ppqHtml.includes('NEXUS projects'), `status=${ppq.status}`);
 
   const missing = await fetch(`${base}/api/projects/00000000-0000-4000-8000-000000000000`, { headers: h });
+  // ADR-056 item 3: the front door is the goal box, and the ops view still answers at /ops.
+  const home = await fetch(`${base}/`, { headers: { cookie } });
+  const homeBody = await home.text();
+  check('DASH-P9', 'the front page is the goal box, not the ops dashboard',
+    home.status === 200 && homeBody.includes('what do you want done') && !homeBody.includes('auto-refresh 3s'), `status=${home.status}`);
+  const ops = await fetch(`${base}/ops`, { headers: { cookie } });
+  const opsBody = await ops.text();
+  check('DASH-P10', 'the ops dashboard still answers, at /ops', ops.status === 200 && opsBody.includes('auto-refresh 3s'), `status=${ops.status}`);
+
   check('DASH-P5', 'a project that does not exist is reported as 404, not as an empty success',
     missing.status === 404, `status=${missing.status}`);
 

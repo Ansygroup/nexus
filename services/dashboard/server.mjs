@@ -31,6 +31,7 @@ const INDEX = path.join(DIR, 'index.html');
 const JOBS_PAGE = path.join(DIR, 'jobs.html');
 const PROJECTS_PAGE = path.join(DIR, 'projects.html');
 const INVITE_PAGE = path.join(DIR, 'invite.html');
+const OPS_PAGE = path.join(DIR, 'ops.html');
 // ADR-054: a person's key is org-scoped, which is exactly what the projects view needs: a project is only
 // visible to its own org, and the org is derived from the key rather than passed as a parameter.
 if (SESSION_SECRET.length < 16) { console.error('DASH_SESSION_SECRET is required: 16+ random characters'); process.exit(1); }
@@ -191,6 +192,12 @@ export function createDashboard() {
     if (url === '/' || url === '/index.html') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(fs.readFileSync(INDEX));
+    }
+    // ADR-056 (#245 item 3): the front door is the goal box. The machine view (health, task ledger) is still
+    // here, one link away, so nothing was taken away to make the front page simple.
+    if (url === '/ops' || url === '/ops.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(fs.readFileSync(OPS_PAGE));
     }
     if (url === '/api/health') {
       const r = await fetch(BASE + '/v1/health');
