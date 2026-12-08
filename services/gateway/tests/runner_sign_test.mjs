@@ -13,7 +13,15 @@ t('Ed25519: real sign+verify roundtrip', crypto.verify(null, msg, ed.publicKey, 
 // ES256 path (the new one)
 const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
 const sigEs = crypto.sign('sha256', msg, { key: ec.privateKey, dsaEncoding: 'ieee-p1363' });
-t('ES256: real sign+verify roundtrip, raw P1363 64-byte signature (not DER)', crypto.verify('sha256', msg, { key: ec.publicKey, dsaEncoding: 'ieee-p1363' }, sigEs) && sigEs.length === 64 && sigEs[0] !== 0x30);
+// "not DER" is proved by the DER form itself, not by the raw signature's first byte: a raw P1363 signature is
+// r||s with a uniformly random first byte, so it starts with 0x30 about once in 256 signatures (74 of 20,000
+// measured). Asserting sigEs[0] !== 0x30 made this test fail roughly 1 run in 256 for no reason - it turned main
+// red on fdd3b42 with a valid signature. A DER ECDSA signature is always 0x30 <len> ... and 70-72 bytes long.
+const sigDer = crypto.sign('sha256', msg, { key: ec.privateKey, dsaEncoding: 'der' });
+t('ES256: real sign+verify roundtrip, raw P1363 64-byte signature (not DER)',
+  crypto.verify('sha256', msg, { key: ec.publicKey, dsaEncoding: 'ieee-p1363' }, sigEs)
+  && sigEs.length === 64
+  && sigDer[0] === 0x30 && sigDer.length >= 70 && sigDer.length <= 72);
 const pub = ec.publicKey.export({ format: 'jwk' });
 t('public JWK: kty EC, crv P-256, x+y 32 bytes each, no private material', pub.kty === 'EC' && pub.crv === 'P-256' && !('d' in pub) && Buffer.from(pub.x, 'base64url').length === 32 && Buffer.from(pub.y, 'base64url').length === 32);
 // Cross-impl anchor: the fixed vector the Rust core test verifies (same message/keys would regenerate it)
