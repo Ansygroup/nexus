@@ -16,7 +16,6 @@ if [ ! -f "$ENVF" ]; then
   {
     echo "NEXUS_DB_PASSWORD=$(rnd 16)"
     echo "NEXUS_JOBS_TOKEN=$(rnd 32)"
-    echo "DASH_USER=ops"
     echo "DASH_SESSION_SECRET=$(rnd 32)"
   } > "$ENVF"
   echo "wrote $ENVF (secrets, mode 600)"
@@ -50,8 +49,7 @@ if ! grep -q '^NEXUS_JOBS_ORG_TOKEN=' "$ENVF"; then
   case "$ORG" in ""|None) echo "could not create the local org for the job surface"; exit 1;; esac
   echo "NEXUS_JOBS_ORG_TOKEN=$ORG" >> "$ENVF"
 fi
-if ! grep -q '^NEXUS_DASHBOARD_TOKEN=' "$ENVF"; then
-  echo "NEXUS_DASHBOARD_TOKEN=$(mint '{"name":"dashboard-read","scopes":["read"],"expires_in_days":90}')" >> "$ENVF"
+if ! grep -q '^NEXUS_CORE_TOKEN=' "$ENVF"; then
   echo "NEXUS_CORE_TOKEN=$(mint '{"name":"jobs-surface","scopes":["registry:write","read","capabilities:write"],"expires_in_days":90}')" >> "$ENVF"
 fi
 set -a; . "./$ENVF"; set +a

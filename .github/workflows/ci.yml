@@ -366,9 +366,7 @@ jobs:
         run: |
           export NEXUS_DB_PASSWORD="ci-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           export NEXUS_JOBS_TOKEN="ci-jobs-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          export DASH_USER=ops
-          export DASH_PASSWORD="ci-dash-$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          export DASH_PASSWORD_SHA256="$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d' ' -f1)"
+          # ADR-054: the dashboard takes no password and no user from the environment any more.
           export DASH_SESSION_SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
           trap 'docker compose logs; docker compose down -v' EXIT
           echo "== ADR-041 step 3: the stack has no root token; bootstrap the first admin token with the CLI"
@@ -381,12 +379,11 @@ jobs:
           echo "== core up on the bootstrapped token"
           docker compose up -d --build --wait core
           echo "== core health"; curl -sf http://127.0.0.1:18080/v1/health
-          echo; echo "== mint the dashboard read token and the job surface's core token"
+          echo; echo "== mint a read-scoped token (for the scope check) and the job surface's core token"
           DASH_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -d '{"name":"ci-dashboard-read","scopes":["read"],"expires_in_days":1}' \
             http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           test -n "$DASH_TOKEN"
-          export NEXUS_DASHBOARD_TOKEN="$DASH_TOKEN"
           export NEXUS_CORE_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -d '{"name":"ci-jobs-core","scopes":["registry:write","read","capabilities:write"],"expires_in_days":1}' \
             http://127.0.0.1:18080/v1/admin/tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -395,10 +392,12 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $DASH_TOKEN" \
             -H 'content-type: application/json' -d '{"name":"ci-scope-check"}' http://127.0.0.1:18080/v1/sandbox/orgs)" = "403"
           docker compose build dashboard
-          echo "== the dashboard refuses to start without NEXUS_DASHBOARD_TOKEN (no root-token fallback)"
-          if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'NEXUS_DASHBOARD_TOKEN is required'; then echo "refused as expected"; else echo "FAIL: the dashboard started without a token"; exit 1; fi
-          echo "== the dashboard image carries no root-token fallback"
-          if docker compose run --rm --no-deps -e NEXUS_DASHBOARD_TOKEN= dashboard 2>&1 | grep -q 'falling back to NEXUS_ROOT_TOKEN'; then echo "FAIL: the fallback is still there"; exit 1; else echo "no fallback path"; fi
+          # ADR-054 (#245 check 4): the dashboard needs no shared credential. It starts without any admin
+          # token and refuses only on the one secret it still needs, the session MAC key.
+          echo "== the dashboard starts with no shared admin token (it refuses only on the missing session secret)"
+          if docker compose run --rm --no-deps -e DASH_SESSION_SECRET= dashboard 2>&1 | grep -q 'DASH_SESSION_SECRET is required'; then echo "no shared token needed"; else echo "FAIL: the dashboard did not reach the session-secret check"; exit 1; fi
+          echo "== the dashboard source carries no admin-token fallback"
+          if grep -q 'NEXUS_DASHBOARD_TOKEN' services/dashboard/server.mjs; then echo "FAIL: a shared admin token is back in the dashboard"; exit 1; else echo "no shared admin token in the dashboard source"; fi
           echo "== the job surface gets its org before the stack boots (scripts/goal.sh registers into this one)"
           export NEXUS_JOBS_ORG_TOKEN=$(curl -sf -X POST -H "authorization: Bearer $ADMIN_TOKEN" -H 'content-type: application/json' \
             -H 'idempotency-key: ci-org-bootstrap-0001' -d '{"name":"ci-local"}' http://127.0.0.1:18080/v1/sandbox/orgs \
@@ -408,15 +407,19 @@ jobs:
           every migration and panic; ADR-042 makes a second boot a no-op)"
           docker compose up -d --build --wait
           echo "== dashboard refuses an anonymous API caller"; test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3900/api/tasks)" = "401"
-          echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d 'user=ops&password=wrong' http://127.0.0.1:3900/login)" = "401"
-          echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
+          # ADR-054: sign-in is a real NEXUS account, so this stack needs one before the door can be tested.
+          echo "== dashboard sign-in uses a real account (sign one up on this stack)"
+          DASH_EMAIL="ci-dash-$(date +%s)@ci.test"; DASH_PASSWORD=$(python3 -c 'import secrets;print(secrets.token_urlsafe(18))')
+          curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PASSWORD\",\"org_name\":\"ci-dash\"}" http://127.0.0.1:18080/v1/auth/signup | grep -q '"api_key"'
+          echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=wrong" http://127.0.0.1:3900/login)" = "401"
+          echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "email=$DASH_EMAIL&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
           echo "== dashboard page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
-          echo "== dashboard proxied task list"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/tasks | grep -q '"tasks"'
+          echo "== dashboard proxied task list is this account org, not the whole platform"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/tasks | grep -q '"scope":"org"'
           echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
           echo "== dashboard jobs page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
           echo "== dashboard job proxy reaches the surface"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/jobs | grep -q '"jobs"'
-          echo "== the dashboard really has the scoped token in its environment"
-          docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN | grep -q '^nxs_admin_'
+          echo "== the dashboard has no shared admin token in its environment"
+          if docker compose exec -T dashboard printenv NEXUS_DASHBOARD_TOKEN >/dev/null 2>&1; then echo "FAIL: the dashboard still has NEXUS_DASHBOARD_TOKEN"; exit 1; else echo "no shared admin token in the dashboard"; fi
           # The expected count comes from the repo itself, so adding a migration never breaks this check.
           EXPECTED_MIGRATIONS=$(ls services/core/migrations/*.sql | wc -l)
           echo "== ADR-042: the ledger holds all $EXPECTED_MIGRATIONS migrations after the recreate, a restart runs none and the core comes back healthy"

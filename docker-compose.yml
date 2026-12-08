@@ -86,12 +86,9 @@ services:
       NEXUS_JOBS_BASE: http://jobs:18090
       NEXUS_JOBS_TOKEN: ${NEXUS_JOBS_TOKEN:-}
       DASH_BIND: "0.0.0.0"
-      # ADR-041 step 4: a minted read-scoped admin token. The dashboard no longer gets the root token and
-      # exits with an error without this one, so compose leaves it optional (an empty value must still let
-      # `docker compose up` interpolate the file) and the process enforces it.
-      NEXUS_DASHBOARD_TOKEN: ${NEXUS_DASHBOARD_TOKEN:-}
-      DASH_USER: ${DASH_USER:-ops}
-      DASH_PASSWORD_SHA256: ${DASH_PASSWORD_SHA256:?set DASH_PASSWORD_SHA256 first}
+      # ADR-054: no shared credential reaches this container. A person signs in with their own NEXUS account
+      # and the session carries their key, so there is no dashboard token, no org token and no dashboard
+      # password to configure here.
       DASH_SESSION_SECRET: ${DASH_SESSION_SECRET:?set DASH_SESSION_SECRET first}
       PORT: "3900"
     ports:
