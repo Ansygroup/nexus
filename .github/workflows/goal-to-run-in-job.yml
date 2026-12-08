@@ -147,6 +147,8 @@ jobs:
           # Ten samples, not three: three give a spread, ten give a number (owner request 2026-12-08).
           python3 scripts/measure_container_start.py "$IMAGE" --samples 10
           python3 scripts/measure_container_start.py "$IMAGE" --runner --samples 10
+          # What an idle container costs the host: the number the warm-container design could not state.
+          python3 scripts/measure_container_memory.py "$IMAGE" --sizes 1,10,50
       - name: job step durations (what the four numbers are measured against)
         if: always()
         run: |
