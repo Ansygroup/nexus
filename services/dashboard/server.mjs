@@ -69,6 +69,11 @@ function sessionOf(cookieHeader) {
   if (row.exp <= now_s()) { sessions.delete(sid); return null; }
   return { sid, ...row };
 }
+/// ADR-054: a key can die under a live session (a password change revokes every key of the org), and a session
+/// that outlives its key would keep showing a signed-in page that answers 401 on every call. So a 401 from the
+/// core ends the session here, and the person lands on the sign-in page.
+const endOn401 = (req, r) => { if (r.status === 401) revokeSession(req.headers.cookie); return r; };
+
 /// ADR-054: the core is the only place a password is checked. The dashboard never stores one.
 async function coreLogin(email, password) {
   const r = await fetch(`${BASE}/v1/auth/login`, {
@@ -197,7 +202,7 @@ export function createDashboard() {
     // Projects are org-scoped (GET /v1/projects derives the org from the credential and refuses tenant query
     // parameters). The person's own key is org-scoped, so this view is their org's list and nothing else.
     if (url === '/api/projects') {
-      const r = await fetch(BASE + '/v1/projects', { headers: { authorization: `Bearer ${sess.key}` } });
+      const r = endOn401(req, await fetch(BASE + '/v1/projects', { headers: { authorization: `Bearer ${sess.key}` } }));
       res.writeHead(r.status, { 'content-type': 'application/json' });
       return res.end(await r.text());
     }
@@ -240,7 +245,7 @@ export function createDashboard() {
       }
     }
     if (url === '/api/tasks') {
-      const r = await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${sess.key}` } });
+      const r = endOn401(req, await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${sess.key}` } }));
       res.writeHead(r.status, { 'content-type': 'application/json' });
       return res.end(await r.text());
     }

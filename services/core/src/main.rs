@@ -240,6 +240,7 @@ async fn main() {
         .route("/v1/nexus/keys", get(r::nexus_keys))
         .route("/v1/auth/signup", post(accounts::signup))
         .route("/v1/auth/login", post(accounts::login))
+        .route("/v1/auth/password", post(accounts::change_password))
         .route("/v1/auth/keys", post(accounts::mint_key).get(accounts::list_keys))
         .route("/v1/auth/keys/{key_id}", delete(accounts::revoke_key))
         .route("/v1/admin/tokens", post(admin::create_token).get(admin::list_tokens))
