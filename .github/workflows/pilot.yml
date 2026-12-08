@@ -54,10 +54,18 @@ jobs:
       # zero tasks and pass, which is exactly the failure this line exists to prevent.
       PILOT_N: ${{ inputs.n || '500' }}
       PILOT_CONCURRENCY: ${{ inputs.concurrency || '20' }}
+      # ADR-041 step 3: the core refuses to boot when NEXUS_ROOT_TOKEN is set without this flag, and the sim
+      # drives the API with that token. Loopback bind, sandbox credits, real payments hard-locked OFF, which is
+      # the local-dev case the flag exists for (ci.yml:69 does the same for the suites).
+      NEXUS_ALLOW_ROOT_TOKEN: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The Cargo workspace is services/core. Without this the action runs `cargo metadata` at the repo
+          # root, fails with exit 101, and restores an empty cache (a ~65s rebuild every run).
+          workspaces: services/core
       - name: build core
         run: cargo build --locked
       - name: start core (rate limits lifted; T-RL-1 in CI covers limiting)
@@ -66,7 +74,9 @@ jobs:
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_RL_WRITES=100000 ./target/debug/nexus-core &> /tmp/nexus-pilot.log &
           for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && exit 0; sleep 0.2; done
-          echo "server did not start"; exit 1
+          echo "server did not start (last 40 lines of /tmp/nexus-pilot.log):"
+          tail -40 /tmp/nexus-pilot.log
+          exit 1
       - name: run the pilot
         run: |
           set -o pipefail
