@@ -6,9 +6,48 @@
   "statistic": "p90 (nearest rank) x factor",
   "factor": 1.5,
   "samples": {
-    "dispatch_ms": [551, 543, 561, 556, 1063, 555, 562, 562, 568, 568],
-    "container_ms": [348, 357, 463, 457, 523, 412, 469, 466, 468, 479],
-    "core_gateway_ms": [199, 186, 185, 99, 539, 141, 104, 96, 90, 89]
+    "dispatch_ms": [
+      551,
+      543,
+      561,
+      556,
+      1063,
+      555,
+      562,
+      562,
+      568,
+      568
+    ],
+    "container_ms": [
+      348,
+      357,
+      463,
+      457,
+      523,
+      412,
+      469,
+      466,
+      468,
+      479
+    ],
+    "core_gateway_ms": [
+      199,
+      186,
+      185,
+      99,
+      539,
+      141,
+      104,
+      96,
+      90,
+      89
+    ]
   },
-  "note": "core_gateway is bimodal (83-104 and 140-200), so its median fell in the empty middle and a median-based ceiling failed healthy jobs. The 1063/539 job is the compressed machine: it sits above p90 on purpose, and one automatic re-dispatch handles it."
+  "note": "core_gateway is bimodal (83-104 and 140-200), so its median fell in the empty middle and a median-based ceiling failed healthy jobs. The 1063/539 job is the compressed machine: it sits above p90 on purpose, and one automatic re-dispatch handles it.",
+  "derived_ceilings_ms": {
+    "dispatch_ms": 852,
+    "container_ms": 718,
+    "core_gateway_ms": 298
+  },
+  "derived_note": "Informational: the guard recomputes these from samples x factor on every run, so this field can lag a moved distribution. The guard never reads it."
 }
