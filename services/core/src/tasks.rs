@@ -126,12 +126,30 @@ async fn can_read(pool: &sqlx::PgPool, task: Uuid, org: Uuid) -> ApiResult<bool>
     ).bind(task).bind(org).fetch_optional(pool).await?.is_some())
 }
 
-// Root-only task listing for the ops dashboard. Read-only; newest first, capped at 200.
+// Task listing for the ops dashboard. Read-only; newest first, capped at 200.
+//
+// ADR-054 (#245 stage 2): two callers, and the difference between them is the point. An admin token with the
+// `read` scope sees every org, which is the ops view. A person's own org key sees only the tasks its org can
+// read, by the same three-way rule as can_read: it requested the task, it quoted on it, or it verifies it.
+// Before this, one shared cross-org token stood behind a login form, so every person behind that form saw
+// every org's work.
 pub async fn list_tasks(st: S, h: HeaderMap) -> ApiResult<Response> {
     let st = st.0;
-    auth::require_admin(&st, &h, "read").await?;
-    let rows = sqlx::query("SELECT id, state, capability_key, budget_max_micro, deadline, created_at, requester_agent FROM task_requests ORDER BY created_at DESC LIMIT 200")
-        .fetch_all(&st.pool).await?;
+    let all = auth::require_admin(&st, &h, "read").await.is_ok();
+    let org = if all { None } else { Some(auth::bearer_org(&st, &h).await?) };
+    let scope = if org.is_some() { "org" } else { "all" };
+    let rows = match org {
+        None => sqlx::query("SELECT id, state, capability_key, budget_max_micro, deadline, created_at, requester_agent FROM task_requests ORDER BY created_at DESC LIMIT 200")
+            .fetch_all(&st.pool).await?,
+        Some(org) => sqlx::query(
+            "SELECT t.id, t.state, t.capability_key, t.budget_max_micro, t.deadline, t.created_at, t.requester_agent \
+             FROM task_requests t WHERE \
+               EXISTS (SELECT 1 FROM agents a WHERE a.id=t.requester_agent AND a.org_id=$1) \
+               OR EXISTS (SELECT 1 FROM task_quotes q JOIN agents a ON a.id=q.provider_agent WHERE q.task_id=t.id AND a.org_id=$1) \
+               OR EXISTS (SELECT 1 FROM task_contracts c JOIN agents a ON a.id=c.verifier_agent WHERE c.task_id=t.id AND a.org_id=$1) \
+             ORDER BY t.created_at DESC LIMIT 200")
+            .bind(org).fetch_all(&st.pool).await?,
+    };
     let tasks: Vec<Value> = rows.iter().map(|r| json!({
         "id": r.get::<Uuid, _>("id"),
         "state": r.get::<String, _>("state"),
@@ -141,7 +159,7 @@ pub async fn list_tasks(st: S, h: HeaderMap) -> ApiResult<Response> {
         "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at").to_rfc3339(),
         "requester_agent": r.get::<Uuid, _>("requester_agent"),
     })).collect();
-    Ok(reply(StatusCode::OK, json!({"tasks": tasks})))
+    Ok(reply(StatusCode::OK, json!({"tasks": tasks, "scope": scope})))
 }
 
 pub async fn get_task(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
