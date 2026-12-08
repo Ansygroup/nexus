@@ -503,9 +503,16 @@ jobs:
           ROT="$(scripts/dash-password.sh rotate 2>&1)"
           DASH_PW="$(printf '%s\n' "$ROT" | sed -n 's/^dashboard password: //p' | head -1)"
           check "rotate printed a new password" 'test -n "$DASH_PW" && test "$DASH_PW" != "$OLD_PW"'
-          check "the old password is refused after rotate" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$OLD_PW" http://127.0.0.1:3900/login)" = 401'
-          check "the new password signs in" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
-          check "the session cookie taken before the rotate is refused (the session secret rotated too)" 'test "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/j http://127.0.0.1:3900/api/tasks)" = 401'
+          # rotate recreates the container; `docker compose up -d` returns before the new process is listening,
+          # and a check that fires in that gap reads 000 instead of 401. Wait for it the way the core restart
+          # above waits, and put the code in the message so a red run says which code it saw.
+          for i in $(seq 1 60); do [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3900/login)" = 200 ] && break; sleep 1; done
+          OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$OLD_PW" http://127.0.0.1:3900/login)"
+          NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)"
+          COOKIE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/j http://127.0.0.1:3900/api/tasks)"
+          check "the old password is refused after rotate (got $OLD_CODE)" 'test "$OLD_CODE" = 401'
+          check "the new password signs in (got $NEW_CODE)" 'test "$NEW_CODE" = 303'
+          check "the session cookie taken before the rotate is refused (the session secret rotated too, got $COOKIE_CODE)" 'test "$COOKIE_CODE" = 401'
           check "the env file still holds no plaintext password" '! grep -q "^DASH_PASSWORD=" .nexus.env'
           echo "== memory (host total MB used, peak) and per-container usage"
           echo "host used MB before the stack: $(cat /tmp/base_used.txt)"
