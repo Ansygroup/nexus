@@ -54,19 +54,47 @@ if (SESSION_SECRET.length < 16) { console.error('DASH_SESSION_SECRET is required
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const same = (a, b) => { const x = Buffer.from(String(a)); const y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const mac = (payload) => crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
-const issue = () => { const exp = Math.floor(Date.now() / 1000) + SESSION_TTL_S; const payload = `${USER}.${exp}`; return `${payload}.${mac(payload)}`; };
 
-function sessionValid(cookieHeader) {
+// ADR-053: a session is a row this process holds, not a self-describing cookie. The cookie carries an opaque
+// id and a MAC over it (so rotating DASH_SESSION_SECRET still signs everyone out), and the authority is the
+// store: /logout deletes the row, so a cookie that was already handed out stops working. Until this change the
+// cookie *was* the session - a bearer token with an expiry and no way to revoke it, which meant a stolen cookie
+// worked until the secret was rotated.
+const sessions = new Map(); // sid -> { user, exp }
+const SESSION_MAX = 10_000; // a bounded store: past this the oldest session is dropped, never the process.
+const now_s = () => Math.floor(Date.now() / 1000);
+const purge = () => { const t = now_s(); for (const [sid, v] of sessions) if (v.exp <= t) sessions.delete(sid); };
+
+const issue = () => {
+  purge();
+  if (sessions.size >= SESSION_MAX) sessions.delete(sessions.keys().next().value); // Map keeps insertion order
+  const sid = crypto.randomBytes(32).toString('base64url');
+  sessions.set(sid, { user: USER, exp: now_s() + SESSION_TTL_S });
+  return `${sid}.${mac(sid)}`;
+};
+
+/// The session behind a cookie header, or null. A MAC that verifies is not enough: the id has to be in the store.
+function sessionOf(cookieHeader) {
   const raw = String(cookieHeader || '').split(';').map((s) => s.trim()).find((s) => s.startsWith('nexus_dash='));
-  if (!raw) return false;
+  if (!raw) return null;
   const v = decodeURIComponent(raw.slice('nexus_dash='.length));
   const i = v.lastIndexOf('.');
-  if (i <= 0) return false;
-  const payload = v.slice(0, i), sig = v.slice(i + 1);
-  if (!same(sig, mac(payload))) return false;
-  const exp = Number(payload.split('.').pop());
-  return Number.isFinite(exp) && exp > Math.floor(Date.now() / 1000);
+  if (i <= 0) return null;
+  const sid = v.slice(0, i), sig = v.slice(i + 1);
+  if (!same(sig, mac(sid))) return null;
+  const row = sessions.get(sid);
+  if (!row) return null;
+  if (row.exp <= now_s()) { sessions.delete(sid); return null; }
+  return { sid, ...row };
 }
+const sessionValid = (cookieHeader) => sessionOf(cookieHeader) !== null;
+/// Drop the session the request carries. Returns true when there was one to drop.
+const revokeSession = (cookieHeader) => {
+  const row = sessionOf(cookieHeader);
+  if (!row) return false;
+  sessions.delete(row.sid);
+  return true;
+};
 
 const cookieHeader = () => `nexus_dash=${issue()}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL_S}${SECURE_COOKIE ? '; Secure' : ''}`;
 
@@ -111,6 +139,8 @@ export function createDashboard() {
       return res.end(loginPage(''));
     }
     if (url === '/logout') {
+      // Clearing the cookie is not signing out: the row has to go, or the same cookie keeps working.
+      revokeSession(req.headers.cookie);
       res.writeHead(303, { 'set-cookie': 'nexus_dash=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', location: '/login' });
       return res.end();
     }
