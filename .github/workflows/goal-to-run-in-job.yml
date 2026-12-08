@@ -181,6 +181,8 @@ jobs:
           python3 scripts/measure_container_memory.py "$IMAGE" --sizes 1,10,50
           # The boot's own warm-up line: whether it ran, what it cost, and whether the boot waited for it.
           grep -a WARMUP /tmp/nexus-core.log || echo "WARMUP no line in the core log"
+          # Condition 2 of the warm-up: the throwaway container must not survive the boot.
+          echo "WARMUP_LEFTOVERS $(docker ps -a --filter name=nexus-warmup --format '{{.Names}}' | tr '\n' ' ' | sed 's/^$/none/')"
       - name: what the cold start pays for (pull, first create, start, the command)
         if: always() && inputs.cold == '1'
         # Runs last on purpose: it removes the image, so nothing after it can assume the image is present.
