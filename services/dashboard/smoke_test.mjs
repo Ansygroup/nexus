@@ -83,7 +83,7 @@ try {
   const h = { cookie };
   const page = await fetch(`${base}/`, { headers: h });
   const html = await page.text();
-  check('DASH-1', 'index page serves and renders the dashboard shell', page.status === 200 && html.includes('NEXUS ops dashboard') && html.includes('/api/tasks'), `status=${page.status}`);
+  check('DASH-1', 'index page serves and renders the goal box', page.status === 200 && html.includes('what do you want done'), `status=${page.status}`);
 
   const hc = await fetch(`${base}/api/health`, { headers: h });
   check('DASH-2', 'proxied core health is 200', hc.status === 200, `status=${hc.status}`);
@@ -148,6 +148,11 @@ try {
     ppq.status === 200 && ppqHtml.includes('NEXUS projects'), `status=${ppq.status}`);
 
   const missing = await fetch(`${base}/api/projects/00000000-0000-4000-8000-000000000000`, { headers: h });
+  // ADR-056 item 3: the front door is the goal box, and the ops view still answers at /ops.
+  const ops = await fetch(`${base}/ops`, { headers: { cookie } });
+  const opsBody = await ops.text();
+  check('DASH-P10', 'the ops dashboard still answers, at /ops', ops.status === 200 && opsBody.includes('auto-refresh 3s'), `status=${ops.status}`);
+
   check('DASH-P5', 'a project that does not exist is reported as 404, not as an empty success',
     missing.status === 404, `status=${missing.status}`);
 
