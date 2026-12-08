@@ -37,3 +37,35 @@ each point is a fresh runner that also pulled and built images.
 - The gap between the adapter's `container_ms` (392–477 ms) and a bare `docker create` + `start` (103–106 ms) is
   the wrapper around the container: `python3 runner.py`, its gates, staging, the JSON handoff. That is measured by
   `scripts/measure_container_start.py --runner` (ten samples), not yet in this table.
+
+## Where a container start's time goes (2026-12-08, run `48005549881`, n=10 per row)
+
+Two measurements, same image digest (`nexus-rg`), same task (`rg --version`), same runner.
+
+**Cold against warm.** The probe ran immediately after the image pull, before anything else started it, so
+sample 0 is cold by construction:
+
+| | total_ms | create (prep) | start -> first byte |
+| --- | --- | --- | --- |
+| cold (sample 0) | 3,241 | 2,837 | 378 |
+| warm (samples 1-9, median) | 226 | 35 | 178 |
+
+The warm series decays toward a floor as the page cache fills: 412, 320, 484, 395, 210, 226, 144, 187, 141.
+The same ten starts run again after the suite had already started containers: 136-155 ms, median 142, and
+`cold_vs_warm.delta_ms = -1` because there is nothing left to warm. So a start costs 3.2 s cold, 141-226 ms warm.
+
+**The core's share of the adapter's clock** (`usage.extra.timings`, n=2 that day: 459/458 and 515/515):
+
+| part | ms | what it is |
+| --- | --- | --- |
+| prep_ms | 0 | validate, org slot, workspace quota walk, staging input.json |
+| handoff_ms | 0 | thread spawn |
+| child_wall_ms | 458, 515 | the whole `python3 sandbox/runner.py` process |
+| post_ms | 0 | parse, schema gate, cleanup |
+
+Inside the child, the runner's own marks put 402/459 (88%) and 453/515 in `gates_to_exit_ms` (docker
+create/start/wait), ~40-50 ms in interpreter startup plus `docker rm -f`, and single digits in the program.
+**The core adds nothing measurable; the whole number is the container and the process around it.**
+
+What this does not say: n=1 for the cold sample, and the cold case is "first start on a fresh runner", not a
+dropped kernel cache.
