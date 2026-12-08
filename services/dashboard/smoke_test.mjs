@@ -152,11 +152,14 @@ try {
     missing.status === 404, `status=${missing.status}`);
 
   // Main's check 1, at the id level: another org's task is not there at all (404), never "exists but forbidden" (403).
+  // The ops token is an admin token, and the single-task route accepts an org key or an agent signature, not an
+  // admin token: so the "this row exists" side of the control is the ops list above (it contains the id), and the
+  // person's side is the 404. Both facts are needed: a 404 for an id that does not exist proves nothing.
   const otherId = (adminTasks.tasks || [])[0]?.id;
   const bRead = await fetch(`${CORE}/v1/tasks/${otherId}`, { headers: { authorization: `Bearer ${B.api_key}` } });
-  const adminRead = await fetch(`${CORE}/v1/tasks/${otherId}`, { headers: { authorization: `Bearer ${ADMIN}` } });
-  check('DASH-4', "check 1: another org's task is 404 for a person key and 200 for the ops token (404, not 403)",
-    Boolean(otherId) && bRead.status === 404 && adminRead.status === 200, `id=${otherId} person=${bRead.status} ops=${adminRead.status}`);
+  check('DASH-4', "check 1: another org's task is in the ops list and 404 for a person key (404, not 403)",
+    Boolean(otherId) && (adminTasks.tasks || []).some((x) => x.id === otherId) && bRead.status === 404,
+    `id=${otherId} person=${bRead.status} ops_list=${(adminTasks.tasks || []).length}`);
 
   // ADR-053: a copy of the cookie taken before logout must stop working. This check is the reason the session
   // moved to a store: on the previous design the cookie was the session, so this copy kept working until it
