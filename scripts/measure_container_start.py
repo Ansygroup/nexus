@@ -77,8 +77,9 @@ def main() -> int:
     rows = []
     root = tempfile.mkdtemp(prefix="nexus-measure-")
     try:
-        for _ in range(samples):
+        for i in range(samples):
             row = runner_sample(image, argv, root) if runner else raw_sample(image, argv)
+            row["i"] = i   # the index is what makes sample 0 (cold) separable from the rest (warm)
             rows.append(row)
             print(("RUNNER_SAMPLE " if runner else "RAW_SAMPLE ") + json.dumps(row, sort_keys=True), flush=True)
     finally:
@@ -90,6 +91,20 @@ def main() -> int:
         vals = [r[k] for r in rows if isinstance(r.get(k), (int, float))]
         if vals:
             summary[k] = {"min": min(vals), "median": statistics.median(vals), "max": max(vals)}
+    # Cold vs warm, same image, same task: sample 0 is the first start of this image on this host, so its
+    # difference from the rest is warmth and nothing else. Only stated when there is more than one sample and
+    # no sample errored - a delta from a failed run is not a number.
+    ok = [r for r in rows if "error" not in r]
+    key = "total_ms" if not runner else "gates_to_exit_ms"
+    if len(ok) == len(rows) and len(ok) > 1 and isinstance(ok[0].get(key), (int, float)):
+        warm = [r[key] for r in ok[1:]]
+        summary["cold_vs_warm"] = {
+            "key": key,
+            "cold_ms": ok[0][key],
+            "warm_median_ms": statistics.median(warm),
+            "delta_ms": round(ok[0][key] - statistics.median(warm)),
+            "warm_samples": len(warm),
+        }
     print("SUMMARY " + json.dumps(summary, sort_keys=True))
     return 0 if all("error" not in r for r in rows) else 1
 

@@ -74,6 +74,12 @@ jobs:
           docker pull "$IMAGE"
           grep -qxF "$IMAGE" sandbox/images.allowlist || echo "$IMAGE" >> sandbox/images.allowlist
           echo "allowlist for this job:"; cat sandbox/images.allowlist
+      - name: cold vs warm start, same image, same task (the pool question, measured)
+        # The pull above is the only reason this step is here: the FIRST create+start of an image on a fresh
+        # runner is the cold one, and every start after it is what a warm pool would serve. Same image, same
+        # argv, ten starts in a row, so the difference between sample 0 and the rest is warmth and nothing else.
+        run: |
+          python3 scripts/measure_container_start.py "$IMAGE" --samples 10 --argv "rg --version"
       - name: cache the core's cargo registry and target dir
         uses: Swatinem/rust-cache@v2
         with:
