@@ -49,8 +49,10 @@ def runner_sample(image: str, argv: list, root: str) -> dict:
     env = dict(os.environ)
     env["NEXUS_SANDBOX_STAGING"] = os.path.join(root, "staging")
     env["NEXUS_RUNNER_TIMINGS"] = "1"
-    cmd = [sys.executable, "sandbox/runner.py", image, code_dir] + argv + [
-        "--execute", "--require-approval", "image", "--org", org, "--timeout-s", "10"]
+    # Flags first, then `--`, then the entrypoint argv: the runner's argv is `nargs="+"`, so anything after it
+    # would be swallowed as part of the command (that is how the first attempt died with argparse usage, rc=2).
+    cmd = [sys.executable, "sandbox/runner.py", image, code_dir,
+           "--execute", "--require-approval", "image", "--org", org, "--timeout-s", "10", "--"] + argv
     out = subprocess.run(cmd, capture_output=True, text=True, env=env)
     line = next((l for l in out.stderr.splitlines() if l.startswith("RUNNER_TIMINGS ")), None)
     if line is None:
