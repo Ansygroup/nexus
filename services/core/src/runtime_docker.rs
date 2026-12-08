@@ -141,7 +141,57 @@ impl DockerRuntime {
         }
         let workspace_quota_mb = std::env::var("NEXUS_WORKSPACE_QUOTA_MB").ok().and_then(|v| v.parse::<u64>().ok()).filter(|n| (1..=10240).contains(n)).unwrap_or(256);
         let org_max = std::env::var("NEXUS_SANDBOX_ORG_MAX").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| (1..=16).contains(n)).unwrap_or(2);
+        // Warm only when the sandbox is actually in use, and only with digests the allowlist already approved.
+        // NEXUS_WARM_IMAGES=0 turns it off; the boot never waits for it.
+        if std::env::var("NEXUS_SANDBOX_ENABLE").ok().as_deref() == Some("1")
+            && std::env::var("NEXUS_WARM_IMAGES").ok().as_deref() != Some("0") {
+            DockerRuntime::warm_images(sandbox_dir.join("images.allowlist"));
+        }
         Ok(DockerRuntime { runner, staging, workspaces, workspace_quota_mb, jobs: Arc::new(Mutex::new(HashMap::new())), org_running: Arc::new(Mutex::new(HashMap::new())), org_max })
+    }
+
+    /// Pay the daemon's first-materialisation cost at boot instead of on a user's first request.
+    ///
+    /// 2026-12-08: on a fresh daemon the first `docker create` of an image cost 1,822 ms of a 2,556 ms cold path,
+    /// and the next create of the same image cost 35-200 ms. So the expensive thing is the daemon meeting the
+    /// image, not the bytes (a re-pull on a daemon that had already unpacked it was 1,090 ms and its next create
+    /// 201 ms). One throwaway create per allowlisted image at boot moves that cost off the request path.
+    ///
+    /// Async (its own thread), idempotent (each digest once), and never fatal: every outcome is one stderr line
+    /// and the boot carries on. The throwaway container is removed on every path, including a failed create.
+    fn warm_images(allowlist: PathBuf) {
+        std::thread::spawn(move || {
+            let text = match std::fs::read_to_string(&allowlist) {
+                Ok(t) => t,
+                Err(e) => { eprintln!("WARMUP skip list={}: {}", allowlist.display(), e); return; }
+            };
+            let mut seen: Vec<String> = Vec::new();
+            for line in text.lines() {
+                let image = line.trim();
+                if image.is_empty() || image.starts_with('#') || !image.contains("sha256:") { continue; }
+                if seen.iter().any(|s| s == image) { continue; }   // idempotent: the same digest once
+                seen.push(image.to_string());
+                let tag: String = image.rsplit("sha256:").next().unwrap_or("image").chars().take(12).collect();
+                let name = format!("nexus-warmup-{}", tag);
+                // A leftover from an earlier boot must not make this a permanent no-op.
+                let _ = std::process::Command::new("docker").args(["rm", "-f", &name]).output();
+                let t0 = Instant::now();
+                let created = std::process::Command::new("docker")
+                    .args(["create", "--name", &name, "--network", "none", "--read-only", "--user", "65534:65534",
+                           "--cap-drop", "ALL", "--security-opt", "no-new-privileges"])
+                    .arg(image)
+                    .output();
+                let ms = t0.elapsed().as_millis();
+                let ok = matches!(&created, Ok(o) if o.status.success());
+                let _ = std::process::Command::new("docker").args(["rm", "-f", &name]).output(); // every path
+                match created {
+                    Ok(o) if ok => eprintln!("WARMUP image={} create_ms={} ok=true", image, ms),
+                    Ok(o) => eprintln!("WARMUP image={} create_ms={} ok=false stderr={}", image, ms,
+                                       String::from_utf8_lossy(&o.stderr).chars().take(200).collect::<String>()),
+                    Err(e) => eprintln!("WARMUP image={} ok=false error={}", image, e),
+                }
+            }
+        });
     }
 
     pub fn runner_display(&self) -> String {

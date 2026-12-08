@@ -69,3 +69,69 @@ create/start/wait), ~40-50 ms in interpreter startup plus `docker rm -f`, and si
 
 What this does not say: n=1 for the cold sample, and the cold case is "first start on a fresh runner", not a
 dropped kernel cache.
+
+## The pool decision (2026-12-08, run `48005963912`, n=3 per state, one runner)
+
+Same image, same task (`rg --version`), one runner, three containers per state:
+
+| state | total (median) | first byte | range |
+| --- | --- | --- | --- |
+| created, request starts it | 101 | 74 | 94-103 |
+| already started, request execs into it | 43 | 41 | 40-43 |
+| started, request after 5 min quiet | 45 | 42 | 41-45 |
+| started, request after 30 min quiet | 42 | 41 | 40-46 |
+
+**Decision: no minimum-size pool.** A started container saves 58 ms over a created one (101 -> 43 ms), and a
+started container does not go cold in half an hour of quiet (43 -> 45 -> 42, inside the noise). Fifty-eight
+milliseconds does not pay for a pool that has to be kept running every day, and the maintenance and failure
+modes of a pool are paid daily while the saving is paid once per request.
+
+What the numbers do say is where the money is: the cold state costs 1,829 ms in this run and 3,241 ms in the
+earlier one, against 133 / 226 ms warm. The expensive thing is being cold, not being created rather than started.
+
+What this does not cover: one runner, a simple task, `sleep` containers rather than a real capability, and
+quiet periods only up to 30 minutes.
+
+## What the cold start pays for (2026-12-08, run `48014431107`, fresh runner, n=1 for the cold path)
+
+The cold number was never pull time: the probe runs after the image is pulled. Timing the pull itself, on the
+same fresh runner, gives the whole path:
+
+| part | ms | share of 2,556 |
+| --- | --- | --- |
+| `docker pull` (48.8 MiB image) | 626 | 24% |
+| first `docker create` after that pull | 1,822 | 71% |
+| `docker start` to first byte | 82 | 3% |
+| the command itself (`rg --version`) | 26 | 1% |
+| **total before a user sees output** | **2,556** | |
+
+So it is not the pull and it is not the start: it is the daemon materialising the image into a container for the
+first time. The same image, created again on the same daemon, costs 35-200 ms (n=9 warm series, median 148).
+Removing the image and pulling it again on a daemon that had already unpacked those layers costs 1,090 ms to
+pull and 201 ms for the next create - the expensive part is the first materialisation per daemon, not the bytes.
+
+That makes the cheap fix a one-time warm-up per boot, not a smaller image: a smaller image only shrinks the 24%
+that the pull owns.
+
+What this does not cover: one runner, one sample for the cold path, and a fast network. On a slower link the pull
+share grows and the create share shrinks.
+
+## What the boot warm-up does, and what it does not (2026-12-08, run `48015050199`, n=5)
+
+The core does one throwaway `docker create` per allowlisted digest at boot, never starts it, and removes it on
+every path. It ran once: `WARMUP create_ms=114 ok=true`. Five full goal-to-result runs after it:
+
+| | median | range |
+| --- | --- | --- |
+| dispatch_ms | 549 | 548-552 |
+| container_ms | 365 | 359-374 |
+| core_gateway_ms | 187 | 177-189 |
+
+against a 2,556 ms cold path (pull + first create + start). None of the five, including the first, paid the cold
+first-create.
+
+**What it guarantees:** the daemon has met the image before a user's request arrives, so no request carries the
+first-materialisation cost. **What it does not do:** it does not save 1,822 ms per request. In this run the
+warm-up itself cost 114 ms, because by boot time the daemon had already finished unpacking - part of the cold
+cost was being absorbed by the seconds between the pull and the first request. The warm-up turns that from luck
+into a guarantee, and the guarantee is the point.
