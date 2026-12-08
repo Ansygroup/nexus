@@ -115,3 +115,23 @@ that the pull owns.
 
 What this does not cover: one runner, one sample for the cold path, and a fast network. On a slower link the pull
 share grows and the create share shrinks.
+
+## What the boot warm-up does, and what it does not (2026-12-08, run `48015050199`, n=5)
+
+The core does one throwaway `docker create` per allowlisted digest at boot, never starts it, and removes it on
+every path. It ran once: `WARMUP create_ms=114 ok=true`. Five full goal-to-result runs after it:
+
+| | median | range |
+| --- | --- | --- |
+| dispatch_ms | 549 | 548-552 |
+| container_ms | 365 | 359-374 |
+| core_gateway_ms | 187 | 177-189 |
+
+against a 2,556 ms cold path (pull + first create + start). None of the five, including the first, paid the cold
+first-create.
+
+**What it guarantees:** the daemon has met the image before a user's request arrives, so no request carries the
+first-materialisation cost. **What it does not do:** it does not save 1,822 ms per request. In this run the
+warm-up itself cost 114 ms, because by boot time the daemon had already finished unpacking - part of the cold
+cost was being absorbed by the seconds between the pull and the first request. The warm-up turns that from luck
+into a guarantee, and the guarantee is the point.
