@@ -1,0 +1,69 @@
+name: container-boot-evidence
+
+# How much of a container run's time is the container, and how much is the interpreter inside it?
+#
+# Issue #235: 99.5% of a goal's end-to-end time is not the work. Run 48055818779 (n=8) put the container at
+# 421.5 of 557.5 ms of the dispatch, and 312 ms of that was "docker start until the program's first byte". That
+# one number cannot say whether the 312 is docker, the interpreter, or the program, and the fix differs for each.
+#
+# So: the same image, the same policy flags, the same runner, four commands that differ in exactly one way.
+#   sh -c echo          docker create/start plus a process that does nothing: the floor
+#   python3 -c print(1) the same, plus CPython boot
+#   node -e ...         the same, plus Node boot (its own image, with its own floor)
+# The difference inside an image is the interpreter's boot, measured rather than derived.
+#
+# Measurement only: no capability, no core, no database. Nothing here is a product number until it is repeated.
+on:
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: 'samples per command (sample 0 of each is the cold one)'
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: resolve the digest-pinned images
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          docker pull -q node:20-slim
+          PY=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
+          NODE=$(docker inspect --format '{{index .RepoDigests 0}}' node:20-slim)
+          echo "PY_IMG=$PY" >> "$GITHUB_ENV"
+          echo "NODE_IMG=$NODE" >> "$GITHUB_ENV"
+          echo "python image: $PY"
+          echo "node image:   $NODE"
+      - name: the floor, the interpreter, and the difference between them
+        run: |
+          set -euo pipefail
+          N="${{ inputs.samples || '5' }}"
+          probe() { # $1 = label, $2 = image, $3 = argv
+            echo "== $1 ($2, argv: $3, n=$N)"
+            python3 scripts/measure_container_start.py "$2" --samples "$N" --argv "$3" | tee -a /tmp/boot.out
+          }
+          : > /tmp/boot.out
+          probe "python image, no interpreter" "$PY_IMG"   "sh -c echo"
+          probe "python image, CPython boot"  "$PY_IMG"   "python3 -c print(1)"
+          probe "node image, no interpreter"  "$NODE_IMG" "sh -c echo"
+          probe "node image, Node boot"       "$NODE_IMG" "node -e console.log(1)"
+          echo "=== summary lines ==="
+          grep '^SUMMARY' /tmp/boot.out
+      - name: keep the samples
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: container-boot-${{ github.run_id }}
+          path: /tmp/boot.out
+          if-no-files-found: warn
