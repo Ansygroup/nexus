@@ -91,3 +91,27 @@ earlier one, against 133 / 226 ms warm. The expensive thing is being cold, not b
 
 What this does not cover: one runner, a simple task, `sleep` containers rather than a real capability, and
 quiet periods only up to 30 minutes.
+
+## What the cold start pays for (2026-12-08, run `48014431107`, fresh runner, n=1 for the cold path)
+
+The cold number was never pull time: the probe runs after the image is pulled. Timing the pull itself, on the
+same fresh runner, gives the whole path:
+
+| part | ms | share of 2,556 |
+| --- | --- | --- |
+| `docker pull` (48.8 MiB image) | 626 | 24% |
+| first `docker create` after that pull | 1,822 | 71% |
+| `docker start` to first byte | 82 | 3% |
+| the command itself (`rg --version`) | 26 | 1% |
+| **total before a user sees output** | **2,556** | |
+
+So it is not the pull and it is not the start: it is the daemon materialising the image into a container for the
+first time. The same image, created again on the same daemon, costs 35-200 ms (n=9 warm series, median 148).
+Removing the image and pulling it again on a daemon that had already unpacked those layers costs 1,090 ms to
+pull and 201 ms for the next create - the expensive part is the first materialisation per daemon, not the bytes.
+
+That makes the cheap fix a one-time warm-up per boot, not a smaller image: a smaller image only shrinks the 24%
+that the pull owns.
+
+What this does not cover: one runner, one sample for the cold path, and a fast network. On a slower link the pull
+share grows and the create share shrinks.
