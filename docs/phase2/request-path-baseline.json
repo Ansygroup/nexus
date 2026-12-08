@@ -1,0 +1,14 @@
+{
+  "what": "The between-jobs distribution the request-path guard's ceilings are derived from. The guard reads the raw samples here at run time and computes p90 x factor itself; there is no ceiling constant in the code, so a moved distribution moves the ceiling.",
+  "measured": "2026-12-08",
+  "evidence": "ten separate goal-to-run-in-job dispatches on commit e13ce7b, three full runs each; one number per job, the median of that job's three samples",
+  "jobs": 10,
+  "statistic": "p90 (nearest rank) x factor",
+  "factor": 1.5,
+  "samples": {
+    "dispatch_ms": [551, 543, 561, 556, 1063, 555, 562, 562, 568, 568],
+    "container_ms": [348, 357, 463, 457, 523, 412, 469, 466, 468, 479],
+    "core_gateway_ms": [199, 186, 185, 99, 539, 141, 104, 96, 90, 89]
+  },
+  "note": "core_gateway is bimodal (83-104 and 140-200), so its median fell in the empty middle and a median-based ceiling failed healthy jobs. The 1063/539 job is the compressed machine: it sits above p90 on purpose, and one automatic re-dispatch handles it."
+}

@@ -235,44 +235,100 @@ if (ADAPTER === 'container') {
     Number.isFinite(containerMs) && containerMs <= dispatchMs && programMs <= containerMs,
     `dispatch=${dispatchMs} container=${containerMs} program=${programMs}`);
 }
-// G2R-16: the request path is guarded, not only reported. A single sample is not a number here: the same job
-// measured 552 ms and then 1050 ms two minutes apart on the same daemon (run 48020624738), so the guard fails on
-// the MEDIAN of at least three samples taken in this job, never on one. The ceilings are the 2026-12-08 medians
-// of five full runs plus 30% and are re-derived in ADR-050. They apply ONLY to a run whose core log shows a
-// completed warm-up (ADR-049); before the warm-up the same path measured 458-515 ms in the container part.
-// NEXUS_GUARD_CEILING_SCALE exists so the guard can be shown failing on purpose rather than trusted.
-const CEILINGS = { dispatch_ms: 842, container_ms: 700, core_gateway_ms: 215 };   // ADR-050: worst rolling median-of-3 in n=10 x 1.5
+// The same machine's speed, measured on the thing that actually varies: a DB read through the same core, not a
+// memory ping. /v1/health was tried first and rejected - it answered in 0-2 ms on every runner, including the one
+// whose request path was 2x slower, so a ratio to it was the absolute number under another name. Twenty round
+// trips, p50 and p95, printed so the artifact carries what the ratio was measured against.
+const BASELINE_N = 20;
+const dbTimes = [];
+for (let i = 0; i < BASELINE_N && job?.job_id; i++) {
+  const b0 = Date.now();
+  const r = await api('GET', `/v1/jobs/${job.job_id}`);
+  if (r.status === 200) dbTimes.push(Date.now() - b0);   // a failed sample is not a time
+}
+dbTimes.sort((a, b) => a - b);
+const pct = (q) => (dbTimes.length ? dbTimes[Math.min(dbTimes.length - 1, Math.floor(q * dbTimes.length))] : NaN);
+const baselineP50 = pct(0.5);
+const baselineP95 = pct(0.95);
+console.log(`BASELINE db_read_p50_ms=${baselineP50} p95_ms=${baselineP95} n=${dbTimes.length} min=${dbTimes[0]} max=${dbTimes[dbTimes.length - 1]}`);
+
+// G2R-16: the request path is guarded on ABSOLUTE ceilings derived from a checked-in distribution, because the
+// two normalisations that were tried - /v1/health and a single-row DB read - both answered in ~1 ms on every
+// runner, including the ones whose request path was 2x slower (2026-12-08). The variance is not in a small
+// operation, so there is nothing cheap to normalise against. What does the work: the MEDIAN OF THREE samples in
+// this job (a transient spike falls out on its own: [551,551,1050] -> 551; a slow machine does not:
+// [1063,1059,1171] -> 1063), ceilings read from docs/phase2/request-path-baseline.json, and one automatic
+// re-dispatch at the workflow level, so a compressed machine costs a re-run instead of a widened ceiling.
+// NEXUS_GUARD_CEILING_SCALE shrinks the ceilings so the guard can be shown failing on purpose.
+const BASELINE_FILE = process.env.NEXUS_BASELINE_FILE
+  || new URL('../../../docs/phase2/request-path-baseline.json', import.meta.url).pathname;
 const GUARD_SAMPLES = process.env.NEXUS_GUARD_SAMPLES || '/tmp/nexus-guard-samples.jsonl';
+const ARTIFACT_FILE = process.env.NEXUS_ARTIFACT_FILE || '/tmp/request-path-artifact.json';
 function coreLogText() {
   for (const p of [process.env.NEXUS_CORE_LOG, '/tmp/nexus-core.log'].filter(Boolean)) {
     try { return fs.readFileSync(p, 'utf8'); } catch { /* try the next path */ }
   }
   return null;
 }
+function baselineDistribution() {
+  try { return JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8')); } catch { return null; }
+}
 if (ADAPTER === 'container') {
   const log = coreLogText();
   const warmed = log !== null && /WARMUP image=\S+ create_ms=\d+ ok=true/.test(log);
   const scale = Number(process.env.NEXUS_GUARD_CEILING_SCALE ?? 1) || 1;
-  const ceilings = Object.fromEntries(Object.entries(CEILINGS).map(([k, v]) => [k, Math.round(v * scale)]));
-  const measured = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs };
+  const dist = baselineDistribution();
+  const sample = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs, db_read_p50_ms: baselineP50, db_read_p95_ms: baselineP95 };
+  const artifact = {
+    generated_at: new Date().toISOString(),
+    run_url: process.env.NEXUS_RUN_URL || null,
+    runner_name: process.env.NEXUS_RUNNER_NAME || null,
+    adapter: ADAPTER,
+    warmed,
+    baseline_distribution: dist,
+    ceiling_scale: scale,
+    db_read: { p50_ms: baselineP50, p95_ms: baselineP95, n: dbTimes.length },
+    samples: null, median_of: null, ceilings: null, verdict: null, reason: null,
+  };
+  // Kept in the log on purpose: normalisation was tried and withdrawn, and a reader must not think it is active.
+  console.log('GUARD ratio_not_guarded reason=normalisation_withdrawn normalised_by=null');
   if (!warmed) {
-    console.log('GUARD not_measured reason=' + (log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line') + ' ceilings=' + JSON.stringify(ceilings));
+    artifact.verdict = 'not_measured';
+    artifact.reason = log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line';
+    console.log(`GUARD not_measured reason=${artifact.reason}`);
+  } else if (dist === null) {
+    artifact.verdict = 'not_measured';
+    artifact.reason = `no baseline distribution at ${BASELINE_FILE}`;
+    console.log(`GUARD not_measured reason=${artifact.reason}`);
   } else {
-    try { fs.appendFileSync(GUARD_SAMPLES, JSON.stringify(measured) + '\n'); } catch (e) { console.log('GUARD sample_not_recorded ' + e.message); }
+    try { fs.appendFileSync(GUARD_SAMPLES, JSON.stringify(sample) + '\n'); } catch (e) { console.log('GUARD sample_not_recorded ' + e.message); }
     let rows = [];
     try { rows = fs.readFileSync(GUARD_SAMPLES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { rows = []; }
     const last = rows.slice(-3);
+    // p90 by nearest rank over the raw between-jobs samples in the file, times the file's factor: no ceiling is a
+    // constant here, and a moved distribution moves the ceiling without anyone editing the code.
+    const p90 = (arr) => { const v = [...arr].map(Number).sort((a, b) => a - b); return v[Math.max(0, Math.ceil(0.9 * v.length) - 1)]; };
+    const ceilings = Object.fromEntries(Object.entries(dist.samples).map(([k, arr]) => [k, Math.round(p90(arr) * dist.factor * scale)]));
+    artifact.samples = last;
+    artifact.median_of = last.length;
+    artifact.ceilings = ceilings;
     if (last.length < 3) {
-      console.log(`GUARD not_measured reason=need 3 samples in this job have=${last.length} ceilings=${JSON.stringify(ceilings)}`);
+      artifact.verdict = 'not_measured';
+      artifact.reason = `need 3 samples in this job, have ${last.length}`;
+      console.log(`GUARD not_measured reason=${artifact.reason} ceilings=${JSON.stringify(ceilings)}`);
     } else {
       const median = (k) => { const v = last.map((r) => Number(r[k])).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
       const med = { dispatch_ms: median('dispatch_ms'), container_ms: median('container_ms'), core_gateway_ms: median('core_gateway_ms') };
       const over = Object.entries(ceilings).filter(([k, ceiling]) => !Number.isFinite(med[k]) || med[k] > ceiling);
-      check('G2R-16', `the warm request path's median of ${last.length} stays inside its ceilings (scale=${scale})`,
+      artifact.median = med;
+      artifact.verdict = over.length === 0 ? 'pass' : 'fail';
+      artifact.reason = over.length === 0 ? null : JSON.stringify(over.map(([k, c]) => ({ [k]: med[k], ceiling: c })));
+      check('G2R-16', `the request path's median of ${last.length} stays inside the ceilings from ${BASELINE_FILE} (scale=${scale})`,
         over.length === 0,
-        `median_of_${last.length}=${JSON.stringify(med)} samples=${JSON.stringify(last)} ceilings=${JSON.stringify(ceilings)} over=${JSON.stringify(over.map(([k, c]) => ({ [k]: med[k], ceiling: c })))}`);
+        `median_of_${last.length}=${JSON.stringify(med)} samples=${JSON.stringify(last)} ceilings=${JSON.stringify(ceilings)} over=${artifact.reason}`);
     }
   }
+  try { fs.writeFileSync(ARTIFACT_FILE, JSON.stringify(artifact, null, 2) + '\n'); console.log(`GUARD_ARTIFACT ${ARTIFACT_FILE} verdict=${artifact.verdict}`); } catch (e) { console.log('GUARD artifact_not_written ' + e.message); }
 }
 console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} program_ms=${programMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - programMs} polls=${polls} poll_ms=${pollMs}`);
 

@@ -32,9 +32,13 @@ on:
       scale:
         description: shrink the G2R-16 ceilings by this factor (0.1 proves the guard can fail)
         default: "1"
+      retry:
+        description: set to 1 by the automatic re-dispatch; a failure at retry=1 is a real failure
+        default: "0"
 permissions:
   contents: read
   packages: read
+  actions: write   # one automatic re-dispatch when the guard fails, so a compressed machine costs a re-run
 jobs:
   in-job:
     runs-on: ubuntu-latest
@@ -155,6 +159,9 @@ jobs:
           NEXUS_NEGATIVE_PATTERN: zzz_absent_9f3c1
           NEXUS_GUARD_CEILING_SCALE: ${{ inputs.scale || '1' }}
           NEXUS_CORE_LOG: /tmp/nexus-core.log
+          NEXUS_RUNNER_NAME: ${{ runner.name }}
+          NEXUS_ARTIFACT_FILE: /tmp/request-path-artifact.json
+          NEXUS_BASELINE_FILE: ${{ github.workspace }}/docs/phase2/request-path-baseline.json
         working-directory: services/core
         run: |
           set -o pipefail
@@ -195,6 +202,22 @@ jobs:
         # Runs last on purpose: it removes the image, so nothing after it can assume the image is present.
         run: |
           python3 scripts/measure_cold_start.py --image "$IMAGE" --compare python:3.12-slim --argv "rg --version"
+      - name: the guard's artifact (machine, every sample, the median, the ceilings, the verdict)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: request-path-${{ github.run_id }}-retry${{ inputs.retry || '0' }}
+          path: /tmp/request-path-artifact.json
+          if-no-files-found: warn
+      - name: one automatic re-dispatch when the guard failed (a compressed machine is not a regression)
+        if: failure() && inputs.retry != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One re-run on a fresh machine, not a widened ceiling. A failure at retry=1 is a real failure and stays red.
+          echo "guard failed at retry=${{ inputs.retry || '0' }}; re-dispatching once with retry=1"
+          gh workflow run goal-to-run-in-job.yml --ref "${{ github.ref_name }}" \
+            -f repeat="${{ inputs.repeat || '3' }}" -f scale="${{ inputs.scale || '1' }}" -f retry=1
       - name: job step durations (what the four numbers are measured against)
         if: always()
         run: |
