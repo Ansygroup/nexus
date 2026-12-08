@@ -86,3 +86,21 @@ machines. An absolute ceiling on a shared runner cannot separate "the code got s
 slower". The fix is to normalise per job - measure a same-job baseline (the warm raw create+start this workflow
 already measures, or a fixed probe) and guard the ratio - which is a decision for the owner, not a code change to
 make quietly. Recorded here with the numbers so the decision is made against them.
+
+## What the guard guards now (owner decision 2026-12-08)
+
+> التفاوت بين المكن 3.8× على مسار مش بيلمس كونتينر، و1.1× على مسار الكونتينر.
+
+That one sentence decides the design. The container part keeps an **absolute** ceiling of 700 ms (between-jobs
+median 464 x 1.5, which also clears the slow job's 523). The dispatch and core+gateway parts are guarded as a
+**ratio to the same job's own baseline**: twenty `/v1/health` round trips before any work, median, printed as
+`BASELINE health_ms=` and carried in the artifact. A slow runner is slow in the baseline too, so the ratio moves
+only when the code does.
+
+A job whose baseline is above `DEGRADED_BASELINE_MS` is a compressed runner: it prints
+`GUARD not_measured reason=runner_compressed baseline_ms=... threshold=...` and is neither red nor silently
+dropped. The ratio ceilings are derived from a between-jobs distribution of the ratios, not guessed, and until
+that distribution exists the guard says `ratio_not_guarded` in words rather than pretending to check.
+
+The wide absolute ceilings (1595 / 785 / 809) are withdrawn: they caught only gross breakage, and a guard that
+cannot see a 1.7x regression is not a guard.

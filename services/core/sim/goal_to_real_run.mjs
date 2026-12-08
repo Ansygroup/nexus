@@ -106,6 +106,21 @@ for (let i = 0; i < 80 && !up; i++) {
 if (!up) { console.error('job surface did not start\n' + serverLog.slice(0, 800)); process.exit(1); }
 check('G2R-6', 'the job surface is up against the live core', true);
 
+// The same job's own speed, measured before any work: a slow runner is slow here too, so the RATIO between the
+// request path and this baseline says whether the code got slower, and an absolute ceiling would just be measuring
+// the machine. Twenty samples, median, so one hiccup does not move it. Printed so a reader sees what the ratio was
+// measured against, and so the artifact carries it.
+const BASELINE_N = 20;
+const baseTimes = [];
+for (let i = 0; i < BASELINE_N; i++) {
+  const b0 = Date.now();
+  try { await fetch(`${JOBS}/v1/health`); } catch { /* a failed sample is not a time */ }
+  baseTimes.push(Date.now() - b0);
+}
+baseTimes.sort((a, b) => a - b);
+const baselineMs = baseTimes[Math.floor(baseTimes.length / 2)] || 1;
+console.log(`BASELINE health_ms=${baselineMs} n=${baseTimes.length} min=${baseTimes[0]} max=${baseTimes[baseTimes.length - 1]}`);
+
 const api = async (method, path, body) => {
   const r = await fetch(`${JOBS}${path}`, {
     method,
@@ -235,13 +250,16 @@ if (ADAPTER === 'container') {
     Number.isFinite(containerMs) && containerMs <= dispatchMs && programMs <= containerMs,
     `dispatch=${dispatchMs} container=${containerMs} program=${programMs}`);
 }
-// G2R-16: the request path is guarded, not only reported. A single sample is not a number here: the same job
-// measured 552 ms and then 1050 ms two minutes apart on the same daemon (run 48020624738), so the guard fails on
-// the MEDIAN of at least three samples taken in this job, never on one. The ceilings are the 2026-12-08 medians
-// of five full runs plus 30% and are re-derived in ADR-050. They apply ONLY to a run whose core log shows a
-// completed warm-up (ADR-049); before the warm-up the same path measured 458-515 ms in the container part.
-// NEXUS_GUARD_CEILING_SCALE exists so the guard can be shown failing on purpose rather than trusted.
-const CEILINGS = { dispatch_ms: 1595, container_ms: 785, core_gateway_ms: 809 };  // ADR-050: worst between-jobs median-of-3 in n=10 jobs x 1.5
+// G2R-16: the request path is guarded on two different things, because they vary differently between machines.
+// The container part is stable across runners (348-523 ms between ten jobs, 1.1x of its worst within-job figure)
+// so it keeps an ABSOLUTE ceiling. The dispatch and core+gateway parts move 3.8x between machines on a path that
+// never touches a container, so they are guarded as a RATIO to this job's own baseline. A single sample is not a
+// number either: the guard uses the median of at least three samples taken in this job, and fewer than three
+// prints not_measured, which is not a pass. NEXUS_GUARD_CEILING_SCALE shrinks the ceilings so the guard can be
+// shown failing on purpose.
+const CONTAINER_CEILING_MS = 700;   // ADR-050: between-jobs container median 464 x 1.5, and it also clears the slow job's 523
+const RATIO_CEILINGS = null;        // ADR-050: derived from the between-jobs ratio distribution, not guessed
+const DEGRADED_BASELINE_MS = null;  // ADR-050: a job above this baseline is a compressed runner, not a regression
 const GUARD_SAMPLES = process.env.NEXUS_GUARD_SAMPLES || '/tmp/nexus-guard-samples.jsonl';
 function coreLogText() {
   for (const p of [process.env.NEXUS_CORE_LOG, '/tmp/nexus-core.log'].filter(Boolean)) {
@@ -253,24 +271,40 @@ if (ADAPTER === 'container') {
   const log = coreLogText();
   const warmed = log !== null && /WARMUP image=\S+ create_ms=\d+ ok=true/.test(log);
   const scale = Number(process.env.NEXUS_GUARD_CEILING_SCALE ?? 1) || 1;
-  const ceilings = Object.fromEntries(Object.entries(CEILINGS).map(([k, v]) => [k, Math.round(v * scale)]));
-  const measured = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs };
+  const sample = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs, baseline_ms: baselineMs };
+  const ratio = { dispatch_over_baseline: dispatchMs / baselineMs, core_gateway_over_baseline: coreGatewayMs / baselineMs };
+  console.log('RATIOS ' + JSON.stringify({ baseline_ms: baselineMs, ...ratio }));
   if (!warmed) {
-    console.log('GUARD not_measured reason=' + (log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line') + ' ceilings=' + JSON.stringify(ceilings));
+    console.log('GUARD not_measured reason=' + (log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line'));
+  } else if (DEGRADED_BASELINE_MS !== null && baselineMs > DEGRADED_BASELINE_MS * scale) {
+    console.log(`GUARD not_measured reason=runner_compressed baseline_ms=${baselineMs} threshold=${DEGRADED_BASELINE_MS}`);
   } else {
-    try { fs.appendFileSync(GUARD_SAMPLES, JSON.stringify(measured) + '\n'); } catch (e) { console.log('GUARD sample_not_recorded ' + e.message); }
+    try { fs.appendFileSync(GUARD_SAMPLES, JSON.stringify(sample) + '\n'); } catch (e) { console.log('GUARD sample_not_recorded ' + e.message); }
     let rows = [];
     try { rows = fs.readFileSync(GUARD_SAMPLES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { rows = []; }
     const last = rows.slice(-3);
     if (last.length < 3) {
-      console.log(`GUARD not_measured reason=need 3 samples in this job have=${last.length} ceilings=${JSON.stringify(ceilings)}`);
+      console.log(`GUARD not_measured reason=need 3 samples in this job have=${last.length}`);
     } else {
       const median = (k) => { const v = last.map((r) => Number(r[k])).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
-      const med = { dispatch_ms: median('dispatch_ms'), container_ms: median('container_ms'), core_gateway_ms: median('core_gateway_ms') };
-      const over = Object.entries(ceilings).filter(([k, ceiling]) => !Number.isFinite(med[k]) || med[k] > ceiling);
-      check('G2R-16', `the warm request path's median of ${last.length} stays inside its ceilings (scale=${scale})`,
-        over.length === 0,
-        `median_of_${last.length}=${JSON.stringify(med)} samples=${JSON.stringify(last)} ceilings=${JSON.stringify(ceilings)} over=${JSON.stringify(over.map(([k, c]) => ({ [k]: med[k], ceiling: c })))}`);
+      const med = { dispatch_ms: median('dispatch_ms'), container_ms: median('container_ms'), core_gateway_ms: median('core_gateway_ms'), baseline_ms: median('baseline_ms') };
+      const medRatio = { dispatch_over_baseline: med.dispatch_ms / med.baseline_ms, core_gateway_over_baseline: med.core_gateway_ms / med.baseline_ms };
+      const containerCeiling = Math.round(CONTAINER_CEILING_MS * scale);
+      const over = [];
+      if (!Number.isFinite(med.container_ms) || med.container_ms > containerCeiling) over.push({ container_ms: med.container_ms, ceiling: containerCeiling });
+      if (RATIO_CEILINGS === null) {
+        console.log(`GUARD ratio_not_guarded reason=ratio_ceilings_not_derived median_of_3=${JSON.stringify(med)} ratios=${JSON.stringify(medRatio)} container_ceiling=${containerCeiling}`);
+        check('G2R-16', 'the container part stays under its absolute ceiling (the ratio ceilings are not derived yet)',
+          over.length === 0, `median_of_3=${JSON.stringify(med)} over=${JSON.stringify(over)}`);
+      } else {
+        for (const k of Object.keys(RATIO_CEILINGS)) {
+          const ceiling = RATIO_CEILINGS[k] * scale;
+          if (!Number.isFinite(medRatio[k]) || medRatio[k] > ceiling) over.push({ [k]: Number(medRatio[k].toFixed(3)), ceiling: Number(ceiling.toFixed(3)) });
+        }
+        check('G2R-16', `the warm request path stays inside its ceilings (median of ${last.length}, scale=${scale})`,
+          over.length === 0,
+          `median_of_${last.length}=${JSON.stringify(med)} ratios=${JSON.stringify(medRatio)} ceilings=${JSON.stringify({ container_ms: containerCeiling, ...RATIO_CEILINGS })} over=${JSON.stringify(over)}`);
+      }
     }
   }
 }
