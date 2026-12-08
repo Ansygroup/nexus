@@ -96,6 +96,25 @@ try {
   };
   const chipOf = (html) => (html.match(/class="chip (real|unproven|failed)"/) || [])[1] || 'none';
 
+  // The image is what CI boots, and it copies files by name. A module the server imports but the image does
+  // not carry makes the container die on start, and the only place that shows up is a red deploy job twenty
+  // minutes later. This check is the cheap version: every file server.mjs imports or reads has to be in the
+  // Dockerfile's COPY line. It caught the trust page's own module missing from the image.
+  {
+    const fs = await import('node:fs');
+    const here = new URL('.', import.meta.url).pathname;
+    const server = fs.readFileSync(here + 'server.mjs', 'utf8');
+    const dockerfile = fs.readFileSync(here + 'Dockerfile', 'utf8');
+    const copied = new Set(dockerfile.split('\n').filter((l) => l.startsWith('COPY ')).flatMap((l) => l.trim().split(/\s+/).slice(1, -1)));
+    const needed = new Set([
+      ...[...server.matchAll(/from '\.\/([^']+)'/g)].map((m) => m[1]),
+      ...[...server.matchAll(/path\.join\(DIR, '([^']+)'\)/g)].map((m) => m[1]),
+    ]);
+    const missing = [...needed].filter((f) => !copied.has(f));
+    check('T-12', 'every file server.mjs imports or reads is in the dashboard image', missing.length === 0,
+      `missing from COPY: ${missing.join(', ')} (copied: ${[...copied].join(', ')})`);
+  }
+
   const real = await page(JOBS.real.job_id);
   check('T-1', 'a stored real run renders 200 with the "حقيقي" chip', real.status === 200 && chipOf(real.html) === 'real' && real.html.includes('حقيقي'), `status=${real.status} chip=${chipOf(real.html)}`);
 

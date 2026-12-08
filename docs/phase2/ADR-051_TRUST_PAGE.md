@@ -74,3 +74,32 @@ A guard that answered `real` for everything fails this test, which is the only r
 The page reports what the record says. It cannot prove the record is honest: a record written by a compromised
 gateway would render as `real`. What it does prove is that no result reaches a reader without the fields that make
 it evidence, and that a mock run cannot pass for one.
+
+## The image is part of the page, and CI said so first
+
+The first CI run on this branch (run `48032634392`, commit `6b2f0d9`) came back red in `docker-deploy` and
+`quickstart`, six jobs green. The literal line from `docker-deploy`:
+
+```
+FAIL: the dashboard started without a token
+```
+
+That check runs the dashboard container with an empty `NEXUS_DASHBOARD_TOKEN` and expects it to print
+`NEXUS_DASHBOARD_TOKEN is required`. It did not, because the container died before reaching that line:
+`services/dashboard/Dockerfile` copied files by name (`COPY server.mjs index.html jobs.html ./`) and the new
+`trust.mjs` was not in the list, so the import at the top of `server.mjs` failed first. `quickstart` failed at
+the second `scripts/up.sh` for the same reason: `docker compose up --wait` has a container that exits.
+
+The same line was already missing `projects.html`, which `server.mjs` reads for `/projects`: that view would have
+thrown inside the request handler in the container. Both files are in the COPY line now.
+
+The cheap guard: the trust test asserts that every file `server.mjs` imports or reads appears in the Dockerfile's
+COPY line. Negative control, run in full with the old line restored:
+
+```
+FAIL [T-12] every file server.mjs imports or reads is in the dashboard image  -> missing from COPY: trust.mjs, projects.html
+RESULT 13/14 passed, 1 failed
+```
+
+A module missing from an image is invisible to every test that runs on the host, which is why this check lives
+next to the page's own tests and not in a deploy job.
