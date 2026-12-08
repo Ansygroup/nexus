@@ -20,13 +20,16 @@ on:
       profile:
         description: the container profile this run enables and expects the router to choose
         default: container-eu
+      pool:
+        description: also measure the four warm-pool states (adds ~35 minutes of deliberate idling)
+        default: "0"
 permissions:
   contents: read
   packages: read
 jobs:
   in-job:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:16
@@ -80,6 +83,12 @@ jobs:
         # argv, ten starts in a row, so the difference between sample 0 and the rest is warmth and nothing else.
         run: |
           python3 scripts/measure_container_start.py "$IMAGE" --samples 10 --argv "rg --version"
+      - name: the four warm-pool states (create, started, started after 5 and after 30 minutes of quiet)
+        if: always() && inputs.pool == '1'
+        # Deliberately slow: it idles 35 minutes to answer the only question that decides the design - does a
+        # quiet pool stay warm. Off by default so no pull request ever pays for it.
+        run: |
+          python3 scripts/measure_warm_pool.py "$IMAGE" --samples 3 --idle 300,1800 --argv "rg --version"
       - name: cache the core's cargo registry and target dir
         uses: Swatinem/rust-cache@v2
         with:
