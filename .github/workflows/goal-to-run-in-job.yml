@@ -136,6 +136,10 @@ jobs:
           exit "${PIPESTATUS[0]}"
       - name: where the container start goes (prep vs start -> first byte)
         if: always()
+        env:
+          # The runner refuses real runs unless this is set; the job already runs the real container path, and
+          # every gate below it (allowlist, digest pin, negative-test log) still applies.
+          NEXUS_SANDBOX_ENABLE: "1"
         run: |
           # Three samples against the same pinned image. The prepare step above already pulled it, so these are
           # warm-cache numbers: prep is what a container costs when the layers are local, which is the case this
