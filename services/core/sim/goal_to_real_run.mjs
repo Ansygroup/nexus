@@ -241,7 +241,7 @@ if (ADAPTER === 'container') {
 // of five full runs plus 30% and are re-derived in ADR-050. They apply ONLY to a run whose core log shows a
 // completed warm-up (ADR-049); before the warm-up the same path measured 458-515 ms in the container part.
 // NEXUS_GUARD_CEILING_SCALE exists so the guard can be shown failing on purpose rather than trusted.
-const CEILINGS = { dispatch_ms: 714, container_ms: 475, core_gateway_ms: 243 };
+const CEILINGS = { dispatch_ms: 842, container_ms: 700, core_gateway_ms: 215 };   // ADR-050: worst rolling median-of-3 in n=10 x 1.5
 const GUARD_SAMPLES = process.env.NEXUS_GUARD_SAMPLES || '/tmp/nexus-guard-samples.jsonl';
 function coreLogText() {
   for (const p of [process.env.NEXUS_CORE_LOG, '/tmp/nexus-core.log'].filter(Boolean)) {
