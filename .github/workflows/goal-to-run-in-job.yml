@@ -133,7 +133,7 @@ jobs:
           NEXUS_GITHUB_MODE=live NEXUS_EVIDENCE_IMPORT_KEYS="$(cat /tmp/runner_pub.json)" NEXUS_SERVER_LOG=/tmp/nexus-core.log \
             NEXUS_DOCKER_DISPATCH=1 NEXUS_SANDBOX_ENABLE=1 NEXUS_RUNNER_TIMINGS=1 NEXUS_ENABLE_RUNTIME_PROFILES=${{ inputs.profile || 'container-eu' }} \
             NEXUS_ALLOW_ROOT_TOKEN=1 \
-            ./target/debug/nexus-core & echo $! > /tmp/nexus-core.pid
+            ./target/debug/nexus-core >> /tmp/nexus-core.log 2>&1 & echo $! > /tmp/nexus-core.pid
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:18080/v1/health > /dev/null && break; sleep 1; done
           if ! curl -sf http://127.0.0.1:18080/v1/health > /dev/null; then
             echo "the core did not start; refusing to run the suite against nothing"
@@ -181,8 +181,10 @@ jobs:
           python3 scripts/measure_container_memory.py "$IMAGE" --sizes 1,10,50
           # The boot's own warm-up line: whether it ran, what it cost, and whether the boot waited for it.
           grep -a WARMUP /tmp/nexus-core.log || echo "WARMUP no line in the core log"
-          # Condition 2 of the warm-up: the throwaway container must not survive the boot.
-          echo "WARMUP_LEFTOVERS $(docker ps -a --filter name=nexus-warmup --format '{{.Names}}' | tr '\n' ' ' | sed 's/^$/none/')"
+          # Condition 2 of the warm-up: the throwaway container must not survive the boot. An empty list and a
+          # broken filter both print nothing, so print the count as well - "none" has to be a number, not a blank.
+          LEFT=$(docker ps -a --filter name=nexus-warmup --format '{{.Names}}' | tr '\n' ' ')
+          echo "WARMUP_LEFTOVERS count=$(docker ps -a --filter name=nexus-warmup -q | wc -l) names=${LEFT:-none}"
       - name: what the cold start pays for (pull, first create, start, the command)
         if: always() && inputs.cold == '1'
         # Runs last on purpose: it removes the image, so nothing after it can assume the image is present.
