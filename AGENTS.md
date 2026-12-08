@@ -21,7 +21,7 @@ This file routes. It holds no content: every row ends in a file that does.
 ## Route by task
 
 - **Change a behavior in the core** → `services/core/src/`, then the ADR that introduced it in `docs/phase2/`, then the harness in `services/core/sim/` that covers it.
-- **Add or change a capability** → `capabilities/<name>/nexus.manifest.json`, then the gateway parity test and that capability's e2e.
+- **Add or change a capability** → `capabilities/<name>/nexus.manifest.json`, then the gateway parity test and that capability's e2e, then its trust page states (ADR-051).
 - **Add a migration** → `services/core/migrations/`, then `services/core/src/main.rs` (the array that applies it) and `scripts/migrations_listed_test.py`.
 - **Change CI** → `.github/workflows/ci.yml`; the `core` job runs the suites, `keychain` runs the restart tests.
 - **Know what is true right now** → `docs/phase*/PHASE*_STATUS.md`, the newest ADR, and the latest green run, in that order.
@@ -32,5 +32,6 @@ This file routes. It holds no content: every row ends in a file that does.
 - Never force-push. Never commit a secret: seeds and tokens live in the vault, not in the repo, a file, or a log.
 - Sandbox credits only. No real money movement of any kind.
 - Tests are the evidence: a claim in a doc says which run proved it, or says it is unverified.
+- A capability ships with its evidence page. A new capability is not done until `/job` shows its three states, real, unproven and failed, from the day it lands (ADR-051). No page, no capability.
 
 If a row above is wrong or missing, fix this file in the same PR that made it wrong.

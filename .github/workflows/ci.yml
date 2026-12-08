@@ -86,6 +86,8 @@ jobs:
           echo "== E2E (M1+M2)"; node sim/e2e.mjs 2>&1 | tee /tmp/e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== SDK live lifecycle (real server, executed entirely via sdk/js)"; node ../../sdk/js/test/live_e2e.mjs 2>&1 | tee /tmp/sdk_live.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           echo "== dashboard smoke (real server)"; node ../dashboard/smoke_test.mjs 2>&1 | tee /tmp/dashboard.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # ADR-051: the trust page's state is the server's. No core needed: a fake job surface is the input.
+          echo "== trust page (fake job surface, the record is the only input)"; node ../dashboard/trust_test.mjs 2>&1 | tee /tmp/trust.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # ADR-037: real accounts. PBKDF2 cost is lowered for the suite only (the migration's CHECK floors it at 100k),
           # and the auth limits are raised here because this suite makes many signups from one address on purpose.
           start 1 NEXUS_RL_WRITES=100000 NEXUS_PBKDF2_ITERATIONS=100000 NEXUS_RL_SIGNUP_PER_HOUR=1000 NEXUS_RL_LOGIN_PER_15M=1000 NEXUS_RL_LOGIN_EMAIL_PER_15M=1000 || exit 1

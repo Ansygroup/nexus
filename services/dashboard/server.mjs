@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { renderJobPage, renderNoJob, truthOf } from './trust.mjs';
 
 const BASE = (process.env.NEXUS_BASE || 'http://127.0.0.1:18080').replace(/\/$/, '');
 // ADR-041 step 1: the dashboard talks to the core with its own scoped token, not the root token.
@@ -183,6 +184,33 @@ export function createDashboard() {
       const workspace = { status: wr.status, body: await wr.json().catch(() => null) };
       res.writeHead(pr.status, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ project, workspace }));
+    }
+    // ADR-051: the trust page. One job, what ran, the evidence, and a state computed here from the stored
+    // record. The job surface token stays server-side; the browser gets finished HTML with no script in it.
+    if (pathname === '/job') {
+      const id = url.split('?')[1] ? new URLSearchParams(url.split('?')[1]).get('id') || '' : '';
+      if (!/^[0-9a-fA-F-]{36}$/.test(id)) {
+        res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(renderNoJob('الرابط ناقص', 'الصفحة دي بتفتح بمعرّف الشغل في الرابط: /job?id=...'));
+      }
+      try {
+        const r = await fetch(`${JOBS_BASE}/v1/jobs/${id}`, { headers: JOBS_TOKEN ? { authorization: `Bearer ${JOBS_TOKEN}` } : {} });
+        if (r.status === 404) {
+          res.writeHead(404, { 'content-type': 'text/html; charset=utf-8' });
+          return res.end(renderNoJob('مفيش شغل بالمعرّف ده', 'سطح الشغل ردّ 404: مفيش سجل متخزن بالمعرّف اللي في الرابط.'));
+        }
+        const body = await r.json().catch(() => null);
+        if (!r.ok || !body) {
+          res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
+          return res.end(renderNoJob('مقدرتش أقرأ الشغل', `سطح الشغل ردّ HTTP ${r.status}.`));
+        }
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(renderJobPage(body, truthOf(body)));
+      } catch (e) {
+        // A missing job surface is reported as such, never as a page that looks like a finished job.
+        res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(renderNoJob('سطح الشغل مش متاح', `مفيش سطح شغل بيرد على ${JOBS_BASE}.`));
+      }
     }
     if (url === '/api/tasks') {
       const r = await fetch(BASE + '/v1/tasks', { headers: { authorization: `Bearer ${TOKEN}` } });
