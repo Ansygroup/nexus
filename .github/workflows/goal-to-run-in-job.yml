@@ -134,6 +134,13 @@ jobs:
           export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
           node sim/goal_to_real_run.mjs 2>&1 | tee /tmp/goal_to_run_in_job.log
           exit "${PIPESTATUS[0]}"
+      - name: where the container start goes (prep vs start -> first byte)
+        if: always()
+        run: |
+          # Three samples against the same pinned image. The prepare step above already pulled it, so these are
+          # warm-cache numbers: prep is what a container costs when the layers are local, which is the case this
+          # measurement is about. first_byte is what a caller waits for before anything useful is visible.
+          for i in 1 2 3; do python3 scripts/measure_container_start.py "$IMAGE" rg --version; done
       - name: job step durations (what the four numbers are measured against)
         if: always()
         run: |
