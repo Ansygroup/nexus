@@ -235,6 +235,34 @@ if (ADAPTER === 'container') {
     Number.isFinite(containerMs) && containerMs <= dispatchMs && programMs <= containerMs,
     `dispatch=${dispatchMs} container=${containerMs} program=${programMs}`);
 }
+// G2R-16: the request path is guarded, not only reported. The ceilings are the 2026-12-08 medians of five full
+// runs plus 30% (n=5: dispatch 549, container 365, core+gateway 187). They apply ONLY to a run whose core log
+// shows a completed warm-up (ADR-049): before the warm-up the same path measured 458-515 ms in the container
+// part, so a ceiling applied to a cold daemon would fail on something that is not a regression. A run that
+// cannot be measured says "not_measured" instead of passing, and NEXUS_GUARD_CEILING_SCALE exists so the guard
+// can be shown failing on purpose rather than trusted.
+const CEILINGS = { dispatch_ms: 714, container_ms: 475, core_gateway_ms: 243 };
+function coreLogText() {
+  for (const p of [process.env.NEXUS_CORE_LOG, '/tmp/nexus-core.log'].filter(Boolean)) {
+    try { return fs.readFileSync(p, 'utf8'); } catch { /* try the next path */ }
+  }
+  return null;
+}
+if (ADAPTER === 'container') {
+  const log = coreLogText();
+  const warmed = log !== null && /WARMUP image=\S+ create_ms=\d+ ok=true/.test(log);
+  const scale = Number(process.env.NEXUS_GUARD_CEILING_SCALE ?? 1) || 1;
+  const ceilings = Object.fromEntries(Object.entries(CEILINGS).map(([k, v]) => [k, Math.round(v * scale)]));
+  const measured = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs };
+  if (!warmed) {
+    console.log('GUARD not_measured reason=' + (log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line') + ' ceilings=' + JSON.stringify(ceilings));
+  } else {
+    const over = Object.entries(ceilings).filter(([k, ceiling]) => !Number.isFinite(Number(measured[k])) || Number(measured[k]) > ceiling);
+    check('G2R-16', `the warm request path stays inside its ceilings (2026-12-08 medians n=5 +30%, scale=${scale})`,
+      over.length === 0,
+      `measured=${JSON.stringify(measured)} ceilings=${JSON.stringify(ceilings)} over=${JSON.stringify(over.map(([k, c]) => ({ [k]: measured[k], ceiling: c })))}`);
+  }
+}
 console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} program_ms=${programMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - programMs} polls=${polls} poll_ms=${pollMs}`);
 
 console.log(`RUN_URL ${runUrl}`);
