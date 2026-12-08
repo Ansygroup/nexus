@@ -1,5 +1,12 @@
 name: pilot
 
+# The 500-task pilot is the load evidence for the settle path, so it runs on a schedule instead of only
+# when someone remembers to dispatch it. Cadence: weekly, Monday 04:00 UTC. The job builds the core, boots
+# Postgres and runs 500 full lifecycles (about 40s of load on top of a build), so nightly would add minutes
+# and noise without catching anything a week does not. Dispatch still works for a run on demand.
+#
+# A red scheduled run is not "known flaky": one red run is reported with its run id and the literal failing
+# line, and two consecutive failures are a product defect to diagnose, not a timeout to widen.
 on:
   workflow_dispatch:
     inputs:
@@ -9,6 +16,9 @@ on:
       concurrency:
         description: 'in-flight lifecycles'
         default: '20'
+  schedule:
+    # Monday 04:00 UTC: off-peak, and clear of the weekday CI traffic on the shared runners.
+    - cron: '0 4 * * 1'
 
 permissions:
   contents: read
@@ -40,10 +50,22 @@ jobs:
       NEXUS_BASE: http://127.0.0.1:18080
       PSQL: psql
       PGPASSWORD: nexus
+      # A scheduled run carries no inputs, so the defaults live here as well: an empty PILOT_N would run
+      # zero tasks and pass, which is exactly the failure this line exists to prevent.
+      PILOT_N: ${{ inputs.n || '500' }}
+      PILOT_CONCURRENCY: ${{ inputs.concurrency || '20' }}
+      # ADR-041 step 3: the core refuses to boot when NEXUS_ROOT_TOKEN is set without this flag, and the sim
+      # drives the API with that token. Loopback bind, sandbox credits, real payments hard-locked OFF, which is
+      # the local-dev case the flag exists for (ci.yml:69 does the same for the suites).
+      NEXUS_ALLOW_ROOT_TOKEN: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # The Cargo workspace is services/core. Without this the action runs `cargo metadata` at the repo
+          # root, fails with exit 101, and restores an empty cache (a ~65s rebuild every run).
+          workspaces: services/core
       - name: build core
         run: cargo build --locked
       - name: start core (rate limits lifted; T-RL-1 in CI covers limiting)
@@ -52,6 +74,27 @@ jobs:
           echo "NEXUS_ROOT_TOKEN=$NEXUS_ROOT_TOKEN" >> "$GITHUB_ENV"
           NEXUS_RL_WRITES=100000 ./target/debug/nexus-core &> /tmp/nexus-pilot.log &
           for i in $(seq 1 50); do curl -sf http://127.0.0.1:18080/v1/health >/dev/null && exit 0; sleep 0.2; done
-          echo "server did not start"; exit 1
+          echo "server did not start (last 40 lines of /tmp/nexus-pilot.log):"
+          tail -40 /tmp/nexus-pilot.log
+          exit 1
       - name: run the pilot
-        run: PILOT_N=${{ inputs.n }} PILOT_CONCURRENCY=${{ inputs.concurrency }} node sim/pilot_500.mjs
+        run: |
+          set -o pipefail
+          echo "pilot: PILOT_N=$PILOT_N PILOT_CONCURRENCY=$PILOT_CONCURRENCY"
+          node sim/pilot_500.mjs 2>&1 | tee /tmp/pilot.out
+          # A scheduled run nobody opens still has to say what it measured, on the run's own page.
+          {
+            echo "### pilot: $PILOT_N lifecycles, concurrency $PILOT_CONCURRENCY"
+            echo '```'
+            grep -E '^(PASS|FAIL|RESULT)' /tmp/pilot.out || echo 'no PASS/FAIL/RESULT line: the run did not report its result'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: keep the load log and the server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-${{ github.run_id }}
+          path: |
+            /tmp/pilot.out
+            /tmp/nexus-pilot.log
+          if-no-files-found: warn
