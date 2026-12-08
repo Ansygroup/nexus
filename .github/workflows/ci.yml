@@ -500,26 +500,25 @@ jobs:
           check "status says no digest has run yet" 'grep -q "last-digest  *never" /tmp/st1.log'
           echo "== first-task a second time on the same database (full output)"
           scripts/first-task.sh 2>&1 | tee /tmp/ft2.log | grep -E 'RESULT|FAIL|rror' ; grep -q 'RESULT 13/13 passed' /tmp/ft2.log
-          echo "== the settled task shows on the dashboard"
+          echo "== the dashboard is a person now: sign a real account up on this stack and sign in with it (ADR-054)"
           set -a; . ./.nexus.env; set +a
-          check "the password up.sh printed signs in" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
-          curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login
-          curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED
-          echo "== rotate the dashboard password: the old one stops working and a live session is signed out"
-          OLD_PW="$DASH_PW"
-          # rotate waits for the dashboard itself, so this step does not wait at all: if the promise holds the
-          # very next curl answers. A rotate that exits non-zero is a failure here, with its own output shown.
-          if ! ROT="$(scripts/dash-password.sh rotate 2>&1)"; then echo "FAIL: rotate did not finish"; printf '%s\n' "$ROT"; exit 1; fi
-          DASH_PW="$(printf '%s\n' "$ROT" | sed -n 's/^dashboard password: //p' | head -1)"
-          check "rotate printed a new password" 'test -n "$DASH_PW" && test "$DASH_PW" != "$OLD_PW"'
-          check "the dashboard answers on the very next request after rotate (rotate waited for it)" 'test "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:3900/login)" = 200'
-          OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$OLD_PW" http://127.0.0.1:3900/login)"
-          NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)"
+          DASH_EMAIL="qs-$(date +%s)@qs.test"; DASH_PW="qs-pass-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PW\",\"org_name\":\"qs\"}" http://127.0.0.1:18080/v1/auth/signup | grep -q '"api_key"'
+          check "a real account signs in on the dashboard" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "email=$DASH_EMAIL&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
+          curl -s -c /tmp/j -o /dev/null -d "email=$DASH_EMAIL&password=$DASH_PW" http://127.0.0.1:3900/login
+          check "a person's task list does not carry another org's settled work" '! curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED'
+          check "the control at the same moment: the ops token does see the settled work" 'curl -sf -H "authorization: Bearer $NEXUS_ADMIN_TOKEN" http://127.0.0.1:18080/v1/tasks | grep -q SETTLED'
+          echo "== change the password: the old one stops working, and every session and key from it dies with it"
+          PERSON_KEY="$(curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PW\"}" http://127.0.0.1:18080/v1/auth/login | python3 -c 'import json,sys;print(json.load(sys.stdin)["api_key"])')"
+          test -n "$PERSON_KEY"
+          NEW_PW="qs-new-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          curl -sf -X POST -H "authorization: Bearer $PERSON_KEY" -H 'content-type: application/json' -d "{\"current_password\":\"$DASH_PW\",\"new_password\":\"$NEW_PW\"}" http://127.0.0.1:18080/v1/auth/password | grep -q '"password_changed":true'
+          OLD_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=$DASH_PW" http://127.0.0.1:3900/login)"
+          NEW_CODE="$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=$NEW_PW" http://127.0.0.1:3900/login)"
           COOKIE_CODE="$(curl -s -o /dev/null -w '%{http_code}' -b /tmp/j http://127.0.0.1:3900/api/tasks)"
-          check "the old password is refused after rotate (got $OLD_CODE)" 'test "$OLD_CODE" = 401'
+          check "the old password is refused after the change (got $OLD_CODE)" 'test "$OLD_CODE" = 401'
           check "the new password signs in (got $NEW_CODE)" 'test "$NEW_CODE" = 303'
-          check "the session cookie taken before the rotate is refused (the session secret rotated too, got $COOKIE_CODE)" 'test "$COOKIE_CODE" = 401'
-          check "the env file still holds no plaintext password" '! grep -q "^DASH_PASSWORD=" .nexus.env'
+          check "the session cookie taken before the change is refused, because its key was revoked (got $COOKIE_CODE)" 'test "$COOKIE_CODE" = 401'
           echo "== memory (host total MB used, peak) and per-container usage"
           echo "host used MB before the stack: $(cat /tmp/base_used.txt)"
           awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB with the stack running (after the build): /'

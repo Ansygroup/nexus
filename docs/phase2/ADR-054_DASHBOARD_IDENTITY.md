@@ -63,5 +63,7 @@ projects view. Anyone who reached the port and knew one password was, in effect,
 ## Not in this ADR
 
 - The reverse proxy door and the public domain (stage 3). No port opens before this lands.
-- `scripts/dash-password.sh` and the quickstart job's password/rotate checks still describe the old design; they
-  are being rewritten to the account flow, not deleted.
+- The quickstart job's dashboard checks are rewritten to the account flow (sign up, sign in, change the
+  password, and the cookie taken before the change is refused). `scripts/dash-password.sh` still exists and
+  still writes a hash that nothing reads: retiring it touches `README.md`, `docs/deploy.md`, `scripts/status.sh`
+  and its own test, so it is a separate change rather than a half-done one here.
