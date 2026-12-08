@@ -13,17 +13,17 @@ if [ ! -f "$ENVF" ] && [ -n "$(docker volume ls -q --filter "label=com.docker.co
 fi
 if [ ! -f "$ENVF" ]; then
   umask 077
-  DASH_PASSWORD="$(rnd 8)"
   {
     echo "NEXUS_DB_PASSWORD=$(rnd 16)"
     echo "NEXUS_JOBS_TOKEN=$(rnd 32)"
     echo "DASH_USER=ops"
-    echo "DASH_PASSWORD=$DASH_PASSWORD"
-    echo "DASH_PASSWORD_SHA256=$(printf %s "$DASH_PASSWORD" | sha256sum | cut -d' ' -f1)"
     echo "DASH_SESSION_SECRET=$(rnd 32)"
   } > "$ENVF"
   echo "wrote $ENVF (secrets, mode 600)"
 fi
+# The dashboard password is never written to a file: it is generated here, printed once, and only its sha256 is
+# kept (issue #240). This also migrates an older .nexus.env that still holds the plaintext.
+scripts/dash-password.sh ensure
 set -a; . "./$ENVF"; set +a
 
 docker compose up -d --build --wait db
@@ -60,6 +60,6 @@ docker compose up -d --build --wait
 curl -sf http://127.0.0.1:18080/v1/health >/dev/null
 echo "NEXUS is up."
 echo "  core API:  http://127.0.0.1:18080/v1/health"
-echo "  dashboard: http://127.0.0.1:3900  (user ops, password in $ENVF as DASH_PASSWORD)"
+echo "  dashboard: http://127.0.0.1:3900  (user ops, the password printed above; scripts/dash-password.sh rotate to change it)"
 echo "  next:      scripts/first-task.sh   (a full sandbox task through the SDK)"
 echo "             scripts/goal.sh \"count the words in this sentence\"   (a goal in words -> a result)"
