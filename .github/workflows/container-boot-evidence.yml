@@ -45,6 +45,14 @@ jobs:
           echo "NODE_IMG=$NODE" >> "$GITHUB_ENV"
           echo "python image: $PY"
           echo "node image:   $NODE"
+      - name: the image the request path actually runs
+        run: |
+          set -euo pipefail
+          # The digest comes from the capability's own manifest, never a second copy (#235 inner split).
+          RG=$(python3 -c "import re;d=open('capabilities/ripgrep-search/nexus.manifest.json').read();print(sorted(set(re.findall(r'ghcr.io/ansygroup/nexus-rg@sha256:[0-9a-f]{64}',d)))[0])")
+          echo "rg image: $RG"
+          docker pull -q "$RG"
+          echo "RG_IMG=$RG" >> "$GITHUB_ENV"
       - name: the floor, the interpreter, and the difference between them
         run: |
           set -euo pipefail
@@ -58,6 +66,10 @@ jobs:
           probe "python image, CPython boot"  "$PY_IMG"   "python3 -c print(1)"
           probe "node image, no interpreter"  "$NODE_IMG" "sh -c echo"
           probe "node image, Node boot"       "$NODE_IMG" "node -e console.log(1)"
+          # The request path's own image: docker create/start plus a process that does nothing is the floor, and
+          # the real program on the same image is what the 381.5 ms cold start is made of.
+          probe "rg image, no program"        "$RG_IMG"   "sh -c echo"
+          probe "rg image, the real program"  "$RG_IMG"   "rg --version"
           echo "=== summary lines ==="
           grep '^SUMMARY' /tmp/boot.out
       - name: keep the samples
