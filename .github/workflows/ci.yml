@@ -413,7 +413,8 @@ jobs:
           curl -sf -X POST -H 'content-type: application/json' -d "{\"email\":\"$DASH_EMAIL\",\"password\":\"$DASH_PASSWORD\",\"org_name\":\"ci-dash\"}" http://127.0.0.1:18080/v1/auth/signup | grep -q '"api_key"'
           echo "== dashboard refuses a wrong password"; test "$(curl -s -o /dev/null -w '%{http_code}' -d "email=$DASH_EMAIL&password=wrong" http://127.0.0.1:3900/login)" = "401"
           echo "== dashboard login"; curl -s -c /tmp/dash.jar -o /dev/null -d "email=$DASH_EMAIL&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
-          echo "== dashboard page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/ | grep -q "NEXUS ops dashboard"
+          echo "== dashboard page (the front door is the goal box)"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/ | grep -q "what do you want done"
+          echo "== ops page still answers"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/ops | grep -q "auto-refresh 3s"
           echo "== dashboard proxied task list is this account org, not the whole platform"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/api/tasks | grep -q '"scope":"org"'
           echo "== job surface health in the stack"; curl -sf http://127.0.0.1:18090/v1/health | grep -q '"ok":true'
           echo "== dashboard jobs page"; curl -sf -b /tmp/dash.jar http://127.0.0.1:3900/jobs | grep -q "NEXUS jobs"
