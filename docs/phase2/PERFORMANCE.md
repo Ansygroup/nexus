@@ -69,3 +69,25 @@ create/start/wait), ~40-50 ms in interpreter startup plus `docker rm -f`, and si
 
 What this does not say: n=1 for the cold sample, and the cold case is "first start on a fresh runner", not a
 dropped kernel cache.
+
+## The pool decision (2026-12-08, run `48005963912`, n=3 per state, one runner)
+
+Same image, same task (`rg --version`), one runner, three containers per state:
+
+| state | total (median) | first byte | range |
+| --- | --- | --- | --- |
+| created, request starts it | 101 | 74 | 94-103 |
+| already started, request execs into it | 43 | 41 | 40-43 |
+| started, request after 5 min quiet | 45 | 42 | 41-45 |
+| started, request after 30 min quiet | 42 | 41 | 40-46 |
+
+**Decision: no minimum-size pool.** A started container saves 58 ms over a created one (101 -> 43 ms), and a
+started container does not go cold in half an hour of quiet (43 -> 45 -> 42, inside the noise). Fifty-eight
+milliseconds does not pay for a pool that has to be kept running every day, and the maintenance and failure
+modes of a pool are paid daily while the saving is paid once per request.
+
+What the numbers do say is where the money is: the cold state costs 1,829 ms in this run and 3,241 ms in the
+earlier one, against 133 / 226 ms warm. The expensive thing is being cold, not being created rather than started.
+
+What this does not cover: one runner, a simple task, `sleep` containers rather than a real capability, and
+quiet periods only up to 30 minutes.

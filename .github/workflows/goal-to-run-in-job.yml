@@ -23,6 +23,9 @@ on:
       pool:
         description: also measure the four warm-pool states (adds ~35 minutes of deliberate idling)
         default: "0"
+      cold:
+        description: also remove, pull and start the image cold to split the pull from the first create
+        default: "0"
 permissions:
   contents: read
   packages: read
@@ -164,6 +167,11 @@ jobs:
           python3 scripts/measure_container_start.py "$IMAGE" --runner --samples 10
           # What an idle container costs the host: the number the warm-container design could not state.
           python3 scripts/measure_container_memory.py "$IMAGE" --sizes 1,10,50
+      - name: what the cold start pays for (pull, first create, start, the command)
+        if: always() && inputs.cold == '1'
+        # Runs last on purpose: it removes the image, so nothing after it can assume the image is present.
+        run: |
+          python3 scripts/measure_cold_start.py --image "$IMAGE" --compare python:3.12-slim --argv "rg --version"
       - name: job step durations (what the four numbers are measured against)
         if: always()
         run: |
