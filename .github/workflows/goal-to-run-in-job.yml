@@ -26,6 +26,9 @@ on:
       cold:
         description: also remove, pull and start the image cold to split the pull from the first create
         default: "0"
+      repeat:
+        description: how many full goal-to-result runs to do (each prints its own SPLIT line)
+        default: "1"
 permissions:
   contents: read
   packages: read
@@ -153,8 +156,14 @@ jobs:
           # a stand-in evidence file for the import path: the container run is the proving adapter (ADR-025)
           echo '{"pattern":"hello","runs":[{"exit":0}]}' > "$NEXUS_RESULT_FILE"
           export NEXUS_RUNNER_PRIV_JWK="$(cat "$NEXUS_RUNNER_PRIV_JWK_FILE")"
-          node sim/goal_to_real_run.mjs 2>&1 | tee /tmp/goal_to_run_in_job.log
-          exit "${PIPESTATUS[0]}"
+          REPEAT="${{ inputs.repeat || '1' }}"
+          rc=0
+          for i in $(seq 1 "$REPEAT"); do
+            echo "=== full run $i of $REPEAT (warm-up and boot already happened)"
+            node sim/goal_to_real_run.mjs 2>&1 | tee -a /tmp/goal_to_run_in_job.log || rc=$?
+            [ "$rc" -ne 0 ] && break
+          done
+          exit "$rc"
       - name: where the container start goes (prep vs start -> first byte)
         if: always()
         env:
