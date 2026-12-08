@@ -49,7 +49,7 @@ refuses to mint while a live admin token exists unless `--force` is passed.
 | `NEXUS_ALLOW_CONTAINER_BIND` | core | off | required for any non-loopback bind (dev-grade auth; the host port stays loopback-published) |
 | `DASH_BIND` | dashboard | `127.0.0.1` | `0.0.0.0` inside a container; it holds an admin token, so the host port must stay loopback-published |
 | `DASH_USER` | dashboard | `ops` | sign-in name |
-| `DASH_PASSWORD_SHA256` | dashboard | (required) | sha256 hex of the dashboard password; the plain password is never stored |
+| `DASH_PASSWORD_SHA256` | dashboard | (required) | sha256 hex of the dashboard password. `scripts/dash-password.sh` generates the password, prints it once and writes this hash; the plain password is never stored (issue #240) |
 | `DASH_SESSION_SECRET` | dashboard | (required) | 16+ random characters; signs the session cookie |
 | `DASH_SECURE_COOKIE` | dashboard | off | set to `1` behind TLS so the cookie is `Secure` |
 | `NEXUS_SETTLE_INTERVAL_MS` | core | 500 | settlement worker tick; 0 disables (use `/v1/sandbox/run-settlements`) |

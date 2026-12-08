@@ -454,9 +454,20 @@ jobs:
           echo "self-test: check() exits non-zero on a false condition"
           check "a true condition" 'test 1 = 1'
 
+          # ADR-052 / issue #240: the dashboard password is printed once and never written down. No docker needed.
+          echo "== the dashboard password is never stored"
+          if ! scripts/dash-password-test.sh > /tmp/dashpw.log 2>&1; then cat /tmp/dashpw.log; exit 1; fi
+          tail -1 /tmp/dashpw.log
+
           free -m | sed -n 2p | awk '{print $3}' > /tmp/base_used.txt
           U0=$(date +%s.%N)
-          scripts/up.sh 2>&1 | grep -E 'NEXUS is up|dashboard:|core API'
+          UP1="$(scripts/up.sh 2>&1)"
+          printf '%s\n' "$UP1" | grep -E 'NEXUS is up|dashboard:|core API'
+          # The password is printed once by up.sh and is not in any file; this line is the only copy.
+          DASH_PW="$(printf '%s\n' "$UP1" | sed -n 's/^dashboard password: //p' | head -1)"
+          check "up.sh printed the dashboard password" 'test -n "$DASH_PW"'
+          check "the env file holds no plaintext dashboard password" '! grep -q "^DASH_PASSWORD=" .nexus.env'
+          check "the env file holds the sha256 of the printed password" 'test "$(sed -n "s/^DASH_PASSWORD_SHA256=//p" .nexus.env)" = "$(printf %s "$DASH_PW" | sha256sum | cut -d" " -f1)"'
           echo "up.sh seconds (cold build): $(python3 -c "import time;print(round(time.time()-$U0,1))")"
           sleep 15   # let the core settle after its start before sampling
           ( while true; do docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' >> /tmp/stats.txt; free -m | sed -n 2p >> /tmp/free.txt; sleep 1; done ) &
@@ -484,8 +495,18 @@ jobs:
           scripts/first-task.sh 2>&1 | tee /tmp/ft2.log | grep -E 'RESULT|FAIL|rror' ; grep -q 'RESULT 13/13 passed' /tmp/ft2.log
           echo "== the settled task shows on the dashboard"
           set -a; . ./.nexus.env; set +a
-          curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PASSWORD" http://127.0.0.1:3900/login
+          check "the password up.sh printed signs in" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
+          curl -s -c /tmp/j -o /dev/null -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login
           curl -sf -b /tmp/j http://127.0.0.1:3900/api/tasks | grep -q SETTLED
+          echo "== rotate the dashboard password: the old one stops working and a live session is signed out"
+          OLD_PW="$DASH_PW"
+          ROT="$(scripts/dash-password.sh rotate 2>&1)"
+          DASH_PW="$(printf '%s\n' "$ROT" | sed -n 's/^dashboard password: //p' | head -1)"
+          check "rotate printed a new password" 'test -n "$DASH_PW" && test "$DASH_PW" != "$OLD_PW"'
+          check "the old password is refused after rotate" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$OLD_PW" http://127.0.0.1:3900/login)" = 401'
+          check "the new password signs in" 'test "$(curl -s -o /dev/null -w "%{http_code}" -d "user=$DASH_USER&password=$DASH_PW" http://127.0.0.1:3900/login)" = 303'
+          check "the session cookie taken before the rotate is refused (the session secret rotated too)" 'test "$(curl -s -o /dev/null -w "%{http_code}" -b /tmp/j http://127.0.0.1:3900/api/tasks)" = 401'
+          check "the env file still holds no plaintext password" '! grep -q "^DASH_PASSWORD=" .nexus.env'
           echo "== memory (host total MB used, peak) and per-container usage"
           echo "host used MB before the stack: $(cat /tmp/base_used.txt)"
           awk '{print $3}' /tmp/free.txt | sort -n | tail -1 | sed 's/^/peak host used MB with the stack running (after the build): /'

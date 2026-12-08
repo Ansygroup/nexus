@@ -32,6 +32,14 @@ D="$(code "$DASH/login")"
 if [ "$D" = 200 ]; then ok dashboard "up ($DASH -> 200)"
 else no dashboard "the dashboard is down ($DASH/login -> $D). Run scripts/up.sh"; fi
 
+if grep -q '^DASH_PASSWORD=' "$ENVF" 2>/dev/null; then
+  no dash-password "the plain password is in $ENVF. Run scripts/dash-password.sh ensure: it prints the value once and removes the line"
+elif grep -q '^DASH_PASSWORD_SHA256=' "$ENVF" 2>/dev/null; then
+  ok dash-password "not stored, only its sha256. To change it: scripts/dash-password.sh rotate"
+else
+  no dash-password "no DASH_PASSWORD_SHA256 in $ENVF, so the dashboard cannot start. Run scripts/up.sh"
+fi
+
 set -a; . "$ENVF"; set +a
 CHAN_STATE="unknown"
 if [ "$C" = 200 ] && [ -n "${NEXUS_ADMIN_TOKEN:-}" ]; then
