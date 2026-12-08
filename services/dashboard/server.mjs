@@ -30,6 +30,7 @@ const DIR = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.join(DIR, 'index.html');
 const JOBS_PAGE = path.join(DIR, 'jobs.html');
 const PROJECTS_PAGE = path.join(DIR, 'projects.html');
+const INVITE_PAGE = path.join(DIR, 'invite.html');
 // ADR-054: a person's key is org-scoped, which is exactly what the projects view needs: a project is only
 // visible to its own org, and the org is derived from the key rather than passed as a parameter.
 if (SESSION_SECRET.length < 16) { console.error('DASH_SESSION_SECRET is required: 16+ random characters'); process.exit(1); }
@@ -154,6 +155,31 @@ export function createDashboard() {
       revokeSession(req.headers.cookie);
       res.writeHead(303, { 'set-cookie': 'nexus_dash=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax', location: '/login' });
       return res.end();
+    }
+    // ADR-055: the invite page holds no credential of its own, so it is served without a session. The admin
+    // token is typed into it by the owner and used for one signup call; it is never stored here.
+    if (pathname === '/invite' || pathname === '/invite.html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(fs.readFileSync(INVITE_PAGE));
+    }
+    if (url === '/api/invite') {
+      if (req.method !== 'POST') { res.writeHead(405); return res.end(); }
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      let f = {};
+      try { f = JSON.parse(body || '{}'); } catch { f = {}; }
+      const token = String(f.token || '').trim();
+      if (!token) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ code: 'ADMIN_TOKEN_REQUIRED', message: 'an admin token is required to create an account' })); }
+      // The token is not checked here: the core is the only thing that can say whether it is real, and a
+      // second check in this process would be a second answer to the same question.
+      // The password is generated here and shown once, together with the key: the person inviting should not be
+      // inventing passwords for other people, and the core's rule (10+ characters) is met by construction.
+      const password = crypto.randomBytes(18).toString('base64url');
+      const r = await fetch(BASE + '/v1/auth/signup', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ email: String(f.email || ''), password, ...(f.org_name ? { org_name: String(f.org_name) } : {}) }) });
+      const out = await r.json().catch(() => null);
+      res.writeHead(r.status, { 'content-type': 'application/json' });
+      if (r.status === 201 && out) return res.end(JSON.stringify({ ...out, password }));
+      return res.end(JSON.stringify(out ?? { code: 'CORE_EMPTY', message: `the core answered ${r.status}` }));
     }
     const sess = sessionOf(req.headers.cookie);
     if (!sess) {
