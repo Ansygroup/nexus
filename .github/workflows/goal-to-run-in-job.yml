@@ -77,7 +77,10 @@ jobs:
           IMAGE=$(python3 -c "import json;m=json.load(open('capabilities/ripgrep-search/nexus.manifest.json'));print(m['capabilities'][0]['entrypoint']['image'])")
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          # Timed, because the cold start's own number never included it: the probe runs after this line.
+          T0=$(date +%s%3N)
           docker pull "$IMAGE"
+          echo "PULL_MS $(( $(date +%s%3N) - T0 ))"
           grep -qxF "$IMAGE" sandbox/images.allowlist || echo "$IMAGE" >> sandbox/images.allowlist
           echo "allowlist for this job:"; cat sandbox/images.allowlist
       - name: cold vs warm start, same image, same task (the pool question, measured)
