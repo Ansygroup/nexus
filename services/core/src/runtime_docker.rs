@@ -317,7 +317,11 @@ impl RuntimeAdapter for DockerRuntime {
                     "post_ms": t_child.elapsed().as_millis() as u64,
                 });
                 if let Some(err) = &child_stderr {
-                    if let Some(rt) = DockerRuntime::runner_timings(err) { t["runner"] = rt; }
+                    if let Some(rt) = DockerRuntime::runner_timings(err) {
+                        // The runner prints {"runner_timings": {...}}; keep the marks, not the wrapper, so a
+                        // reader of `usage.extra.timings.runner` sees gates_to_exit_ms directly.
+                        t["runner"] = rt.get("runner_timings").cloned().unwrap_or(rt);
+                    }
                 }
                 if !result.usage["extra"].is_object() { result.usage["extra"] = json!({}); }
                 result.usage["extra"]["timings"] = t;
