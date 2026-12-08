@@ -401,7 +401,11 @@ export class JobService {
     if (!explicit && !(typeof goal === 'string' && goal.trim())) {
       return { status: 400, error: { code: 'BAD_FIELD', message: 'one of `capability` or `goal` is required' } };
     }
+    // Where the caller's wait goes, measured at the three seams of one job. No behavior change: the numbers are
+    // reported next to the job so a report can name the biggest component instead of guessing at it.
+    const tResolve = Date.now();
     const resolved = explicit ? await this.resolve(capability) : await this.route(goal);
+    const resolveMs = Date.now() - tResolve;
     if (resolved.error) return { status: resolved.error.status, error: resolved.error };
 
     const cap = resolved.cap;
@@ -437,7 +441,9 @@ export class JobService {
     // One idempotency key per job: a retry of the same job can never run the work twice.
     const key = idempotency_key || `job-${id}`;
     const body = { input: jobInput, ...(timeout_seconds ? { timeout_seconds } : {}) };
+    const tPost = Date.now();
     const created = await this.#call('POST', `/v1/capabilities/${cap.id}/executions`, body, { 'idempotency-key': key });
+    const postMs = Date.now() - tPost;
     if (created.status !== 201 && created.status !== 200) {
       job.status = 'failed';
       job.finished_at = new Date().toISOString();
@@ -454,8 +460,11 @@ export class JobService {
 
     const deadline = Date.now() + this.waitMs;
     let last = created.json;
+    const tPoll = Date.now();
+    let polls = 0;
     while (!TERMINAL.has(job.status) && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, this.pollMs));
+      polls++;
       const got = await this.#call('GET', `/v1/executions/${job.execution_id}`);
       if (got.status !== 200) {
         job.status = 'failed';
@@ -468,6 +477,9 @@ export class JobService {
       job.provider_execution_id = last.provider_execution_id ?? job.provider_execution_id;
     }
 
+    // The seams, named: resolve = goal routing over the catalogue; post = the core's execution call, which
+    // includes the adapter's run; poll = reading the record back.
+    job.timings = { resolve_ms: resolveMs, post_ms: postMs, poll_ms: Date.now() - tPoll, polls };
     if (!TERMINAL.has(job.status)) {
       // Honest timeout: the job is still running at the core; report it, do not pretend it finished.
       job.finished_at = null;
