@@ -252,71 +252,80 @@ const baselineP50 = pct(0.5);
 const baselineP95 = pct(0.95);
 console.log(`BASELINE db_read_p50_ms=${baselineP50} p95_ms=${baselineP95} n=${dbTimes.length} min=${dbTimes[0]} max=${dbTimes[dbTimes.length - 1]}`);
 
-// G2R-16: every part of the request path is guarded as a RATIO to this job's own DB baseline, because the same
-// machine that served 552 ms also served 1056 ms (2026-12-08), and the container part is not immune either: its
-// worst between-jobs median was 671 ms against 464 for the fleet. One absolute ceiling survives, for gross
-// breakage only, and a job whose baseline is far off the fleet is a compressed runner, not a regression.
-// A single sample is not a number: the guard uses the median of at least three samples taken in this job.
-const FLEET_CONTAINER_MEDIAN_MS = null;  // ADR-050: filled from the between-jobs round, not guessed
-const FLEET_BASELINE_MEDIAN_MS = null;   // ADR-050: same
-const RATIO_CEILINGS = null;             // ADR-050: derived from the between-jobs ratio distribution
-const GROSS_CONTAINER_FACTOR = 3;        // container above 3x the fleet median is red whatever the baseline says
-const COMPRESSED_FACTOR = 1.5;           // a baseline above 1.5x the fleet median marks the job, not the code
+// G2R-16: the request path is guarded on ABSOLUTE ceilings derived from a checked-in distribution, because the
+// two normalisations that were tried - /v1/health and a single-row DB read - both answered in ~1 ms on every
+// runner, including the ones whose request path was 2x slower (2026-12-08). The variance is not in a small
+// operation, so there is nothing cheap to normalise against. What does the work: the MEDIAN OF THREE samples in
+// this job (a transient spike falls out on its own: [551,551,1050] -> 551; a slow machine does not:
+// [1063,1059,1171] -> 1063), ceilings read from docs/phase2/request-path-baseline.json, and one automatic
+// re-dispatch at the workflow level, so a compressed machine costs a re-run instead of a widened ceiling.
+// NEXUS_GUARD_CEILING_SCALE shrinks the ceilings so the guard can be shown failing on purpose.
+const BASELINE_FILE = process.env.NEXUS_BASELINE_FILE
+  || new URL('../../../docs/phase2/request-path-baseline.json', import.meta.url).pathname;
 const GUARD_SAMPLES = process.env.NEXUS_GUARD_SAMPLES || '/tmp/nexus-guard-samples.jsonl';
+const ARTIFACT_FILE = process.env.NEXUS_ARTIFACT_FILE || '/tmp/request-path-artifact.json';
 function coreLogText() {
   for (const p of [process.env.NEXUS_CORE_LOG, '/tmp/nexus-core.log'].filter(Boolean)) {
     try { return fs.readFileSync(p, 'utf8'); } catch { /* try the next path */ }
   }
   return null;
 }
+function baselineDistribution() {
+  try { return JSON.parse(fs.readFileSync(BASELINE_FILE, 'utf8')); } catch { return null; }
+}
 if (ADAPTER === 'container') {
   const log = coreLogText();
   const warmed = log !== null && /WARMUP image=\S+ create_ms=\d+ ok=true/.test(log);
   const scale = Number(process.env.NEXUS_GUARD_CEILING_SCALE ?? 1) || 1;
-  const sample = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs, baseline_p50_ms: baselineP50 };
-  const ratio = {
-    dispatch_over_baseline: dispatchMs / baselineP50,
-    container_over_baseline: containerMs / baselineP50,
-    core_gateway_over_baseline: coreGatewayMs / baselineP50,
+  const dist = baselineDistribution();
+  const sample = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs, db_read_p50_ms: baselineP50, db_read_p95_ms: baselineP95 };
+  const artifact = {
+    generated_at: new Date().toISOString(),
+    run_url: process.env.NEXUS_RUN_URL || null,
+    runner_name: process.env.NEXUS_RUNNER_NAME || null,
+    adapter: ADAPTER,
+    warmed,
+    baseline_distribution: dist,
+    ceiling_scale: scale,
+    db_read: { p50_ms: baselineP50, p95_ms: baselineP95, n: dbTimes.length },
+    samples: null, median_of: null, ceilings: null, verdict: null, reason: null,
   };
-  console.log('RATIOS ' + JSON.stringify({ baseline_p50_ms: baselineP50, ...ratio }));
-  const grossCeiling = FLEET_CONTAINER_MEDIAN_MS === null ? null : FLEET_CONTAINER_MEDIAN_MS * GROSS_CONTAINER_FACTOR;
+  // Kept in the log on purpose: normalisation was tried and withdrawn, and a reader must not think it is active.
+  console.log('GUARD ratio_not_guarded reason=normalisation_withdrawn normalised_by=null');
   if (!warmed) {
-    console.log('GUARD not_measured reason=' + (log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line'));
-  } else if (Number.isFinite(grossCeiling) && containerMs > grossCeiling) {
-    check('G2R-16', 'gross breakage: the container run is inside 3x the fleet median, whatever the baseline says',
-      false, `container_ms=${containerMs} gross_ceiling=${grossCeiling} baseline_p50_ms=${baselineP50}`);
-  } else if (FLEET_BASELINE_MEDIAN_MS !== null && baselineP50 > FLEET_BASELINE_MEDIAN_MS * COMPRESSED_FACTOR) {
-    console.log(`GUARD not_measured reason=runner_compressed baseline_p50_ms=${baselineP50} threshold=${Math.round(FLEET_BASELINE_MEDIAN_MS * COMPRESSED_FACTOR)}`);
+    artifact.verdict = 'not_measured';
+    artifact.reason = log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line';
+    console.log(`GUARD not_measured reason=${artifact.reason}`);
+  } else if (dist === null) {
+    artifact.verdict = 'not_measured';
+    artifact.reason = `no baseline distribution at ${BASELINE_FILE}`;
+    console.log(`GUARD not_measured reason=${artifact.reason}`);
   } else {
     try { fs.appendFileSync(GUARD_SAMPLES, JSON.stringify(sample) + '\n'); } catch (e) { console.log('GUARD sample_not_recorded ' + e.message); }
     let rows = [];
     try { rows = fs.readFileSync(GUARD_SAMPLES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { rows = []; }
     const last = rows.slice(-3);
+    const ceilings = Object.fromEntries(Object.entries(dist.between_jobs_median_ms).map(([k, v]) => [k, Math.round(v * dist.factor * scale)]));
+    artifact.samples = last;
+    artifact.median_of = last.length;
+    artifact.ceilings = ceilings;
     if (last.length < 3) {
-      console.log(`GUARD not_measured reason=need 3 samples in this job have=${last.length}`);
+      artifact.verdict = 'not_measured';
+      artifact.reason = `need 3 samples in this job, have ${last.length}`;
+      console.log(`GUARD not_measured reason=${artifact.reason} ceilings=${JSON.stringify(ceilings)}`);
     } else {
       const median = (k) => { const v = last.map((r) => Number(r[k])).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
-      const med = { dispatch_ms: median('dispatch_ms'), container_ms: median('container_ms'), core_gateway_ms: median('core_gateway_ms'), baseline_p50_ms: median('baseline_p50_ms') };
-      const medRatio = {
-        dispatch_over_baseline: med.dispatch_ms / med.baseline_p50_ms,
-        container_over_baseline: med.container_ms / med.baseline_p50_ms,
-        core_gateway_over_baseline: med.core_gateway_ms / med.baseline_p50_ms,
-      };
-      if (RATIO_CEILINGS === null) {
-        console.log(`GUARD ratio_not_guarded reason=ratio_ceilings_not_derived median_of_3=${JSON.stringify(med)} ratios=${JSON.stringify(medRatio)}`);
-      } else {
-        const over = [];
-        for (const k of Object.keys(RATIO_CEILINGS)) {
-          const ceiling = RATIO_CEILINGS[k] * scale;
-          if (!Number.isFinite(medRatio[k]) || medRatio[k] > ceiling) over.push({ [k]: Number(medRatio[k].toFixed(3)), ceiling: Number(ceiling.toFixed(3)) });
-        }
-        check('G2R-16', `the request path's median of ${last.length} stays inside its ratio ceilings (scale=${scale})`,
-          over.length === 0,
-          `median_of_${last.length}=${JSON.stringify(med)} ratios=${JSON.stringify(medRatio)} ceilings=${JSON.stringify(RATIO_CEILINGS)} over=${JSON.stringify(over)}`);
-      }
+      const med = { dispatch_ms: median('dispatch_ms'), container_ms: median('container_ms'), core_gateway_ms: median('core_gateway_ms') };
+      const over = Object.entries(ceilings).filter(([k, ceiling]) => !Number.isFinite(med[k]) || med[k] > ceiling);
+      artifact.median = med;
+      artifact.verdict = over.length === 0 ? 'pass' : 'fail';
+      artifact.reason = over.length === 0 ? null : JSON.stringify(over.map(([k, c]) => ({ [k]: med[k], ceiling: c })));
+      check('G2R-16', `the request path's median of ${last.length} stays inside the ceilings from ${BASELINE_FILE} (scale=${scale})`,
+        over.length === 0,
+        `median_of_${last.length}=${JSON.stringify(med)} samples=${JSON.stringify(last)} ceilings=${JSON.stringify(ceilings)} over=${artifact.reason}`);
     }
   }
+  try { fs.writeFileSync(ARTIFACT_FILE, JSON.stringify(artifact, null, 2) + '\n'); console.log(`GUARD_ARTIFACT ${ARTIFACT_FILE} verdict=${artifact.verdict}`); } catch (e) { console.log('GUARD artifact_not_written ' + e.message); }
 }
 console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} program_ms=${programMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - programMs} polls=${polls} poll_ms=${pollMs}`);
 

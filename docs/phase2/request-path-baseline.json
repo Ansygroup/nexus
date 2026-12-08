@@ -1,0 +1,9 @@
+{
+  "what": "The between-jobs distribution the request-path guard's ceilings are derived from. The guard reads this file at run time; it is never a constant in the code, so a changed distribution changes the ceiling.",
+  "measured": "2026-12-08",
+  "evidence": "ten separate goal-to-run-in-job dispatches on commit e13ce7b, three full runs each, medians per job",
+  "jobs": 10,
+  "between_jobs_median_ms": { "dispatch_ms": 561.5, "container_ms": 464.5, "core_gateway_ms": 122.5 },
+  "factor": 1.5,
+  "note": "A transient spike inside one job is filtered by the guard's median of three; a machine that is slow for all three of its samples is handled by the single automatic re-dispatch, not by widening these ceilings."
+}

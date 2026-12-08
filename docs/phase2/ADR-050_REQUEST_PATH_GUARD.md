@@ -126,3 +126,23 @@ The baseline is now twenty reads of the job record through the same core (`GET /
    red and not silently dropped.
 4. The earlier absolute ceiling of 700 ms is withdrawn; the number it was standing in for is the ratio ceiling
    derived from the between-jobs ratio distribution.
+
+## The decision, and the two normalisations that were withdrawn (2026-12-08)
+
+> جربنا التطبيع على `/v1/health` وعلى قراءة DB — الاتنين رجعوا ١ مللي في كل الجوبز، فالتفاوت مش في عملية صغيرة. الحل: وسيط-٣ + إعادة dispatch، مش تطبيع.
+
+1. **No normalisation.** `/v1/health` answered in 0-2 ms and a single-row DB read answered in 1 ms on every runner,
+   including the ones whose request path was 2x slower. There is no cheap operation to normalise against, and a
+   ratio to a number that never moves is the absolute number under another name. `GUARD ratio_not_guarded` stays
+   in the log so nobody reads the guard as normalised.
+2. **Median of three**, which filters a transient spike on its own: `[551, 551, 1050] -> 551` passes, while a
+   machine slow for all three of its samples does not: `[1063, 1059, 1171] -> 1063`.
+3. **Ceilings from a checked-in distribution**, `docs/phase2/request-path-baseline.json`: the between-jobs medians
+   times 1.5 (dispatch 842, container 696, core+gateway 184 as of the 2026-12-08 round of ten jobs). No ceiling is
+   a constant in the code; a new round updates the file and the ceiling moves with it.
+4. **One automatic re-dispatch** on a guard failure, at the workflow level, so it lands on a different machine. A
+   failure at `retry=1` is a real failure and stays red. This is what keeps the ceilings tight enough to catch a
+   1.5x regression instead of widening them to cover a slow runner.
+5. **Every run writes an artifact** (`request-path-<run_id>-retry<N>`): runner name, every sample, the median, the
+   ceilings it was measured against, and the verdict. A slow machine and a regression must be distinguishable from
+   the artifact alone, without opening the log.
