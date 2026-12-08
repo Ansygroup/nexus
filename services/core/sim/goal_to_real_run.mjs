@@ -305,7 +305,10 @@ if (ADAPTER === 'container') {
     let rows = [];
     try { rows = fs.readFileSync(GUARD_SAMPLES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { rows = []; }
     const last = rows.slice(-3);
-    const ceilings = Object.fromEntries(Object.entries(dist.between_jobs_median_ms).map(([k, v]) => [k, Math.round(v * dist.factor * scale)]));
+    // p90 by nearest rank over the raw between-jobs samples in the file, times the file's factor: no ceiling is a
+    // constant here, and a moved distribution moves the ceiling without anyone editing the code.
+    const p90 = (arr) => { const v = [...arr].map(Number).sort((a, b) => a - b); return v[Math.max(0, Math.ceil(0.9 * v.length) - 1)]; };
+    const ceilings = Object.fromEntries(Object.entries(dist.samples).map(([k, arr]) => [k, Math.round(p90(arr) * dist.factor * scale)]));
     artifact.samples = last;
     artifact.median_of = last.length;
     artifact.ceilings = ceilings;

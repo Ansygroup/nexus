@@ -146,3 +146,13 @@ The baseline is now twenty reads of the job record through the same core (`GET /
 5. **Every run writes an artifact** (`request-path-<run_id>-retry<N>`): runner name, every sample, the median, the
    ceilings it was measured against, and the verdict. A slow machine and a regression must be distinguishable from
    the artifact alone, without opening the log.
+
+## The ceiling statistic: p90, not the median (2026-12-08)
+
+> التوزيع ثنائي على core_gateway (٨٣–١٠٤ و١٤٠–٢٠٠)، فالوسيط وقع في الفراغ؛ العتبة من p90.
+
+The first ceiling used the between-jobs median x 1.5. On `core_gateway` that gave 184 ms, and a healthy job whose
+median was 188 ms went red (run `48027446195`): the distribution is bimodal, so its median landed in the empty
+middle. The ceiling is now p90 (nearest rank) x 1.5 over the raw samples in `request-path-baseline.json`:
+dispatch 852 ms, container 719 ms, core+gateway 299 ms. The file carries the samples, the count and the date, and
+the guard computes the ceiling at run time, so a moved distribution moves the ceiling on its own.
