@@ -135,3 +135,12 @@ first-materialisation cost. **What it does not do:** it does not save 1,822 ms p
 warm-up itself cost 114 ms, because by boot time the daemon had already finished unpacking - part of the cold
 cost was being absorbed by the seconds between the pull and the first request. The warm-up turns that from luck
 into a guarantee, and the guarantee is the point.
+
+## The guard on these numbers (2026-12-08)
+
+G2R-16 in `goal-to-run-in-job` checks the request path against ceilings set from the n=5 medians above plus 30%:
+dispatch 714 ms, container 475 ms, core+gateway 243 ms. It applies only to a run whose core log shows a completed
+warm-up, because before ADR-049 the same path measured 458-515 ms in the container part and a ceiling applied to a
+cold daemon would fail on something that is not a regression. A run that cannot be measured prints
+`GUARD not_measured` instead of passing. `NEXUS_GUARD_CEILING_SCALE` shrinks the ceilings so the guard can be
+shown failing on purpose.

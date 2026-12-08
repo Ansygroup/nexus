@@ -235,6 +235,45 @@ if (ADAPTER === 'container') {
     Number.isFinite(containerMs) && containerMs <= dispatchMs && programMs <= containerMs,
     `dispatch=${dispatchMs} container=${containerMs} program=${programMs}`);
 }
+// G2R-16: the request path is guarded, not only reported. A single sample is not a number here: the same job
+// measured 552 ms and then 1050 ms two minutes apart on the same daemon (run 48020624738), so the guard fails on
+// the MEDIAN of at least three samples taken in this job, never on one. The ceilings are the 2026-12-08 medians
+// of five full runs plus 30% and are re-derived in ADR-050. They apply ONLY to a run whose core log shows a
+// completed warm-up (ADR-049); before the warm-up the same path measured 458-515 ms in the container part.
+// NEXUS_GUARD_CEILING_SCALE exists so the guard can be shown failing on purpose rather than trusted.
+const CEILINGS = { dispatch_ms: 842, container_ms: 700, core_gateway_ms: 215 };   // ADR-050: worst rolling median-of-3 in n=10 x 1.5
+const GUARD_SAMPLES = process.env.NEXUS_GUARD_SAMPLES || '/tmp/nexus-guard-samples.jsonl';
+function coreLogText() {
+  for (const p of [process.env.NEXUS_CORE_LOG, '/tmp/nexus-core.log'].filter(Boolean)) {
+    try { return fs.readFileSync(p, 'utf8'); } catch { /* try the next path */ }
+  }
+  return null;
+}
+if (ADAPTER === 'container') {
+  const log = coreLogText();
+  const warmed = log !== null && /WARMUP image=\S+ create_ms=\d+ ok=true/.test(log);
+  const scale = Number(process.env.NEXUS_GUARD_CEILING_SCALE ?? 1) || 1;
+  const ceilings = Object.fromEntries(Object.entries(CEILINGS).map(([k, v]) => [k, Math.round(v * scale)]));
+  const measured = { dispatch_ms: dispatchMs, container_ms: containerMs, core_gateway_ms: coreGatewayMs };
+  if (!warmed) {
+    console.log('GUARD not_measured reason=' + (log === null ? 'no core log at NEXUS_CORE_LOG or /tmp/nexus-core.log' : 'no WARMUP ok=true line') + ' ceilings=' + JSON.stringify(ceilings));
+  } else {
+    try { fs.appendFileSync(GUARD_SAMPLES, JSON.stringify(measured) + '\n'); } catch (e) { console.log('GUARD sample_not_recorded ' + e.message); }
+    let rows = [];
+    try { rows = fs.readFileSync(GUARD_SAMPLES, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { rows = []; }
+    const last = rows.slice(-3);
+    if (last.length < 3) {
+      console.log(`GUARD not_measured reason=need 3 samples in this job have=${last.length} ceilings=${JSON.stringify(ceilings)}`);
+    } else {
+      const median = (k) => { const v = last.map((r) => Number(r[k])).sort((a, b) => a - b); return v[Math.floor(v.length / 2)]; };
+      const med = { dispatch_ms: median('dispatch_ms'), container_ms: median('container_ms'), core_gateway_ms: median('core_gateway_ms') };
+      const over = Object.entries(ceilings).filter(([k, ceiling]) => !Number.isFinite(med[k]) || med[k] > ceiling);
+      check('G2R-16', `the warm request path's median of ${last.length} stays inside its ceilings (scale=${scale})`,
+        over.length === 0,
+        `median_of_${last.length}=${JSON.stringify(med)} samples=${JSON.stringify(last)} ceilings=${JSON.stringify(ceilings)} over=${JSON.stringify(over.map(([k, c]) => ({ [k]: med[k], ceiling: c })))}`);
+    }
+  }
+}
 console.log(`TIMINGS end_to_end_ms=${endToEndMs} dispatch_ms=${dispatchMs} program_ms=${programMs} tool_ms=${toolMs} overhead_ms=${endToEndMs - programMs} polls=${polls} poll_ms=${pollMs}`);
 
 console.log(`RUN_URL ${runUrl}`);

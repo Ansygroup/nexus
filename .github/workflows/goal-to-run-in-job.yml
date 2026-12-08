@@ -29,6 +29,9 @@ on:
       repeat:
         description: how many full goal-to-result runs to do (each prints its own SPLIT line)
         default: "1"
+      scale:
+        description: shrink the G2R-16 ceilings by this factor (0.1 proves the guard can fail)
+        default: "1"
 permissions:
   contents: read
   packages: read
@@ -150,6 +153,8 @@ jobs:
           NEXUS_EXPECT_ADAPTER: container
           NEXUS_EXPECT_PROFILE: ${{ inputs.profile || 'container-eu' }}
           NEXUS_NEGATIVE_PATTERN: zzz_absent_9f3c1
+          NEXUS_GUARD_CEILING_SCALE: ${{ inputs.scale || '1' }}
+          NEXUS_CORE_LOG: /tmp/nexus-core.log
         working-directory: services/core
         run: |
           set -o pipefail
