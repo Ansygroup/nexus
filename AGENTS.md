@@ -30,6 +30,9 @@ This file routes. It holds no content: every row ends in a file that does.
 ## Rules that are not negotiable here
 
 - Never force-push. Never commit a secret: seeds and tokens live in the vault, not in the repo, a file, or a log.
+- **Merge, then delete the branch, in that order.** Deleting a pull request's head branch first closes the pull
+  request instead of merging it: the work reads as done and is not. Confirm the merge sha, then delete. Restoring
+  the ref and reopening the pull request is the recovery, never the plan (this happened on #252).
 - Sandbox credits only. No real money movement of any kind.
 - Tests are the evidence: a claim in a doc says which run proved it, or says it is unverified.
 - A capability ships with its evidence page. A new capability is not done until `/job` shows its three states, real, unproven and failed, from the day it lands (ADR-051). No page, no capability.
