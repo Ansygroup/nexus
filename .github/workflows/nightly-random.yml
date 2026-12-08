@@ -1,0 +1,61 @@
+name: nightly-random
+
+# A test that draws a random key can fail on a valid result and pass on the next run: once per CI run is not a
+# sample. On 2026-12-08 main went red on fdd3b42 because runner_sign_test.mjs asserted that a raw P1363 signature
+# does not start with 0x30, and a raw signature's first byte is uniform, so it does once in 256 (74 of 20,000
+# measured). The fix removed the assertion; this workflow is what keeps the next one from hiding for a week.
+#
+# Cheap by design: node only, no build, no database, about ten seconds of work. Daily 03:00 UTC.
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: 'runs of each randomized test'
+        default: '200'
+  schedule:
+    - cron: '0 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  repeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: the random tests, many times
+        run: |
+          set -uo pipefail
+          N="${{ inputs.iterations || '200' }}"
+          # Each entry: a test whose result depends on freshly generated keys. Add a test here only when a single
+          # run is a draw, not a proof.
+          TESTS="services/gateway/tests/runner_sign_test.mjs"
+          FAILS=0
+          for t in $TESTS; do
+            echo "== $t, $N iterations"
+            ran=0
+            for i in $(seq 1 "$N"); do
+              if ! out="$(node "$t" 2>&1)"; then
+                FAILS=$((FAILS+1))
+                echo "FAIL iteration $i of $t"
+                printf '%s\n' "$out" | grep -E '^FAIL|^RESULT' || printf '%s\n' "$out"
+                break
+              fi
+              ran=$((ran+1))
+            done
+            echo "ran $ran of $N iterations of $t without a failure"
+            # A loop that never ran anything is not a pass: an empty TESTS list or a moved file must be loud.
+            [ "$ran" -gt 0 ] || { echo "FAIL: $t never ran"; FAILS=$((FAILS+1)); }
+          done
+          {
+            echo "### nightly-random: $N iterations per test"
+            echo "failures: $FAILS"
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$FAILS" -eq 0 ] || { echo "FAIL: $FAILS randomized test(s) failed"; exit 1; }
+          echo "PASS: every randomized test survived $N iterations"
