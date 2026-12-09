@@ -17,16 +17,37 @@ const SERVER_LOG = process.env.NEXUS_SERVER_LOG;
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
-// A dispute POST that did not open a dispute must be reported, not dereferenced. This suite used to do
-// `sql(... WHERE id='${dp.json.dispute_id}')` straight after the POST; when the POST came back without a
-// dispute_id the whole suite died with `FATAL Error: invalid input syntax for type uuid: "undefined"` and the
-// report said "failed suites: 1" with no failing check named. Now the response is asserted first and the block
-// is skipped instead of crashing.
+// A dispute POST that did not open a dispute must fail out loud, never be dereferenced and never pass quietly.
+// This suite used to do `sql(... WHERE id='${dp.json.dispute_id}')` straight after the POST; when the POST came
+// back without a dispute_id the whole suite died with `FATAL Error: invalid input syntax for type uuid:
+// "undefined"` and the report said "failed suites: 1" with no failing check named.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (v) => typeof v === 'string' && UUID_RE.test(v);
 function openedDispute(id, name, dp) {
-  const ok = Boolean(dp) && dp.status === 201 && typeof dp.json?.dispute_id === 'string' && /^[0-9a-f-]{36}$/.test(dp.json.dispute_id);
-  check(id, name, ok, dp ? dp.text : 'no response');
+  const ok = Boolean(dp) && dp.status === 201 && isUuid(dp.json?.dispute_id);
+  check(id, name, ok, dp ? `status=${dp.status} body=${dp.text}` : 'no response');
+  if (!ok) {
+    // Loud, and with the whole answer: this is the line that tells us whether the API refused the dispute or the
+    // test lost a race with the settlement worker.
+    console.log(`BLOCK FAILED [${id}]: the dispute did not open. status=${dp?.status} body=${dp?.text}`);
+  }
   return ok;
 }
+// Deterministic wait for the settlement state a block needs, instead of racing the settlement worker with a sleep.
+async function waitSettlementStatus(taskId, want, ms = 8000) {
+  const end = Date.now() + ms;
+  let st = null;
+  while (Date.now() < end) {
+    const r = sqlTry(`SELECT status FROM payment_settlements WHERE task_id='${taskId}'`);
+    st = r.ok ? r.out : `sql-error: ${String(r.out).slice(0, 120)}`;
+    if (want.includes(st)) return st;
+    await sleep(50);
+  }
+  return st;
+}
+// Every id that goes into SQL is checked to be a uuid first, so a missing value can never reach Postgres as the
+// string "undefined" and take down the whole suite.
+const uuidOrFail = (id, name, v) => { const ok = isUuid(v); check(id, name, ok, `value=${String(v)}`); return ok; };
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { env: { ...process.env, PGTZ: 'UTC' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const sqlTry = (q) => { try { return { ok: true, out: sql(q) }; } catch (e) { return { ok: false, out: String(e.stderr || e) }; } };
 const C1 = 1_000_000;
@@ -585,8 +606,13 @@ async function main() {
     const bBefore = await bal(oB.token, oB.avail);
     const r = await toVerified(x);
     await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
+    // The dispute is only legal while the settlement is still held; wait for that state deterministically rather
+    // than opening it and hoping the worker has not got there first.
+    const preStatus = await waitSettlementStatus(r.task.id, ['pending', 'settlement_pending', 'cancelled']);
+    check('M2-DSP-2-pre', 'the settlement is still held before the dispute opens (deterministic wait, no sleep)', ['pending', 'settlement_pending', 'cancelled'].includes(preStatus), `status=${preStatus}`);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'second thoughts' });
     if (!openedDispute('M2-DSP-2-open', 'a second dispute opens on a task whose settlement is still pending (201 with a dispute id)', dp)) break disputeB;
+    if (!uuidOrFail('M2-DSP-2-id', 'the dispute id is a uuid before it goes into SQL', dp.json.dispute_id)) break disputeB;
     sql(`UPDATE disputes SET evidence_deadline_at = now() - interval '1 hour' WHERE id='${dp.json.dispute_id}'`);
     const evExp = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'log', body: 'past deadline' });
     check('M2-DSP-EV4', 'evidence refused past the deadline (409 EVIDENCE_CLOSED)', evExp.status === 409 && evExp.json.code === 'EVIDENCE_CLOSED', evExp.text);
@@ -605,6 +631,7 @@ async function main() {
     await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'appeal path' });
     if (!openedDispute('M2-APL-1-open', 'a dispute opens before the appeal path (201 with a dispute id)', dp)) break appealB;
+    if (!uuidOrFail('M2-APL-1-open-id', 'the dispute id is a uuid before it goes into SQL', dp.json.dispute_id)) break appealB;
     const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'worker wins round 1' });
     sql(`UPDATE payment_settlements SET pending_rounds=10 WHERE task_id='${r.task.id}'`); // sandbox knob: keep the provider pending so the appeal is deterministic
     const apC = await c.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'not a party' });
@@ -633,6 +660,7 @@ async function main() {
     const r = await toVerified(x);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'refund then appeal' });
     if (!openedDispute('M2-APL-6-open', 'a dispute opens before the refund appeal (201 with a dispute id)', dp)) break refundAppealB;
+    if (!uuidOrFail('M2-APL-6-open-id', 'the dispute id is a uuid before it goes into SQL', dp.json.dispute_id)) break refundAppealB;
     const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer });
     const ap = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'the work was complete' });
     check('M2-APL-6', 'appeal of an executed refund is accepted but flagged final (refund_executed_final, no settlement touched)',
@@ -650,6 +678,7 @@ async function main() {
     const r = await toVerified(x);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'guards' });
     if (!openedDispute('M2-APL-9-open', 'a dispute opens before the guard checks (201 with a dispute id)', dp)) break guardsB;
+    if (!uuidOrFail('M2-APL-9-open-id', 'the dispute id is a uuid before it goes into SQL', dp.json.dispute_id)) break guardsB;
     const apOpen = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too early' });
     const arbOpen = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer });
     const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
