@@ -23,7 +23,7 @@ jobs:
       REPO: BurntSushi/ripgrep
       SHA: 4649aa9700619f94cf9c66876e9549d83420e16c
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: approval gate (exact commit)
@@ -36,7 +36,7 @@ jobs:
           IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
           python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
           grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: BurntSushi/ripgrep
           ref: 4649aa9700619f94cf9c66876e9549d83420e16c
@@ -75,14 +75,14 @@ jobs:
           json.dump({'execution_id': os.environ['EXEC_ID'], 'pinned_commit_sha': r['commit_sha'], 'run_commit_sha': os.environ['GITHUB_SHA']}, open('/tmp/cap/meta.json', 'w'))
           print('OK ripgrep ran in sandbox:', out['version'], '| matches', out['match_count'])
           PY
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: result
           path: |
             /tmp/cap/output.json
             /tmp/cap/meta.json
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: evidence

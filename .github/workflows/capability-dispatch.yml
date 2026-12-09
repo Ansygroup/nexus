@@ -38,7 +38,7 @@ jobs:
           echo "$EXECUTION_ID" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
           [ "$CAPABILITY_KEY" = "text.search" ] || [ "$CAPABILITY_KEY" = "text.count" ]
           [ "${#PATTERN}" -ge 1 ] && [ "${#PATTERN}" -le 100 ]
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: pin gates (in-repo manifest == SHA; approval log is a log, not an authority)
@@ -54,8 +54,8 @@ jobs:
           IMG=$(docker inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
           python3 sandbox/tests/negative_test.py "$IMG" | tee /tmp/negative_test.out
           grep -q "ALL NEGATIVE TESTS PASSED" /tmp/negative_test.out
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: BurntSushi/ripgrep
           ref: 4649aa9700619f94cf9c66876e9549d83420e16c
@@ -63,7 +63,7 @@ jobs:
           persist-credentials: false
       # After the checkout (checkout cleans its path, so a cache restored before it would be wiped).
       - name: cache the pinned ripgrep build (keyed by the pin; a moved source misses the cache)
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: third-party-src/target
           key: rg-build-${{ env.SHA }}
@@ -112,7 +112,7 @@ jobs:
           '
       - name: keep the raw sandbox result as a run artifact (debugging only; the core trusts only the log it read)
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: third-party-result-${{ inputs.execution_id }}
           path: /tmp/third-party-result.json

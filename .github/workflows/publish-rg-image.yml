@@ -21,13 +21,13 @@ jobs:
       SHA: 4649aa9700619f94cf9c66876e9549d83420e16c
       IMAGE: ghcr.io/ansygroup/nexus-rg
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - name: approval log gate (exact commit; a log, not an authority)
         run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: BurntSushi/ripgrep
           ref: 4649aa9700619f94cf9c66876e9549d83420e16c

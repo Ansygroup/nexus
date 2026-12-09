@@ -19,12 +19,12 @@ jobs:
     env:
       SHA: 0e489fb041cfe83887fb9f4229a652fe4b095d98
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: approval gate (exact commit)
         run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: doobidoo/mcp-memory-service
           ref: 0e489fb041cfe83887fb9f4229a652fe4b095d98
@@ -86,7 +86,7 @@ jobs:
             echo "### aged probe, forgetting off"; python /probe/probe_aged.py; echo "### aged probe exit=$?"
           ' > out/aged_off.log 2>&1; echo "container exit=$?" >> out/aged_off.log
           cut -c1-400 out/aged_off.log | head -60
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: evidence
