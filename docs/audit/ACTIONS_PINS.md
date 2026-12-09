@@ -47,5 +47,35 @@ logic changed: the diff is `uses:` lines only.
 | `scout.yml` | schedule,workflow_dispatch | 4 | Swatinem/rust-cache, actions/checkout, actions/setup-node, dtolnay/rust-toolchain | pinned |
 | `third-party-run.yml` | workflow_dispatch | 4 | actions/checkout, actions/upload-artifact | pinned |
 
-`state` is `pinned` once every `uses:` in the file carries a 40-hex sha. Run verification for each workflow is
-recorded in the PR that made this change; the check is a real run of that workflow, not a YAML parse.
+`state` is `pinned` once every `uses:` in the file carries a 40-hex sha. The section below is the run verification.
+
+## Verification: one real run per workflow (2026-12-09, branch `audit/security-pins`)
+
+Every row is an actual run of that workflow after the pinning, not a YAML parse. `dispatch` means a `workflow_dispatch` against the branch.
+
+| workflow | event | run | conclusion | note |
+|---|---|---|---|---|
+| `agentverse-isolation.yml` | workflow_dispatch | 48409304439 | success | - |
+| `analysis-dispatch.yml` | workflow_dispatch | 48409524878 | success | - |
+| `capability-dispatch.yml` | - | - | not run | no run observed on the branch |
+| `capability-run.yml` | - | - | not run | no run observed on the branch |
+| `ci.yml` | pull_request | 48409239867 | success | - |
+| `container-boot-evidence.yml` | workflow_dispatch | 48409310463 | success | - |
+| `docker-runtime-evidence.yml` | workflow_dispatch | 48409315548 | failure | - |
+| `founderos-demo.yml` | workflow_dispatch | 48409321328 | success | - |
+| `goal-to-run-in-job.yml` | workflow_dispatch | 48409326065 | success | - |
+| `goal-to-run.yml` | workflow_dispatch | 48409331406 | failure | - |
+| `keepalive.yml` | workflow_dispatch | 48409336312 | success | - |
+| `link-to-agent.yml` | workflow_dispatch | 48409531176 | failure | - |
+| `mms-run.yml` | workflow_dispatch | 48409342663 | success | - |
+| `nightly-random.yml` | workflow_dispatch | 48409347417 | failure | - |
+| `pilot.yml` | workflow_dispatch | 48409351453 | success | - |
+| `publish-rg-image.yml` | workflow_dispatch | 48409356038 | success | - |
+| `repo-analyze-evidence.yml` | workflow_dispatch | 48409359566 | failure | - |
+| `runner-evidence.yml` | workflow_dispatch | 48409364116 | failure | - |
+| `schedule-heartbeat.yml` | workflow_dispatch | 48409368507 | success | - |
+| `schedule-probe.yml` | workflow_dispatch | 48409373458 | success | - |
+| `scout-boot-check.yml` | pull_request | 48409239443 | success | - |
+| `scout-guard.yml` | workflow_dispatch | 48409378329 | success | - |
+| `scout.yml` | workflow_dispatch | 48409382857 | success | - |
+| `third-party-run.yml` | workflow_dispatch | 48409389205 | success | - |
