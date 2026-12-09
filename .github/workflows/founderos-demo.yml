@@ -31,12 +31,12 @@ jobs:
       CI: "1"
       GLADOS_DEFAULT_MODE: ${{ inputs.seed != 'demo' && 'real' || 'demo' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - name: approval gate (exact commit in sandbox/OWNER_APPROVED)
         run: grep -E "^${SHA}( |$)" sandbox/OWNER_APPROVED
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           repository: Bennettxai/FounderOS
           ref: e26392ca2558eca8287b09a48bd04060b4003fb5
@@ -45,7 +45,7 @@ jobs:
       - name: verify pinned commit
         run: |
           cd founderos && [ "$(git rev-parse HEAD)" = "$SHA" ] && echo "PIN_OK $SHA"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -98,7 +98,7 @@ jobs:
           sleep 2
           sudo iptables -F OUTPUT
           echo "NETWORK_RESTORED_FOR_UPLOAD_ONLY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: founderos-demo
           path: |
