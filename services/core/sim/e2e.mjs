@@ -17,6 +17,16 @@ const SERVER_LOG = process.env.NEXUS_SERVER_LOG;
 const nx = new Nexus(BASE, process.env.NEXUS_ROOT_TOKEN);
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
+// A dispute POST that did not open a dispute must be reported, not dereferenced. This suite used to do
+// `sql(... WHERE id='${dp.json.dispute_id}')` straight after the POST; when the POST came back without a
+// dispute_id the whole suite died with `FATAL Error: invalid input syntax for type uuid: "undefined"` and the
+// report said "failed suites: 1" with no failing check named. Now the response is asserted first and the block
+// is skipped instead of crashing.
+function openedDispute(id, name, dp) {
+  const ok = Boolean(dp) && dp.status === 201 && typeof dp.json?.dispute_id === 'string' && /^[0-9a-f-]{36}$/.test(dp.json.dispute_id);
+  check(id, name, ok, dp ? dp.text : 'no response');
+  return ok;
+}
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { env: { ...process.env, PGTZ: 'UTC' }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const sqlTry = (q) => { try { return { ok: true, out: sql(q) }; } catch (e) { return { ok: false, out: String(e.stderr || e) }; } };
 const C1 = 1_000_000;
@@ -570,12 +580,13 @@ async function main() {
     const twice = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
     check('M2-DSP-3', 'a resolved dispute cannot be resolved again (409 DISPUTE_CLOSED)', twice.status === 409 && twice.json.code === 'DISPUTE_CLOSED', twice.text);
   }
-  {
+  disputeB: {
     // Dispute after approve while the provider is still pending -> settlement held; resolve settle -> worker pays.
     const bBefore = await bal(oB.token, oB.avail);
     const r = await toVerified(x);
     await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'second thoughts' });
+    if (!openedDispute('M2-DSP-2-open', 'a second dispute opens on a task whose settlement is still pending (201 with a dispute id)', dp)) break disputeB;
     sql(`UPDATE disputes SET evidence_deadline_at = now() - interval '1 hour' WHERE id='${dp.json.dispute_id}'`);
     const evExp = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'log', body: 'past deadline' });
     check('M2-DSP-EV4', 'evidence refused past the deadline (409 EVIDENCE_CLOSED)', evExp.status === 409 && evExp.json.code === 'EVIDENCE_CLOSED', evExp.text);
@@ -587,12 +598,13 @@ async function main() {
       dp.json.settlement_held === true && held && rs.status === 200 && fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000
       && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='dispute_won'`)) === 1, `${dp.text} held=${held} ${rs.text} ${fin}`);
   }
-  {
+  appealB: {
     // Appeal + arbitration (M3): a settled ruling is appealed while the settlement is still pending.
     const xBefore = await bal(oX.token, oX.avail);
     const r = await toVerified(x);
     await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 10 });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'appeal path' });
+    if (!openedDispute('M2-APL-1-open', 'a dispute opens before the appeal path (201 with a dispute id)', dp)) break appealB;
     const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer, notes: 'worker wins round 1' });
     sql(`UPDATE payment_settlements SET pending_rounds=10 WHERE task_id='${r.task.id}'`); // sandbox knob: keep the provider pending so the appeal is deterministic
     const apC = await c.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'not a party' });
@@ -616,10 +628,11 @@ async function main() {
     const apLate = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'again' });
     check('M2-APL-5', 'an arbitrated dispute cannot be appealed again (409 APPEAL_EXISTS)', apLate.status === 409 && apLate.json.code === 'APPEAL_EXISTS', apLate.text);
   }
-  {
+  refundAppealB: {
     // Appeal of an executed refund: recorded for arbitration, but the money is final; only uphold is possible.
     const r = await toVerified(x);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'refund then appeal' });
+    if (!openedDispute('M2-APL-6-open', 'a dispute opens before the refund appeal (201 with a dispute id)', dp)) break refundAppealB;
     const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'refund', reviewer: MUSE.reviewer });
     const ap = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'the work was complete' });
     check('M2-APL-6', 'appeal of an executed refund is accepted but flagged final (refund_executed_final, no settlement touched)',
@@ -632,10 +645,11 @@ async function main() {
       arbUp.status === 200 && arbUp.json.status === 'resolved_refund' && arbUp.json.ruling === 'uphold'
       && sql(`SELECT arbitrated_at IS NOT NULL FROM dispute_appeals WHERE dispute_id='${dp.json.dispute_id}'`) === 't', arbUp.text);
   }
-  {
+  guardsB: {
     // Window and state guards.
     const r = await toVerified(x);
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'guards' });
+    if (!openedDispute('M2-APL-9-open', 'a dispute opens before the guard checks (201 with a dispute id)', dp)) break guardsB;
     const apOpen = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/appeal`, { reason: 'too early' });
     const arbOpen = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/arbitrate`, { ruling: 'uphold', reviewer: MUSE.reviewer });
     const rs = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
