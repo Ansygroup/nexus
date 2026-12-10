@@ -59,7 +59,7 @@ jobs:
       - name: every migration file is listed in the array that applies it
         run: python3 scripts/migrations_listed_test.py
       - name: the merge gate calls a missing check "not ready", not "green"
-        run: python3 scripts/ci_gate_test.py
+        run: python3 "$GITHUB_WORKSPACE/scripts/ci_gate_test.py"
       - name: run suites
         env:
           NEXUS_SERVER_LOG: /tmp/nexus-core.log
