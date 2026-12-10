@@ -60,6 +60,8 @@ jobs:
         run: python3 scripts/migrations_listed_test.py
       - name: every column read on a capability row is one the query returns
         run: python3 "$GITHUB_WORKSPACE/services/core/scripts/capability_columns_test.py"
+      - name: every route is behind auth, or public with a written reason
+        run: python3 "$GITHUB_WORKSPACE/services/core/scripts/route_auth_test.py"
       - name: the merge gate calls a missing check "not ready", not "green"
         run: python3 "$GITHUB_WORKSPACE/scripts/ci_gate_test.py"
       - name: run suites
