@@ -515,7 +515,7 @@ async function main() {
     return { ...r, dv };
   };
   const settleCount = (id) => Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${id}' AND kind='settle'`));
-  {
+  await block("M2-RUB-0", "deliverable citing a non-local page is refused at submit (400 BAD_E...", async () => {
     // Rubric fail: a non-local evidence URL and a claim without evidence. C fails it; a forced pass is refused by the server.
     const r = await toRunning(x, b, c, target);
     const { report, evidence } = await B.analyse(target);
@@ -543,8 +543,8 @@ async function main() {
       cv2.verdict === 'fail' && cv2.checks.schema_errors.some((e) => e.includes('performance')) && forced2.status === 422 && forced2.json.detail.includes('schema'), `${JSON.stringify(cv2.checks.schema_errors)} ${forced2.text}`);
     await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv2.json.deliverable_id, cv2.verdict, cv2.checks));
     await x.call('POST', `/v1/tasks/${r.task.id}/cancel`, {}, { ifMatch: Number(sql(`SELECT state_version FROM task_requests WHERE id='${r.task.id}'`)) });
-  }
-  {
+  });
+  await block("M2-REV-3", "review needs the Muse reviewer credential: worker org token -> 401,...", async () => {
     // Muse review reject after a pass -> refund; reviewer endpoint needs the reviewer (root) token.
     const xBefore = await bal(oX.token, oX.avail);
     const bBefore = await bal(oB.token, oB.avail);
@@ -560,7 +560,7 @@ async function main() {
       && Number(sql(`SELECT count(*) FROM reputation_events WHERE task_id='${r.task.id}' AND kind='task_fail'`)) === 1, rj.text);
     const again = await review(r.task.id, 'approve', 'late approve');
     check('M2-REV-4', 'approve after a reject is refused (task REFUNDED, not reviewable)', again.status === 409 && again.json.code === 'NOT_REVIEWABLE', again.text);
-  }
+  });
   await block('M2-FEE-1', 'fee arithmetic on an odd price', async () => {
     // Fee arithmetic on an odd price: 1.234567 credits -> fee floor(5%) = 0.061728, B gets 1.172839.
     const feeBefore = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
@@ -574,7 +574,7 @@ async function main() {
     check('M2-FEE-1', 'fee arithmetic: price 1.234567 -> fee 0.061728 (5% floored), B +1.172839, settle txn sums to 0',
       fin === 'SETTLED' && rv.json.settlement.fee.amount_micro === 61_728 && feeD === 61_728 && bD === 1_172_839 && txSum === 0, `${fin} fee=${feeD} b=${bD} sum=${txSum}`);
   });
-  {
+  await block("M2-WRK-1", "settlement_pending x2 then settled by the background worker: attemp...", async () => {
     // Provider answers settlement_pending twice; the worker reconciles on later rounds, posts exactly one settle.
     const r = await toVerified(x);
     const rv = await review(r.task.id, 'approve', 'ok', { simulate_pending_rounds: 2 });
@@ -585,7 +585,7 @@ async function main() {
     check('M2-WRK-1', 'settlement_pending x2 then settled by the background worker: attempts 3, audit pending,pending,settled, exactly 1 settle txn; rerun is a no-op',
       rv.status === 201 && fin === 'SETTLED' && st.status === 'settled' && st.attempts === 3 && caps === 'settlement_pending,settlement_pending,settled' && settleCount(r.task.id) === 1
       && !again.json.processed.some((p) => p.task_id === r.task.id) && st.external_ref?.startsWith('sim_capture_'), `${fin} ${JSON.stringify(st)} ${caps}`);
-  }
+  });
   await block('M2-WRK-2', 'idempotent worker: 5 concurrent runs on one approved task', async () => {
     // 5 concurrent manual worker runs (+ the background loop) on one approved task -> paid once.
     const bBefore = await bal(oB.token, oB.avail);
@@ -709,7 +709,7 @@ async function main() {
       apOpen.status === 409 && apOpen.json.code === 'DISPUTE_NOT_RESOLVED' && arbOpen.status === 409 && arbOpen.json.code === 'NOT_APPEALED'
       && rs.status === 200 && apExp.status === 409 && apExp.json.code === 'APPEAL_CLOSED', `${apOpen.text} ${arbOpen.text} ${apExp.text}`);
   }
-  {
+  await block("M2-REC-1", "tampered statement (amount +1, one line missing, one unknown) -> 3 ...", async () => {
     // Reconciliation against the simulated provider statement file: clean, then tampered (flagged, never fixed).
     const stmt = (await nx.adminCall('GET', '/v1/sandbox/payments/statement')).json;
     const file = path.join(os.tmpdir(), `nexus_sim_statement_${process.pid}.json`);
@@ -732,8 +732,8 @@ async function main() {
       bad.json.mismatched === 3 && kinds === 'amount_or_task_mismatch,missing_in_ledger,missing_in_statement' && bad.json.auto_fixed === 0
       && sql('SELECT count(*)||\':\'||coalesce(sum(amount_micro),0) FROM ledger_entries') === ledgerBefore && sql("SELECT string_agg(status||amount_micro, ',' ORDER BY id) FROM payment_settlements") === setBefore
       && bad.json.items.some((i) => i.external_ref === dropped.external_ref) && Number(sql(`SELECT mismatched FROM reconciliation_runs WHERE id='${bad.json.run_id}'`)) === 3, bad.text);
-  }
-  {
+  });
+  await block("M2-CAP-0", "payments status: provider simulated, real_payments disabled + locke...", async () => {
     // Real-payments lock: API, config and env. G-LEGAL unmet => every real-money path refused.
     const st = (await nx.raw('GET', '/v1/payments/status')).json;
     check('M2-CAP-0', 'payments status: provider simulated, real_payments disabled + locked, G-LEGAL not passed, all real-money caps 0, AML not_configured',
@@ -795,11 +795,11 @@ async function main() {
     const diverge = sqlTry("SELECT id || ':' || status FROM payment_settlements WHERE ledger_txn IS NOT NULL AND status<>'settled'");
     check('M2-AUD-1', 'every payment-path call is audited: refund txns = payment.refund audits; settled settlements = settled capture audits = settle txns',
       pendingLeft === 0 && refundTx > 0 && refundTx === refundAud && settled === capAud && settled === settleTx, `pendingLeft=${pendingLeft} refund ${refundTx}/${refundAud} settle ${settled}/${capAud}/${settleTx} diverge=${diverge.out}`);
-  }
+  });
   });
 
   // ---------- T-ISO ----------
-  {
+  await block("T-ISO-1", "isolation: outsider org D cannot read A's task, deliverable, receipt or wallet", async () => {
     const t = await d.call('GET', `/v1/tasks/${e1.id}`);
     const w = await nx.orgCall(oB.token, 'GET', `/v1/wallets/${oA.avail}`);
     const rc = await d.call('GET', `/v1/tasks/${e1.id}/receipt`);
@@ -808,7 +808,7 @@ async function main() {
     check('T-ISO-1', "outsider org D can't read A's task (404)", t.status === 404, t.text);
     check('T-ISO-2', "outsider org D can't read the task's deliverable or receipt (404); the verifier (a party) can", rc.status === 404 && party.status === 200 && party.json.latest_deliverable, rc.text);
     check('T-ISO-3', "org B can't read org A's wallet (404); A can", w.status === 404 && own.status === 200, w.text);
-  }
+  });
 
   // ---------- E2E-9: key revoked mid-task ----------
   await block("E2E-9", "A\\'s key revoked mid-task -> new requests 401 KEY_REVOKED; the in-f...", async () => {
@@ -822,7 +822,7 @@ async function main() {
   });
 
   // ---------- T-RL-1 ----------
-  {
+  await block("T-RL-1", "61st write in a minute -> 429 with Retry-After", async () => {
     const oR = await org('Org R (rate limit)', { mint: 1 * C1, policy: [1 * C1, 1 * C1, 1 * C1] });
     const rr = await agent(oR, 'agent-r', 'Client R');
     let codes = [];
@@ -831,10 +831,10 @@ async function main() {
     // verifyEndpoint already used 1 write, so writes 2..60 pass through and the 60th task call is the 61st write.
     const first429 = codes.indexOf(429);
     check('T-RL-1', '61st write in a minute -> 429 with Retry-After', first429 === 59 && last.status === 429 && last.headers.get('retry-after') !== null, `first429=${first429} codes=${[...new Set(codes)]}`);
-  }
+  });
 
   // ---------- M4-LOAD: concurrency load + idempotency storm ----------
-  {
+  await block("M4-LOAD-2", "idempotency storm: 8 concurrent same-key creates -> at most ONE tas...", async () => {
     const oL = await org('Org LOAD', { mint: 80 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
     const xl = await agent(oL, 'agent-load', 'Client LOAD');
     const bl = await worker(oB, 'site-analysis-b-load2', 3 * C1);
@@ -865,10 +865,10 @@ async function main() {
     for (const t of created) { const rv = await nx.adminCall('POST', `/v1/tasks/${t}/cancel`, {}); }
     const health = await nx.raw('GET', '/v1/health');
     check('M4-LOAD-3', 'server healthy after the load and the storm', health.status === 200, health.text);
-  }
+  });
 
   // ---------- M4-LOAD tier 2: escalation (K=30) + money invariants under load ----------
-  {
+  await block("M4-LOAD-4", "load: 60 writes/min/agent across 7 agents stays under the limit", async () => {
     const oH = await org('Org LOAD4', { mint: 200 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
     // 60 writes/min/agent: 3 client agents (21 writes each), 3 workers (30 each), 1 verifier (30).
     const xhs = await Promise.all([0, 1, 2].map((i) => agent(oH, `agent-load4-c${i}`, `Client LOAD4 ${i}`)));
@@ -898,10 +898,10 @@ async function main() {
     check('M4-LOAD-5', `money invariants after the load: client spent exactly ${K}*3cr (budget 5cr, price 3cr, remainder released), worker +${K}*2.85cr, fees +${K}*0.15cr`,
       clientAfter === 200 * C1 - K * price && bAfter - bBefore === K * (price - fee) && feeAfter - feeBefore === K * fee,
       `client=${clientAfter} workerDelta=${bAfter - bBefore} feeDelta=${feeAfter - feeBefore}`);
-  }
+  });
 
   // ---------- M4-CHAOS: deadline sweep under concurrency ----------
-  {
+  await block("M4-CHAOS-1", "6 expired RUNNING tasks swept by TWO concurrent sweep calls -> all ...", async () => {
     const oG = await org('Org CHAOS', { mint: 60 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
     const xg = await agent(oG, 'agent-chaos', 'Client CHAOS');
     const bg = await worker(oB, 'site-analysis-b-chaos', 3 * C1);
@@ -924,10 +924,10 @@ async function main() {
     check('M4-CHAOS-2', 'expired QUOTED and DISCOVERING tasks -> EXPIRED with NO refund txn (no escrow was reserved)',
       quoted.status === 201 && q2.status === 201 && discovering.status === 201 && st(quoted.json.id) === 'EXPIRED' && st(discovering.json.id) === 'EXPIRED' && rCount(quoted.json.id) === 0 && rCount(discovering.json.id) === 0,
       `quoted=${st(quoted.json.id)}/${rCount(quoted.json.id)} discovering=${st(discovering.json.id)}/${rCount(discovering.json.id)}`);
-  }
+  });
 
   // ---------- M4-CHAOS-3: settle vs dispute race ----------
-  {
+  await block("M4-CHAOS-3", "settle vs dispute race on 6 VERIFIED tasks: per task exactly ONE wi...", async () => {
     const oG2 = await org('Org CHAOS2', { mint: 60 * C1, policy: [5 * C1, 500 * C1, 500 * C1] });
     const xg2 = await agent(oG2, 'agent-chaos2', 'Client CHAOS2');
     const bg2 = await worker(oB, 'site-analysis-b-chaos2', 3 * C1);
@@ -953,10 +953,10 @@ async function main() {
     if (bad.length || !outcomes.every((o) => !o.err && o.dsp < 500)) console.log('CHAOS3 full outcomes (unsliced):', JSON.stringify(outcomes));
     check('M4-CHAOS-3', 'settle vs dispute race on 6 VERIFIED tasks: per task exactly ONE winner (settle XOR dispute), never both, no 5xx',
       bad.length === 0 && outcomes.every((o) => !o.err && o.dsp < 500), JSON.stringify(outcomes));
-  }
+  });
 
   // ---------- global invariants + T-LOG-1 + T-AUD-1 ----------
-  {
+  await block("INV-LEDGER", "whole ledger sums to 0; every transaction balances; no non-mint wal...", async () => {
     const neg = Number(sql("SELECT count(*) FROM wallet_balances WHERE kind<>'nexus_mint' AND balance_micro<0"));
     const unbalanced = Number(sql('SELECT count(*) FROM (SELECT transaction_id FROM ledger_entries GROUP BY 1 HAVING sum(amount_micro)<>0) s'));
     check('INV-LEDGER', 'whole ledger sums to 0; every transaction balances; no non-mint wallet negative', ledgerSum() === 0 && unbalanced === 0 && neg === 0, `sum=${ledgerSum()} unbalanced=${unbalanced} neg=${neg}`);
@@ -969,10 +969,10 @@ async function main() {
     sql("ALTER TABLE audit_logs DISABLE TRIGGER audit_logs_immutable; UPDATE audit_logs SET details = '{\"tampered\":true}' WHERE id = 3; ALTER TABLE audit_logs ENABLE TRIGGER audit_logs_immutable;");
     const broken = (await nx.adminCall('GET', '/v1/audit/verify')).json;
     check('T-AUD-1', 'audit hash chain recomputes from row 1; editing one row (as DB superuser) breaks it at that row', ok.chain_ok && !broken.chain_ok && broken.first_broken_id === 3, `${JSON.stringify(ok)} ${JSON.stringify(broken)}`);
-  }
+  });
 
   // ---------- K-0 (ADR-039): the receipt key chain is published and consistent, with no private material ----------
-  {
+  await block("K-0", "GET /v1/nexus/keys publishes the chain, agrees with /v1/nexus/key, ...", async () => {
     const keys = await nx.adminCall('GET', '/v1/nexus/keys');
     const single = await nx.adminCall('GET', '/v1/nexus/key');
     const kj = keys.json || {};
@@ -986,10 +986,10 @@ async function main() {
       chain.length >= 1 && genesis.kid === kj.active_kid && genesis.attestation === null && genesis.alg === 'EdDSA' &&
       typeof genesis.created_at_epoch === 'number' && active.rotation_due_epoch === genesis.created_at_epoch + 90 * 86400 && noSecret,
       `${keys.status} chain=${chain.length} ok=${kj.chain_ok} broken=${kj.broken_at} ${body.slice(0, 200)}`);
-  }
+  });
 
   // ---------- E2E-10: SSE on GET /v1/tasks/{id}/events (Accept: text/event-stream) ----------
-  {
+  await block("E2E-10", "SSE: Accept: text/event-stream replays the history, tails the cance...", async () => {
     const o = await org('sse-org', { mint: 20 * C1, policy: [5 * C1, 20 * C1, 40 * C1] });
     const req = await agent(o, 'sse-req', 'SSE Requester');
     const wrk = await worker(o, 'sse-wrk', 3 * C1);
@@ -1025,10 +1025,10 @@ async function main() {
     check('E2E-10', 'SSE: Accept: text/event-stream replays the history, tails the cancel through to the terminal state, closes itself; the plain GET still returns the JSON list',
       resp.status === 200 && ctype.includes('text/event-stream') && ids.length >= 1 && ids.every((n, i) => i === 0 || n > ids[i - 1]) && body.includes('CANCELLED') && sawEnd && cx.status === 200 && Array.isArray(jsonEvents.json) && jsonEvents.json.length >= ids.length,
       `${resp.status} ${ctype} ids=${ids} end=${sawEnd} cancel=${cx.status} json=${Array.isArray(jsonEvents.json) ? jsonEvents.json.length : String(jsonEvents.text).slice(0, 80)}`);
-  }
+  });
 
   // ---------- ADM-1 (ADR-041): admin tokens carry scopes, expire and revoke ----------
-  {
+  await block("ADM-1", "ADR-041: a minted token carries only its scopes (read works, regist...", async () => {
     const mint = await nx.mintCall('POST', '/v1/admin/tokens', { name: 'e2e-admin', scopes: ['read'], expires_in_days: 1 });
     const tok = mint.json && mint.json.token ? mint.json.token : '';
     const asTok = (method, path, obj) => nx.raw(method, path, {
@@ -1047,16 +1047,16 @@ async function main() {
     check('ADM-1', 'ADR-041: a minted token carries only its scopes (read works, registry:write is 403), the list shows metadata but never a value, an unknown scope is refused, and the token dies the moment it is revoked',
       mint.status === 201 && typeof tok === 'string' && tok.startsWith('nxs_admin_') && Boolean(row) && row.revoked_at === null && allowed.status === 200 && denied.status === 403 && badScope.status === 400 && rev.status === 200 && afterRevoke.status === 401 && Boolean(revokedRow) && typeof revokedRow.revoked_at === 'string',
       `mint=${mint.status} listed=${listed.status} allowed=${allowed.status} denied=${denied.status} bad=${badScope.status} rev=${rev.status} after=${afterRevoke.status}`);
-  }
+  });
 
   // ---------- ADM-2 (ADR-041 step 2): this suite does not run on the root token ----------
-  {
+  await block("ADM-2", "ADR-041 step 2: the suite's admin token has no tokens:admin", async () => {
     const opsMint = await nx.raw('POST', '/v1/admin/tokens', { body: JSON.stringify({ name: 'ops-cannot-mint', scopes: ['read'], expires_in_days: 1 }), headers: { authorization: `Bearer ${nx.admin}`, 'idempotency-key': nx.idem() } });
     const opsList = await nx.adminCall('GET', '/v1/admin/tokens');
     check('ADM-2', "ADR-041 step 2: the suite's admin token is a minted token without tokens:admin (minting with it is 403, listing tokens is 403), so no check above depends on the root token",
       Boolean(nx.admin) && nx.admin !== nx.root && opsMint.status === 403 && opsList.status === 403,
       `mint=${opsMint.status} list=${opsList.status} same=${nx.admin === nx.root}`);
-  }
+  });
 
   // Proof the guard can fail: E2E_GUARD_SELFTEST=1 makes one block throw on purpose and asserts the guard turned it
   // into a named FAIL instead of killing the run. Unset in CI, so the suite's own count is unchanged there.
