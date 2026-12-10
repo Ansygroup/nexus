@@ -10,11 +10,23 @@
 //! - `exec` on a stopped container fails at the daemon (measured: rc=1), so the core must not treat "we created it"
 //!   as "it is running". State is read from the row and checked before anything is executed.
 //!
-//! The routes that use this land in the next slice; they are mounted only when `NEXUS_CONTAINER_LIFECYCLE=1`, and
-//! that flag refuses to boot without a Docker daemon.
-#![allow(dead_code)] // the routes arrive in the next slice; the rules and their tests arrive here first.
+//! The routes below are mounted only when `NEXUS_CONTAINER_LIFECYCLE=1`, and that flag refuses to boot without a
+//! Docker daemon and an image to create containers from. Off by default, like every other router (2026-12-10).
 
+use crate::auth::{self, AppState};
+use crate::error::{ApiError, ApiResult};
+use crate::registry::{reply, S};
+use axum::body::Bytes;
+use axum::extract::Path;
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
+use axum::response::Response;
+use axum::routing::post;
+use axum::Router;
+use serde_json::{json, Value};
+use sqlx::Row;
+use std::sync::Arc;
 use std::time::Duration;
+use uuid::Uuid;
 
 /// Fail-closed switch, the same shape as `NEXUS_DOCKER_DISPATCH`: absent or anything but "1" means off.
 pub const FLAG: &str = "NEXUS_CONTAINER_LIFECYCLE";
@@ -94,16 +106,271 @@ pub fn flag_on() -> bool {
     std::env::var(FLAG).map(|v| v == "1").unwrap_or(false)
 }
 
+/// The image a lifecycle container runs. No default: a default image is a choice about what the user's code runs
+/// inside, so the flag is only honourable when someone said which one.
+pub const IMAGE_ENV: &str = "NEXUS_CONTAINER_IMAGE";
+/// Where a project's workspace lives on this host; mounted at /workspace inside the container.
+pub const WORKSPACE_ROOT_ENV: &str = "NEXUS_CONTAINER_WORKSPACE_ROOT";
+
+pub fn image() -> Option<String> {
+    std::env::var(IMAGE_ENV).ok().filter(|v| !v.trim().is_empty())
+}
+
+pub fn workspace_root() -> String {
+    std::env::var(WORKSPACE_ROOT_ENV).ok().filter(|v| !v.trim().is_empty()).unwrap_or_else(|| "/tmp/nexus-workspaces".into())
+}
+
 /// Fail-closed boot check. Returns the reason the flag cannot be honoured, or None when the flag is off.
-/// `docker_ok` is passed in so the rule can be tested without a daemon.
-pub fn boot_check(flag: bool, docker_ok: bool) -> Result<(), String> {
+/// `docker_ok` and `image` are passed in so the rule can be tested without a daemon or an environment.
+pub fn boot_check(flag: bool, docker_ok: bool, image: Option<&str>) -> Result<(), String> {
     if !flag {
         return Ok(());
     }
     if !docker_ok {
         return Err(format!("{}=1 needs a Docker daemon: the lifecycle routes create real containers", FLAG));
     }
+    if image.map(|i| i.trim().is_empty()).unwrap_or(true) {
+        return Err(format!("{}=1 needs {}: there is no default image, because that decides what the user's code runs inside", FLAG, IMAGE_ENV));
+    }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The Docker client. A trait so the route logic can be tested without a daemon: every rule that decides whether a
+// container is created, reused or stopped is checked against a fake, and only the four command lines are checked
+// against the CLI's own arguments.
+// ---------------------------------------------------------------------------------------------------------------
+
+pub trait DockerClient: Send + Sync {
+    fn create(&self, name: &str, image: &str, workspace: &str) -> Result<String, String>;
+    fn start(&self, id: &str) -> Result<(), String>;
+    fn stop(&self, id: &str) -> Result<(), String>;
+    fn state(&self, id: &str) -> Result<State, String>;
+}
+
+/// The real client: the `docker` CLI, one process per call, no shell.
+pub struct CliDocker {
+    pub bin: String,
+}
+
+impl CliDocker {
+    pub fn new() -> CliDocker {
+        CliDocker { bin: std::env::var("NEXUS_DOCKER_BIN").unwrap_or_else(|_| "docker".into()) }
+    }
+
+    fn run(&self, args: &[String]) -> Result<String, String> {
+        let out = std::process::Command::new(&self.bin).args(args).output().map_err(|e| format!("docker {}: {}", args.first().cloned().unwrap_or_default(), e))?;
+        if !out.status.success() {
+            return Err(format!("docker {} exited {}: {}", args.first().cloned().unwrap_or_default(), out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stderr).trim()));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+}
+
+/// `docker create` with exactly the flags the measurement used: a name, the workspace mounted at /workspace, a
+/// label so the reaper can never mistake someone else's container for ours, and a process that stays alive so the
+/// container is `running` rather than exited the moment it starts.
+pub fn create_args(name: &str, image: &str, workspace: &str) -> Vec<String> {
+    vec!["create".into(), "--name".into(), name.into(),
+         "--label".into(), "nexus.agentverse=container-lifecycle".into(),
+         "-v".into(), format!("{}:/workspace", workspace),
+         "-w".into(), "/workspace".into(),
+         image.into(), "sleep".into(), "infinity".into()]
+}
+
+/// `docker inspect --format {{.State.Status}}` prints one of created / running / exited / paused / dead.
+/// Only the first three map to a lifecycle state; anything else is an error rather than a guess, because a paused
+/// or dead container must not be reported as usable.
+pub fn parse_state(out: &str) -> Result<State, String> {
+    match out.trim() {
+        "created" => Ok(State::Created),
+        "running" => Ok(State::Running),
+        "exited" => Ok(State::Stopped),
+        other => Err(format!("unexpected docker state {:?}", other)),
+    }
+}
+
+impl DockerClient for CliDocker {
+    fn create(&self, name: &str, image: &str, workspace: &str) -> Result<String, String> {
+        self.run(&create_args(name, image, workspace))
+    }
+    fn start(&self, id: &str) -> Result<(), String> {
+        self.run(&["start".into(), id.into()]).map(|_| ())
+    }
+    fn stop(&self, id: &str) -> Result<(), String> {
+        self.run(&["stop".into(), "--time".into(), "5".into(), id.into()]).map(|_| ())
+    }
+    fn state(&self, id: &str) -> Result<State, String> {
+        parse_state(&self.run(&["inspect".into(), "--format".into(), "{{.State.Status}}".into(), id.into()])?)
+    }
+}
+
+/// The router. Mounted only when the flag is on; with the flag off it does not exist, so a caller cannot tell a
+/// closed route from a route that was never built.
+pub fn routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/v1/projects/{project_id}/container", post(open).get(current))
+        .route("/v1/projects/{project_id}/container/stop", post(stop_one))
+        .route("/v1/projects/{project_id}/container/start", post(start_one))
+        .route("/v1/sandbox/containers/reap", post(reap))
+}
+
+fn row_json(r: &sqlx::postgres::PgRow) -> Value {
+    json!({
+        "id": r.get::<Uuid, _>("id"),
+        "project_id": r.get::<Uuid, _>("project_id"),
+        "container_id": r.get::<String, _>("container_id"),
+        "state": r.get::<String, _>("state"),
+        "host": r.get::<String, _>("host"),
+        "created_at": r.get::<chrono::DateTime<chrono::Utc>, _>("created_at"),
+        "started_at": r.get::<Option<chrono::DateTime<chrono::Utc>>, _>("started_at"),
+        "last_used_at": r.get::<chrono::DateTime<chrono::Utc>, _>("last_used_at"),
+    })
+}
+
+// A macro rather than a const: sqlx 0.9 refuses a string built at runtime unless it is asserted safe, and that
+// check is only worth having if it stays on. `concat!` over literals gives every query a `&'static str`, the same
+// shape approvals.rs uses, so the audit sqlx asks for is a fact about the code rather than a promise in a comment.
+macro_rules! cols { () => { "id, project_id, container_id, state, host, created_at, started_at, last_used_at" }; }
+
+/// The project, only if it belongs to the caller's org. A project id from another org must look like one that does
+/// not exist, not like one that exists and was refused.
+async fn owned_project(st: &AppState, org: Uuid, project_id: Uuid) -> ApiResult<()> {
+    let found: Option<Uuid> = sqlx::query_scalar("SELECT id FROM projects WHERE id=$1 AND org_id=$2")
+        .bind(project_id).bind(org).fetch_optional(&st.pool).await?;
+    match found {
+        Some(_) => Ok(()),
+        None => Err(ApiError::not_found()),
+    }
+}
+
+fn docker() -> CliDocker {
+    CliDocker::new()
+}
+
+/// POST /v1/projects/{id}/container: bring this project's container up, reusing what is already there.
+/// - a running row is returned as-is (the measurement says a second mount would be a second workspace);
+/// - a stopped row is started again, same container id (measured: stop/start 1.33 s, same id);
+/// - no row means create, start and record.
+pub async fn open(st: S, Path(project_id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap, body: Bytes) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &body).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    owned_project(&st, org, project_id).await?;
+    let img = image().ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "NO_IMAGE", format!("{} is not set", IMAGE_ENV)))?;
+    let d = docker();
+    let existing = sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers WHERE project_id=$1"))
+        .bind(project_id).fetch_optional(&st.pool).await?;
+    if let Some(r) = existing {
+        let id: String = r.get("container_id");
+        let state = State::parse(&r.get::<String, _>("state")).unwrap_or(State::Stopped);
+        // Trust the row only as far as the daemon confirms it: the daemon is the truth about what is running.
+        let live = d.state(&id).unwrap_or(State::Stopped);
+        if live == State::Running {
+            sqlx::query("UPDATE project_containers SET last_used_at=now() WHERE project_id=$1").bind(project_id).execute(&st.pool).await?;
+            return Ok(reply(StatusCode::OK, json!({"container": row_json(&r), "reused": true})));
+        }
+        if state.can_start() {
+            d.start(&id).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "DOCKER_START_FAILED", e))?;
+            let r = sqlx::query(concat!("UPDATE project_containers SET state='running', started_at=now(), last_used_at=now() WHERE project_id=$1 RETURNING ", cols!()))
+                .bind(project_id).fetch_one(&st.pool).await?;
+            return Ok(reply(StatusCode::OK, json!({"container": row_json(&r), "reused": true})));
+        }
+    }
+    let name = format!("nexus-proj-{}", project_id);
+    let workspace = format!("{}/{}", workspace_root(), project_id);
+    std::fs::create_dir_all(&workspace).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "WORKSPACE", format!("{}: {}", workspace, e)))?;
+    let container_id = d.create(&name, &img, &workspace).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "DOCKER_CREATE_FAILED", e))?;
+    d.start(&container_id).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "DOCKER_START_FAILED", e))?;
+    let r = sqlx::query(concat!("INSERT INTO project_containers(id, project_id, container_id, state, host, started_at) VALUES (gen_random_uuid(),$1,$2,'running',$3,now()) ON CONFLICT (project_id) WHERE state <> 'stopped' DO UPDATE SET state='running', started_at=now(), last_used_at=now() RETURNING ", cols!()))
+        .bind(project_id).bind(&container_id).bind(&workspace).fetch_one(&st.pool).await?;
+    Ok(reply(StatusCode::CREATED, json!({"container": row_json(&r), "reused": false})))
+}
+
+pub async fn current(st: S, Path(project_id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
+    owned_project(&st, caller.org(), project_id).await?;
+    let r = sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers WHERE project_id=$1"))
+        .bind(project_id).fetch_optional(&st.pool).await?;
+    match r {
+        Some(r) => Ok(reply(StatusCode::OK, json!({"container": row_json(&r)}))),
+        None => Ok(reply(StatusCode::OK, json!({"container": Value::Null}))),
+    }
+}
+
+async fn set_state(st: &AppState, org: Uuid, project_id: Uuid, want: State) -> ApiResult<Response> {
+    owned_project(st, org, project_id).await?;
+    let r = sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers WHERE project_id=$1"))
+        .bind(project_id).fetch_optional(&st.pool).await?;
+    let r = r.ok_or_else(ApiError::not_found)?;
+    let id: String = r.get("container_id");
+    let from = State::parse(&r.get::<String, _>("state")).unwrap_or(State::Stopped);
+    if want == State::Stopped && !from.can_stop() {
+        return Err(ApiError::conflict("NOT_RUNNING", "only a running container can be stopped"));
+    }
+    from.transition(want).map_err(|e| ApiError::conflict("ILLEGAL_TRANSITION", e))?;
+    let d = docker();
+    match want {
+        State::Running => d.start(&id).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "DOCKER_START_FAILED", e))?,
+        State::Stopped => d.stop(&id).map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, "DOCKER_STOP_FAILED", e))?,
+        State::Created => {}
+    }
+    let r = sqlx::query(concat!("UPDATE project_containers SET state=$2, started_at=CASE WHEN $2='running' THEN now() ELSE started_at END, last_used_at=now() WHERE project_id=$1 RETURNING ", cols!()))
+        .bind(project_id).bind(want.as_str()).fetch_one(&st.pool).await?;
+    Ok(reply(StatusCode::OK, json!({"container": row_json(&r)})))
+}
+
+pub async fn stop_one(st: S, Path(project_id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    set_state(&st, org, project_id, State::Stopped).await
+}
+
+pub async fn start_one(st: S, Path(project_id): Path<Uuid>, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    set_state(&st, org, project_id, State::Running).await
+}
+
+/// POST /v1/sandbox/containers/reap: stop the running containers whose project has not used them for the TTL.
+/// Stopped, not deleted: the workspace stays, and the next open restarts the same id.
+pub async fn reap(st: S, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
+    let org = caller.org();
+    st.rate(org, "write")?;
+    let r = Reaper::from_env();
+    let secs = r.ttl.as_secs() as i64;
+    let rows = sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers WHERE state='running' AND last_used_at < now() - make_interval(secs => $1) AND project_id IN (SELECT id FROM projects WHERE org_id=$2)"))
+        .bind(secs).bind(org).fetch_all(&st.pool).await?;
+    let d = docker();
+    let mut stopped = Vec::new();
+    let mut failed = Vec::new();
+    for row in rows {
+        let id: String = row.get("container_id");
+        let project_id: Uuid = row.get("project_id");
+        // The SQL above is the index scan; this is the rule itself, so "due" is decided in one place that a test
+        // can reach without a database.
+        let last_used: chrono::DateTime<chrono::Utc> = row.get("last_used_at");
+        let idle = (chrono::Utc::now() - last_used).to_std().unwrap_or_default();
+        if !r.due(State::Running, idle) {
+            continue;
+        }
+        match d.stop(&id) {
+            Ok(()) => {
+                sqlx::query("UPDATE project_containers SET state='stopped' WHERE project_id=$1").bind(project_id).execute(&st.pool).await?;
+                stopped.push(project_id);
+            }
+            Err(e) => failed.push(json!({"project_id": project_id, "error": e})),
+        }
+    }
+    Ok(reply(StatusCode::OK, json!({"ttl_seconds": secs, "stopped": stopped, "failed": failed})))
 }
 
 #[cfg(test)]
@@ -175,10 +442,43 @@ mod tests {
 
     #[test]
     fn the_boot_check_refuses_the_flag_without_a_daemon_and_allows_it_off() {
-        assert!(boot_check(false, false).is_ok(), "flag off: nothing to check, the routes do not exist");
-        assert!(boot_check(false, true).is_ok());
-        let e = boot_check(true, false).unwrap_err();
+        assert!(boot_check(false, false, None).is_ok(), "flag off: nothing to check, the routes do not exist");
+        assert!(boot_check(false, true, None).is_ok());
+        let e = boot_check(true, false, Some("img:1")).unwrap_err();
         assert!(e.contains("Docker daemon"), "{}", e);
-        assert!(boot_check(true, true).is_ok());
+        assert!(boot_check(true, true, Some("img:1")).is_ok());
+    }
+
+    #[test]
+    fn the_boot_check_refuses_the_flag_without_an_image() {
+        // there is no default image: a default would be a silent choice about what the user's code runs inside
+        for img in [None, Some(""), Some("   ")] {
+            let e = boot_check(true, true, img).unwrap_err();
+            assert!(e.contains(IMAGE_ENV), "{:?} -> {}", img, e);
+        }
+        assert!(boot_check(true, true, Some("python:3.12-slim")).is_ok());
+    }
+
+    #[test]
+    fn create_args_mount_the_workspace_and_label_the_container() {
+        let a = create_args("nexus-proj-abc", "python:3.12-slim", "/tmp/ws/abc");
+        assert_eq!(a[0], "create");
+        assert_eq!(a[a.iter().position(|x| x == "--label").unwrap() + 1], "nexus.agentverse=container-lifecycle");
+        assert!(a.contains(&"/tmp/ws/abc:/workspace".to_string()), "{:?}", a);
+        assert_eq!(a[a.len() - 3], "python:3.12-slim");
+        assert_eq!(&a[a.len() - 2..], &["sleep".to_string(), "infinity".to_string()]);
+        assert!(a.contains(&"--name".to_string()));
+    }
+
+    #[test]
+    fn only_three_docker_states_map_to_a_lifecycle_state() {
+        assert_eq!(parse_state("running\n").unwrap(), State::Running);
+        assert_eq!(parse_state("created").unwrap(), State::Created);
+        assert_eq!(parse_state("exited").unwrap(), State::Stopped);
+        // paused and dead are not "stopped": a paused container must not be reported as usable, and a dead one is
+        // not a row we can start again
+        for other in ["paused", "dead", "restarting", ""] {
+            assert!(parse_state(other).is_err(), "{:?} must not map to a state", other);
+        }
     }
 }

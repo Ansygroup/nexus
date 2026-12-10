@@ -106,3 +106,25 @@ All six checks passed in that run:
 
 What this does not prove: a persistent host. A runner is created and destroyed per job, so "stays up between runs"
 is still unmeasured, and that remains an owner decision.
+
+## Slice 2: the routes and the Docker client (2026-12-10)
+
+Slice 1 measured the lifecycle and wrote the rules (`services/core/src/containers.rs`): which transitions are
+legal, which containers a reaper may stop, and the flag. This slice makes the rules reachable, and nothing else.
+
+- `POST /v1/projects/{id}/container` creates and starts, or reuses: a running row comes back as-is, a stopped row
+  is started again with the same container id, and only a project with no row gets a new container. The daemon
+  confirms the state before the row is trusted, because a row is what the core believes, not what is running.
+- `POST .../container/stop` and `.../start` move one row through `State::transition`; stopping a stopped container
+  is `409 NOT_RUNNING`, not a success.
+- `POST /v1/sandbox/containers/reap` stops the running containers whose project has been idle past the TTL. It
+  stops, never deletes: the workspace is the thing worth keeping.
+- Every route is mounted only when `NEXUS_CONTAINER_LIFECYCLE=1`. The flag refuses to boot without a Docker
+  daemon **and** without `NEXUS_CONTAINER_IMAGE` - there is no default image, because a default would be a silent
+  choice about what the user's code runs inside.
+
+Proof, all on 2026-12-10: `cargo test containers::` 11/11; `sim/container_lifecycle_e2e.mjs` 13/13 with the flag on
+against `sim/fake_docker.sh` (create once, reuse the same id, cross-org 404, stop, restart the same id, reap, a
+second reap stops nothing) and 4/4 with the flag off (every route 404, no row written). Boot refusals, run
+literally: `refusing to start: NEXUS_CONTAINER_LIFECYCLE=1 needs a Docker daemon: the lifecycle routes create real
+containers` (exit 4) and `... needs NEXUS_CONTAINER_IMAGE: there is no default image ...` (exit 4).
