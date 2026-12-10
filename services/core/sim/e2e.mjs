@@ -132,6 +132,9 @@ async function main() {
 
   // ADR-041 step 2: the suite does its admin work on minted, scoped tokens. The root token is used here,
   // once, to mint them, and nowhere else in the run; nx.mintCall is the only route that can mint.
+  // Deliberately NOT wrapped in block(): this setup block holds no check, so a guard here would only name the setup
+  // failure and then let ~118 downstream checks fail one by one instead of stopping at the real cause. A broken
+  // setup must stop the run. Left bare on purpose - do not "fix" it.
   {
     await mintSuiteTokens(nx, 'e2e-suite');
     console.log('# admin calls run on minted scoped tokens: e2e-suite-ops (5 scopes, no tokens:admin) + e2e-suite-mint (tokens:admin only)');
