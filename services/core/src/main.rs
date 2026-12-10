@@ -13,6 +13,7 @@ mod approvals;
 mod auth;
 mod canon;
 mod capabilities;
+mod containers; // ADR-046: the lifecycle rules for a per-project container that stays up
 mod db;
 mod error;
 mod github;
@@ -42,7 +43,7 @@ use sqlx::Row;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-const MIGRATIONS: [(&str, &str); 22] = [
+const MIGRATIONS: [(&str, &str); 23] = [
     ("0001_phase0_schema", include_str!("../migrations/0001_phase0_schema.sql")),
     ("0002_phase1_m1", include_str!("../migrations/0002_phase1_m1.sql")),
     ("0003_phase1_m2", include_str!("../migrations/0003_phase1_m2.sql")),
@@ -73,6 +74,7 @@ const MIGRATIONS: [(&str, &str); 22] = [
     ("0020_runtime_profile_container_us", include_str!("../migrations/0020_runtime_profile_container_us.sql")),
     ("0021_locally_proved_level", include_str!("../migrations/0021_locally_proved_level.sql")),
     ("0022_local_probe_runtime_profile", include_str!("../migrations/0022_local_probe_runtime_profile.sql")),
+    ("0023_project_containers", include_str!("../migrations/0023_project_containers.sql")),
 ];
 
 fn env(k: &str, d: &str) -> String { std::env::var(k).unwrap_or_else(|_| d.to_string()) }
@@ -176,6 +178,14 @@ async fn main() {
     if env("NEXUS_APPLY_MIGRATIONS", "0") == "1" {
         // ADR-042: only the migrations the ledger does not have yet run; a restart is a no-op.
         migrations::apply(&pool, &MIGRATIONS).await.unwrap_or_else(|e| panic!("migrations failed: {}", e));
+    }
+    // ADR-046: the container-lifecycle routes are off unless NEXUS_CONTAINER_LIFECYCLE=1, and that flag refuses
+    // to boot without a Docker daemon instead of opening routes that could only answer with an error. Checked here,
+    // before the router is built, so a misconfigured boot fails at the door the way NEXUS_DOCKER_DISPATCH does.
+    let docker_ok = std::process::Command::new("docker").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
+    if let Err(e) = containers::boot_check(containers::flag_on(), docker_ok) {
+        eprintln!("refusing to start: {}", e);
+        std::process::exit(4);
     }
     // Opt-in profile enable (ADR-022): NEXUS_ENABLE_RUNTIME_PROFILES=gha-standard,... flips seeded
     // runtime_profiles rows to enabled for this boot only (env-scoped, not a schema change).
