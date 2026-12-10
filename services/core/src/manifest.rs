@@ -59,6 +59,43 @@ fn valid_key(k: &str) -> bool {
         })
 }
 
+/// The kinds a declared output may be. A closed set, because "kind" is what a later reader trusts when it opens
+/// the file: an unknown kind would be a promise nobody can keep.
+pub const OUTPUT_KINDS: [&str; 3] = ["json", "text", "binary"];
+
+/// Validate `io.outputs`: at most 20 items of `{path, kind}`. The path is relative to the project workspace, so an
+/// absolute path or a `..` segment is refused here rather than resolved later: a manifest that can name a path
+/// outside the workspace is a manifest that can ask the core to read something it must not.
+pub fn check_outputs(v: &Value, path: &str) -> Vec<Issue> {
+    let mut out = Vec::new();
+    let items = match v.as_array() {
+        Some(a) => a,
+        None => { out.push(Issue::new(path.to_string(), "bad_outputs", "outputs must be a list of {path, kind}")); return out; }
+    };
+    if items.len() > 20 {
+        out.push(Issue::new(path.to_string(), "bad_outputs", format!("outputs has {} items, the limit is 20", items.len())));
+    }
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    for (i, item) in items.iter().enumerate() {
+        let p = format!("{}/{}", path, i);
+        if item.as_object().map(|o| o.keys().all(|k| k == "path" || k == "kind")).unwrap_or(false) == false {
+            out.push(Issue::new(p.clone(), "bad_outputs", "each output is exactly {path, kind}"));
+            continue;
+        }
+        let pth = item["path"].as_str().unwrap_or("");
+        let ok_path = !pth.is_empty() && pth.len() <= 200 && !pth.starts_with('/') && !pth.split('/').any(|seg| seg == ".." || seg.is_empty());
+        if !ok_path {
+            out.push(Issue::new(p.clone(), "bad_output_path", "output path must be relative to the workspace, 1..200 chars, with no empty or `..` segment"));
+        } else if !seen.insert(pth) {
+            out.push(Issue::new(p.clone(), "duplicate_output", format!("output `{}` is declared twice", pth)));
+        }
+        if !OUTPUT_KINDS.contains(&item["kind"].as_str().unwrap_or("")) {
+            out.push(Issue::new(p, "bad_output_kind", format!("kind must be one of {}", OUTPUT_KINDS.join("|"))));
+        }
+    }
+    out
+}
+
 fn only_keys(v: &Value, path: &str, allowed: &[&str], out: &mut Vec<Issue>) {
     if let Some(o) = v.as_object() {
         for k in o.keys() {
@@ -164,10 +201,16 @@ pub fn validate_manifest(m: &Value, expected_sha: &str) -> Vec<Issue> {
         }
         if v11 && c.get("io").is_some() {
             let ip = format!("{}/io", p);
-            only_keys(&c["io"], &ip, &["input_mode", "output_mode"], &mut out);
+            only_keys(&c["io"], &ip, &["input_mode", "output_mode", "outputs"], &mut out);
             let im = matches!(c["io"]["input_mode"].as_str(), Some("argv" | "stdin_json" | "file_json" | "http"));
             let om = matches!(c["io"]["output_mode"].as_str(), Some("stdout_json" | "file_json" | "http"));
-            if !im || !om { out.push(Issue::new(ip, "bad_io", "io needs input_mode argv|stdin_json|file_json|http and output_mode stdout_json|file_json|http")); }
+            if !im || !om { out.push(Issue::new(ip.clone(), "bad_io", "io needs input_mode argv|stdin_json|file_json|http and output_mode stdout_json|file_json|http")); }
+            // 2026-12-10: a capability declares the files it is expected to produce. A run may not be recorded as
+            // successful unless every one of them exists and is not empty, so "succeeded" cannot mean "ran and
+            // wrote nothing". Declared here, checked where the run is recorded (capabilities::outputs_checked).
+            if let Some(outs) = c["io"].get("outputs") {
+                out.extend(check_outputs(outs, &format!("{}/outputs", ip)));
+            }
         }
         match c["key"].as_str() {
             Some(k) if valid_key(k) => {
@@ -472,4 +515,28 @@ mod tests {
         assert_eq!(n, 40);
     }
 
+
+    #[test]
+    fn declared_outputs_are_validated_against_the_workspace_rules() {
+        let ok = serde_json::json!([{"path": "out/report.json", "kind": "json"}, {"path": "notes.txt", "kind": "text"}]);
+        assert!(check_outputs(&ok, "io/outputs").is_empty(), "{:?}", check_outputs(&ok, "io/outputs"));
+        // an absolute path or a `..` segment would let a manifest name something outside the workspace
+        for bad in ["/etc/passwd", "../secrets", "a/../../b", "", "a//b"] {
+            let v = serde_json::json!([{"path": bad, "kind": "text"}]);
+            let issues = check_outputs(&v, "io/outputs");
+            assert!(issues.iter().any(|i| i.code == "bad_output_path"), "{:?} must be refused, got {:?}", bad, issues);
+        }
+        // kind is a closed set: a later reader trusts it when it opens the file
+        let v = serde_json::json!([{"path": "a.bin", "kind": "elf"}]);
+        assert!(check_outputs(&v, "io/outputs").iter().any(|i| i.code == "bad_output_kind"));
+        // the same file twice is a contradiction about what success means
+        let v = serde_json::json!([{"path": "a.json", "kind": "json"}, {"path": "a.json", "kind": "json"}]);
+        assert!(check_outputs(&v, "io/outputs").iter().any(|i| i.code == "duplicate_output"));
+        // an unexpected key is refused, not ignored
+        let v = serde_json::json!([{"path": "a.json", "kind": "json", "required": false}]);
+        assert!(check_outputs(&v, "io/outputs").iter().any(|i| i.code == "bad_outputs"));
+        // the limit is 20
+        let many: Vec<serde_json::Value> = (0..21).map(|n| serde_json::json!({"path": format!("f{}.txt", n), "kind": "text"})).collect();
+        assert!(check_outputs(&serde_json::json!(many), "io/outputs").iter().any(|i| i.code == "bad_outputs"));
+    }
 }

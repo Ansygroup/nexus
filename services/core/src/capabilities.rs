@@ -350,8 +350,13 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     }
     // ADR-044: the run gets its project's persistent workspace. The project comes from the capability's
     // own version row, never from the request body.
-    let pid: Uuid = sqlx::query("SELECT pv.project_id FROM capabilities c JOIN project_versions pv ON pv.id=c.project_version_id WHERE c.id=$1")
-        .bind(cap_id).fetch_one(&st.pool).await?.get(0);
+    // The manifest the capability came from, because `io` (and its declared outputs) is not a column: the version row
+    // holds the manifest the analysis read, and the capability is found in it by key.
+    let version = sqlx::query("SELECT pv.project_id, pv.manifest FROM capabilities c JOIN project_versions pv ON pv.id=c.project_version_id WHERE c.id=$1")
+        .bind(cap_id).fetch_one(&st.pool).await?;
+    let pid: Uuid = version.get(0);
+    let manifest_json: Value = version.get(1);
+    let io = manifest_json["capabilities"].as_array().and_then(|a| a.iter().find(|c| c["key"] == cap.get::<String, _>("key"))).map(|c| c["io"].clone()).unwrap_or(Value::Null);
     let eid = Uuid::new_v4();
     sqlx::query("INSERT INTO executions(id, org_id, capability_id, runtime_profile_id, adapter, idempotency_key, request_hash, input, timeout_seconds, status, estimated_cost_micro, routing) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued',$10,$11)")
         .bind(eid).bind(org).bind(cap_id).bind(chosen.profile.id).bind(&chosen.profile.adapter).bind(&key).bind(crate::canon::sha256_hex(&body))
@@ -362,6 +367,10 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     st.runtimes.count_submit();
     let receipt = adapter.submit(job).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?;
     let res = schema_checked(&cap.get::<Value, _>("output_schema"), adapter.status(&receipt.provider_execution_id).await.map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, e.code(), e.message()))?);
+    // 2026-12-10: the declared outputs are checked against the project workspace before this run can be recorded as
+    // successful. The path is the one the runtime mounts (ADR-044), built from the org and project, never from the body.
+    let ws = workspaces_root().join(org.to_string()).join(pid.to_string());
+    let res = outputs_checked(&io, Some(&ws), res);
     let row = sqlx::query("UPDATE executions SET provider_execution_id=$2, status=$3, result=$4, error=$5, usage=$6 WHERE id=$1 RETURNING *")
         .bind(eid).bind(&receipt.provider_execution_id).bind(res.status.as_str()).bind(&res.output).bind(&res.error).bind(&res.usage).fetch_one(&mut *tx).await?;
     // ADR-044: record the workspace this run used (row created on the first run, bumped on every run).
@@ -375,6 +384,44 @@ pub async fn create_execution(st: S, Path(cap_id): Path<Uuid>, m: Method, uri: U
     // ADR-045: the outcome is recorded for the daily digest, not pushed as its own message.
     crate::notify::record_event(&st.pool, Some(org), "execution", &eid.to_string(), res.status.as_str()).await;
     Ok(reply(StatusCode::CREATED, out))
+}
+
+/// The files a run declared it would produce, minus the ones that are not there. `declared` is `io.outputs` from
+/// the manifest; `root` is the project's workspace, the only path a run may write. A path that resolves outside the
+/// root is reported as missing rather than followed: the manifest is validated before it is stored, so reaching that
+/// branch means something is wrong and reading outside the workspace is not the way to find out what.
+pub fn missing_outputs(declared: &Value, root: &std::path::Path) -> Vec<String> {
+    let mut missing = Vec::new();
+    let items = match declared.as_array() { Some(a) => a, None => return missing };
+    for item in items {
+        let rel = item["path"].as_str().unwrap_or("");
+        if rel.is_empty() { continue; }
+        let candidate = root.join(rel);
+        let ok = candidate.canonicalize().ok().map(|c| c.starts_with(root) && c.is_file() && c.metadata().map(|m| m.len() > 0).unwrap_or(false)).unwrap_or(false);
+        if !ok { missing.push(rel.to_string()); }
+    }
+    missing
+}
+
+/// 2026-12-10: a capability that declares outputs may not be recorded as successful unless every one of them is
+/// there and non-empty. A missing file turns the run into `failed` with `missing_outputs`, never a success with
+/// nothing behind it - a row that says "succeeded" while the workspace is empty is a lie everything above it builds on.
+pub fn outputs_checked(io: &Value, root: Option<&std::path::Path>, mut res: runtime::RuntimeResult) -> runtime::RuntimeResult {
+    if res.status != RunStatus::Succeeded { return res; }
+    let declared = &io["outputs"];
+    let empty = declared.as_array().map(|a| a.is_empty()).unwrap_or(true);
+    if empty { return res; } // nothing declared: the schema check above is the whole contract
+    let missing = match root {
+        Some(r) => missing_outputs(declared, r),
+        // Declared but unverifiable is not success either: no workspace means the core cannot see what the run wrote.
+        None => declared.as_array().map(|a| a.iter().filter_map(|i| i["path"].as_str().map(str::to_string)).collect()).unwrap_or_default(),
+    };
+    if !missing.is_empty() {
+        res.status = RunStatus::Failed;
+        res.output = None;
+        res.error = Some(json!({"code": "missing_outputs", "message": format!("the run declared {} output(s) and {} is/are missing or empty", declared.as_array().map(|a| a.len()).unwrap_or(0), missing.join(", ")), "missing": missing}));
+    }
+    res
 }
 
 /// ADR-022 honesty gate: a succeeded result is stored only when it matches the capability's output
@@ -814,4 +861,46 @@ pub async fn local_proof(st: S, Path(id): Path<Uuid>, m: Method, uri: Uri, h: He
         "capability_id": id, "level": "locally_proved", "execution_id": eid, "details": details,
         "note": "proved on this machine; this is not `executed` evidence and no gate treats it as such",
     })))
+}
+
+#[cfg(test)]
+mod outputs_tests {
+    use super::*;
+
+    #[test]
+    fn a_declared_output_that_is_missing_or_empty_fails_the_run() {
+        let dir = std::env::temp_dir().join(format!("nexus-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        std::fs::write(dir.join("out/report.json"), b"{\"ok\":true}").unwrap();
+        std::fs::write(dir.join("empty.txt"), b"").unwrap();
+        let root = dir.canonicalize().unwrap();
+        let io = serde_json::json!({"outputs": [{"path": "out/report.json", "kind": "json"}]});
+
+        let ok = runtime::RuntimeResult { status: RunStatus::Succeeded, output: Some(serde_json::json!({"ok": true})), error: None, usage: serde_json::json!({}) };
+        let kept = outputs_checked(&io, Some(&root), ok.clone());
+        assert_eq!(kept.status, RunStatus::Succeeded, "a present, non-empty output must not be touched");
+
+        // the case that makes the check move: the file is gone, so the run is not a success any more
+        let two = serde_json::json!({"outputs": [{"path": "out/report.json", "kind": "json"}, {"path": "empty.txt", "kind": "text"}]});
+        let failed = outputs_checked(&two, Some(&root), ok.clone());
+        assert_eq!(failed.status, RunStatus::Failed);
+        assert_eq!(failed.error.as_ref().unwrap()["code"], serde_json::json!("missing_outputs"));
+        assert_eq!(failed.error.as_ref().unwrap()["missing"], serde_json::json!(["empty.txt"]), "an empty file is not an output");
+
+        let gone = serde_json::json!({"outputs": [{"path": "out/never-written.json", "kind": "json"}]});
+        assert_eq!(outputs_checked(&gone, Some(&root), ok.clone()).status, RunStatus::Failed);
+
+        // declared but unverifiable is not success either
+        assert_eq!(outputs_checked(&gone, None, ok.clone()).status, RunStatus::Failed);
+
+        // a path that escapes the workspace is reported missing, never followed
+        let escape = serde_json::json!({"outputs": [{"path": "../outside.txt", "kind": "text"}]});
+        assert_eq!(outputs_checked(&escape, Some(&root), ok.clone()).status, RunStatus::Failed);
+
+        // nothing declared: the schema check is the whole contract, so the run stands
+        let none = serde_json::json!({});
+        assert_eq!(outputs_checked(&none, Some(&root), ok).status, RunStatus::Succeeded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

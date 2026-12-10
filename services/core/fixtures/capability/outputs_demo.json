@@ -1,0 +1,81 @@
+{
+ "manifest_version": "1.1",
+ "project": "outputs-demo",
+ "commit_sha": "4f2c9a1e0b7d3c5a8e6f1029384756abcdef0123",
+ "license": "MIT",
+ "capabilities": [
+  {
+   "key": "text.word_count_with_outputs",
+   "description": "Counts words and declares a report file it must produce.",
+   "input_schema": {
+    "type": "object",
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 10000
+     }
+    }
+   },
+   "output_schema": {
+    "type": "object",
+    "required": [
+     "words",
+     "chars"
+    ],
+    "properties": {
+     "words": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "chars": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   },
+   "runtime": {
+    "kinds": [
+     "container",
+     "mock"
+    ],
+    "gpu": false,
+    "vram_mb": 0,
+    "memory_mb": 128,
+    "region": "any"
+   },
+   "permissions": {
+    "network": "none",
+    "secrets": [],
+    "filesystem": "none"
+   },
+   "execution_policy": {
+    "max_timeout_seconds": 60,
+    "max_cost_micro": 5000,
+    "idempotent": true
+   },
+   "entrypoint": {
+    "kind": "mock",
+    "handler": "word_count"
+   },
+   "io": {
+    "input_mode": "argv",
+    "output_mode": "file_json",
+    "outputs": [
+     {
+      "path": "out/report.json",
+      "kind": "json"
+     },
+     {
+      "path": "notes/summary.txt",
+      "kind": "text"
+     }
+    ]
+   }
+  }
+ ]
+}
