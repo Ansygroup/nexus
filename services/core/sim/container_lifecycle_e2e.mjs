@@ -95,11 +95,37 @@ if (MODE === 'off') {
   // Idle: push last_used_at past the TTL, then reap. The reaper must stop it and keep the row.
   sql(`UPDATE project_containers SET last_used_at = now() - interval '1000 seconds' WHERE project_id = '${pid}'`);
   const reap = await call(A, 'POST', '/v1/sandbox/containers/reap', {});
-  const stoppedIds = (reap.json?.stopped || []).map(String);
-  check('T-CL-REAP-1', 'the reaper stops the idle container and names it', reap.status === 200 && stoppedIds.includes(pid), `${reap.status} ${j(reap)}`);
+  const stoppedIds = (reap.json?.stopped_projects || []).map(String);
+  check('T-CL-REAP-1', 'the reaper stops the idle container and names it', reap.status === 200 && reap.json.stopped >= 1 && stoppedIds.includes(pid), `${reap.status} ${j(reap)}`);
   check('T-CL-REAP-2', 'the row survives as stopped: the workspace is not thrown away', sql(`SELECT state FROM project_containers WHERE project_id='${pid}'`) === 'stopped', sql(`SELECT state FROM project_containers WHERE project_id='${pid}'`));
   const reap2 = await call(A, 'POST', '/v1/sandbox/containers/reap', {});
-  check('T-CL-REAP-3', 'a second reap stops nothing (a stopped container is never due)', reap2.status === 200 && (reap2.json.stopped || []).length === 0, `${reap2.status} ${j(reap2)}`);
+  check('T-CL-REAP-3', 'a second reap stops nothing (a stopped container is never due)', reap2.status === 200 && reap2.json.stopped === 0, `${reap2.status} ${j(reap2)}`);
+
+  // Reconciliation: the daemon is what is true. Kill the container behind the core's back (write the state the
+  // daemon would report), then one cycle must correct the row - and say it did.
+  const stateDir = process.env.FAKE_DOCKER_STATE;
+  if (stateDir && fs.existsSync(`${stateDir}/${cid}`)) {
+    // the row must be running for this to be a disagreement at all
+    await call(A, 'POST', `/v1/projects/${pid}/container/start`, {});
+    fs.writeFileSync(`${stateDir}/${cid}`, 'exited');
+    await call(A, 'POST', '/v1/sandbox/containers/reap', {});
+    // the background loop may have corrected it a moment before this call, so the proof is the row plus the
+    // counters, not which of the two callers got there first
+    const m = await call(A, 'GET', '/v1/sandbox/containers/maintenance');
+    const rowState = sql(`SELECT state FROM project_containers WHERE project_id='${pid}'`);
+    check('T-CL-REC-1', 'the row says running but the daemon says exited: a cycle corrects the row to the daemon and counts it',
+      rowState === 'stopped' && (m.json?.reconciled || 0) >= 1, `row=${rowState} maintenance=${j(m)}`);
+
+    // No answer is not evidence: an unknown container id must leave the row exactly as it was.
+    const unknownPid = (await project(A, `cl-unknown-${sfx}`)).json.id;
+    sql(`INSERT INTO project_containers(id, project_id, container_id, state, host) VALUES (gen_random_uuid(), '${unknownPid}', 'fake-not-there-${sfx}', 'running', '/tmp/nowhere')`);
+    const unk = await call(A, 'POST', '/v1/sandbox/containers/reap', {});
+    check('T-CL-REC-2', 'a daemon that cannot answer leaves the row untouched and is counted as unknown, never guessed',
+      unk.status === 200 && unk.json.unknown >= 1 && sql(`SELECT state FROM project_containers WHERE project_id='${unknownPid}'`) === 'running',
+      `${unk.status} ${j(unk)}`);
+  } else {
+    check('T-CL-REC-1', 'reconciliation needs FAKE_DOCKER_STATE to reach the container the daemon knows', false, `state dir ${stateDir}`);
+  }
 
   // A fresh project with no container: GET says null rather than inventing a row.
   const p2 = await project(A, `cl-alpha2-${sfx}`);

@@ -370,6 +370,18 @@ async fn main() {
     } else {
         v1
     };
+    // ADR-046 maintenance (main's decision, 2026-12-10): reconcile once before serving, so a row left behind by a
+    // core that died mid-run is corrected at the door instead of waiting for the first tick, then keep a loop
+    // running every NEXUS_CONTAINER_REAP_SECONDS. Both settle disagreements in the daemon's favour and leave a row
+    // alone when the daemon does not answer.
+    if containers::flag_on() {
+        let d = containers::CliDocker::new();
+        match containers::cycle(&st, &d, None).await {
+            Ok(rep) => eprintln!("boot reconciliation: {}", rep.line()),
+            Err(e) => eprintln!("boot reconciliation failed (serving anyway, the loop will retry): {}", e),
+        }
+        containers::spawn_loop(Arc::clone(&st));
+    }
     // Routes carry the /v1 prefix directly (not `nest`), so the Uri seen by handlers is the signed @target-uri.
     let app = v1.with_state(st).layer(axum::middleware::from_fn(log_failed_request));
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
