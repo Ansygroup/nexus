@@ -138,14 +138,14 @@ async function main() {
   }
 
   // ---------- signing vector shared with Rust (auth::tests::signature_vector) ----------
-  {
+  await block("T-SIG-VEC", "JS and Rust produce the same Ed25519 request signature for the fixe...", async () => {
     const k = new Keypair(Buffer.alloc(32, 1));
     const body = '{"hello":"nexus"}';
     const params = '("@method" "@target-uri" "content-digest");created=1700000000;nonce="vector-nonce-0001";keyid="00000000-0000-0000-0000-000000000001:k1";alg="ed25519"';
     const sig = k.signB64url(sigBase('POST', 'http://127.0.0.1:8080/v1/tasks', contentDigest(body), params));
     check('T-SIG-VEC', 'JS and Rust produce the same Ed25519 request signature for the fixed vector',
       sig === 'Lop3r65tzM6LU6_4CtYchOTbF1iezNPaNXCMbhnCG5jPviv-94yg160w028F6J4DmD9M8VBBeK0lC4gG-DleBA', sig);
-  }
+  });
 
   // ---------- setup (07 E2E-1) ----------
   const oA = await org('Org A (client)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1] });
@@ -168,7 +168,7 @@ async function main() {
   check('SETUP', 'orgs, agents, 10-credit mint, policy 5/20/100, signed delegation site-analysis <= 5', del.status === 201 && (await bal(oA.token, oA.avail)) === 10 * C1, del.text);
 
   // ---------- identity ----------
-  {
+  await block("T-ID-KEY", "registration with private key material (`d`) rejected", async () => {
     const bad = new SandboxAgent(nx, 'leaky-agent', 'Leaky');
     const proof = bad.key.signB64url(canonical({ purpose: 'nexus-key-registration', org_id: oD.id, handle: 'leaky-agent', kid: 'k1' }));
     const jwk = { ...bad.key.publicJwk(), d: 'AAAA' };
@@ -181,18 +181,18 @@ async function main() {
     const r3 = await b2.call('POST', '/v1/discovery/search', { capability: CAPABILITY });
     const g = await nx.raw('GET', `/v1/agents/${b2.id}`);
     check('T-ID-2', 'agent without endpoint proof stays pending_verification and cannot call the API', g.json.status === 'pending_verification' && r3.status === 403 && r3.json.code === 'AGENT_NOT_ACTIVE', r3.text);
-  }
+  });
 
   // ---------- list endpoints (T-LIST) ----------
-  {
+  await block("T-LIST-CAP", "GET /agents/{id}/capabilities lists the published site-analysis cap...", async () => {
     const lc = await nx.raw('GET', `/v1/agents/${b.id}/capabilities`);
     check('T-LIST-CAP', 'GET /agents/{id}/capabilities lists the published site-analysis capability with its content hash', lc.status === 200 && lc.json.length === 1 && lc.json[0].key === CAPABILITY && (lc.json[0].content_hash || '').length === 64 && (lc.json[0].input_schema.required || []).includes('target_url'), lc.text);
     const lc404 = await nx.raw('GET', `/v1/agents/${crypto.randomUUID()}/capabilities`);
     check('T-LIST-CAP-404', 'unknown agent id -> 404', lc404.status === 404, lc404.text);
-  }
+  });
 
   // ---------- A2A Agent Card import/export through the DB (T-A2A-1) ----------
-  {
+  await block("T-A2A-1", "import of the A2A card fixture -> 201 draft pending_verification, 1...", async () => {
     const card = JSON.parse(fs.readFileSync(new URL('../../../docs/phase0/tests/fixtures/agent_card_site-analysis-b.json', import.meta.url), 'utf8'));
     const imp = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', card);
     check('T-A2A-1', 'import of the A2A card fixture -> 201 draft pending_verification, 1 skill, offer in NXC_SANDBOX', imp.status === 201 && imp.json.status === 'pending_verification' && imp.json.skills === 1 && imp.json.offer_currency === 'NXC_SANDBOX', imp.text);
@@ -213,11 +213,11 @@ async function main() {
     const noSkills = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', { ...card, skills: [] });
     const leaky = await nx.orgCall(oD.token, 'POST', '/v1/a2a/agent-cards/import', { ...card, name: 'leaky-card', jwk: { d: 'AAAA' } });
     check('T-A2A-1-BAD', 'missing proto-required fields -> 400; key material in a card -> 400 PRIVATE_KEY_MATERIAL', noSkills.status === 400 && leaky.status === 400 && leaky.json.code === 'PRIVATE_KEY_MATERIAL', `${noSkills.status} ${leaky.text}`);
-  }
+  });
 
   // ---------- E2E-1: the 3-agent scenario ----------
   let e1;
-  {
+  await block("T-LIST-Q", "GET /tasks/{id}/quotes lists B\\'s signed quote (3 credits, open) to...", async () => {
     const t = await a.call('POST', '/v1/tasks', A.taskBody(target, { delegation: del.json.id }));
     check('E2E-1.1', 'A POST /tasks -> 201, state DISCOVERING', t.status === 201 && t.json.state === 'DISCOVERING', t.text);
     const cands = t.json.candidates || [];
@@ -268,14 +268,14 @@ async function main() {
     const chain = (await nx.adminCall('GET', '/v1/audit/verify')).json;
     check('E2E-1.8', 'invariants: ledger sums to 0; 8 task_events; audit chain verifies end to end', ledgerSum() === 0 && nev === 8 && chain.chain_ok && chain.rows > 10, `sum=${ledgerSum()} events=${nev} ${JSON.stringify(chain)}`);
     e1 = t.json;
-  }
+  });
 
   // Failure-path client org X (policy 5/50/100) so E2E-1's org A stays exactly as specified.
   const oX = await org('Org X (client, failure paths)', { mint: 30 * C1, policy: [5 * C1, 50 * C1, 100 * C1] });
   const x = await agent(oX, 'agent-x', 'Client X');
 
   // ---------- idempotency + concurrency ----------
-  {
+  await block("T-IDEM-1", "same Idempotency-Key + same body -> identical reply, one task", async () => {
     const body = A.taskBody(target);
     const key = 'idem-fixed-' + crypto.randomUUID();
     const r1 = await x.call('POST', '/v1/tasks', body, { idem: key });
@@ -287,8 +287,8 @@ async function main() {
     const raw = await nx.raw('POST', '/v1/tasks', { body: JSON.stringify(body) });
     check('T-AUTH-0', 'unsigned agent call rejected (no signature, no idempotency key)', raw.status === 401 || raw.status === 400, raw.text);
     await x.call('POST', `/v1/tasks/${r1.json.id}/cancel`, {}, { ifMatch: r1.json.state_version });
-  }
-  {
+  });
+  await block("T-CONC-1", "stale If-Match on authorize -> 412, nothing reserved", async () => {
     const t = await x.call('POST', '/v1/tasks', A.taskBody(target));
     const q = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b, t.json.id, 3 * C1));
     const stale = await x.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(x, t.json, q.json, c.id), { ifMatch: q.json.state_version - 1 });
@@ -302,10 +302,10 @@ async function main() {
     check('E2E-4', 'same authorize sent 5x concurrently -> one contract, one reserve, 5 identical 200 replies',
       contracts === 1 && reserves === 1 && rs.every((r) => r.status === 200 && r.text === rs[0].text) && before - (await bal(oX.token, oX.avail)) === 3 * C1, rs.map((r) => r.status + ' ' + r.text.slice(0, 80)).join(' | '));
     await x.call('POST', `/v1/tasks/${t.json.id}/cancel`, {}, { ifMatch: rs[0].json.state_version });
-  }
+  });
 
   // ---------- E2E-3 (atomicity, simulated by a forced failure, not a process kill) ----------
-  {
+  await block("E2E-3", "reserve fails at commit (insufficient credits) -> nothing persisted...", async () => {
     const oE = await org('Org E (low balance)', { mint: 2 * C1, policy: [5 * C1, 50 * C1, 100 * C1] });
     const e = await agent(oE, 'agent-e', 'Client E');
     const t = await e.call('POST', '/v1/tasks', A.taskBody(target));
@@ -320,10 +320,10 @@ async function main() {
     const reserves = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}' AND kind='reserve'`));
     check('E2E-3', 'reserve fails at commit (insufficient credits) -> nothing persisted, still QUOTED; retry with same key -> exactly one reserve',
       f.status === 403 && st1 === 'QUOTED' && n1 === 0 && ok.status === 200 && reserves === 1, `${f.text} ${st1} n1=${n1} ${ok.text}`);
-  }
+  });
 
   // ---------- E2E-2: three fails ----------
-  {
+  await block("E2E-2", "C fails 3x: RUNNING<->SUBMITTED x3 -> FAILED -> REFUNDED; client ba...", async () => {
     const before = await bal(oX.token, oX.avail);
     const r = await toRunning(x, b, c, target);
     const v1 = await deliverAndVerify(b, c, r.task, 1, { dropSeo: true });
@@ -334,10 +334,10 @@ async function main() {
     const bGot = Number(sql(`SELECT coalesce(sum(e.amount_micro),0) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND e.wallet_id='${oB.avail}'`));
     check('E2E-2', 'C fails 3x: RUNNING<->SUBMITTED x3 -> FAILED -> REFUNDED; client back to start; B gets 0 and a task_fail event',
       [v1, v2].every((v) => v.v.json.state === 'RUNNING') && v3.v.json.state === 'REFUNDED' && after === before && fails === 1 && bGot === 0, `${v1.v.text} ${v3.v.text} ${before}->${after}`);
-  }
+  });
 
   // ---------- E2E-5: deadline ----------
-  {
+  await block("E2E-5", "B misses the deadline -> RUNNING -> EXPIRED -> REFUNDED; escrow ret...", async () => {
     const before = await bal(oX.token, oX.avail);
     const r = await toRunning(x, b, c, target, { deadlineSec: 3 });
     await sleep(3500);
@@ -345,7 +345,7 @@ async function main() {
     const st = sql(`SELECT state FROM task_requests WHERE id='${r.task.id}'`);
     const path = sql(`SELECT string_agg(to_state, '>' ORDER BY id) FROM task_events WHERE task_id='${r.task.id}'`);
     check('E2E-5', 'B misses the deadline -> RUNNING -> EXPIRED -> REFUNDED; escrow returned', r.accept?.json?.state === 'RUNNING' && st === 'REFUNDED' && path.endsWith('RUNNING>EXPIRED>REFUNDED') && (await bal(oX.token, oX.avail)) === before, `${sw.text} ${st} ${path}`);
-  }
+  });
 
   // ---------- E2E-6: quote above per-task cap ----------
   {
