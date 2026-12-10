@@ -45,9 +45,9 @@ PUBLIC_ALLOWED = {
     "POST /v1/auth/login":
         "Same: this is where a credential comes from. Rate-limited.",
     "GET /v1/agents/{agent_id}":
-        "Public discovery profile (handle, name, status, public keys, endpoints, trust). It is what an unauthenticated "
-        "peer reads before deciding to contract. NOTE: it also returns org_id, which is a tenant identifier; that is "
-        "reported to the owner rather than fixed here.",
+        "Public discovery profile: what an unauthenticated peer reads before it decides to contract. The answer is built "
+        "by walking `registry::PUBLIC_AGENT_FIELDS`, so a field that is not named there is not returned - `org_id` is "
+        "not, and `sim/e2e.mjs` T-ID-PUB-1 fails if it ever is.",
     "GET /v1/agents/{agent_id}/reputation":
         "Public reputation, the evidence behind the discovery profile. Aggregates only; no task bodies.",
     "GET /v1/agents/{agent_id}/capabilities":
@@ -57,10 +57,6 @@ PUBLIC_ALLOWED = {
         "Provider webhook, authenticated by the provider's signature rather than a bearer token. The simulated "
         "provider's verify_webhook is called on every request and the sandbox rejects all of them, so this route "
         "answers 401 to everything today.",
-    "GET /v1/payments/status":
-        "The settlement configuration: provider name, whether real payments are locked, the caps and the fee. No "
-        "credential, no tenant data, and no code path here can change the lock. Public today; if it should not be, "
-        "putting it behind auth is a one-line change plus the callers in the sim suite.",
     "POST /v1/webhooks/github":
         "GitHub webhook, authenticated by X-Hub-Signature-256 HMAC over the body against "
         "NEXUS_GITHUB_WEBHOOK_SECRET; answers 503 when the secret is unset, and 401 when the signature does not match.",
