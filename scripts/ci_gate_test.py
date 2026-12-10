@@ -60,6 +60,42 @@ check("an_unexpected_green_name_does_not_change_the_answer", rc == 0 and v.get("
 rc, v = run_gate([ok("boot"), ok("core"), {"name": "core", "status": "completed", "conclusion": "failure"}, ok("supply-chain")])
 check("a_duplicate_name_is_judged_by_its_worst_result", rc == 1 and v.get("failed") == ["core"], f"rc={rc} {v}")
 
+# --- path gating: a job that only triggers on some paths must not deadlock the rest -------------------------
+sys.path.insert(0, str(HERE))
+import ci_gate
+
+check("a_pr_that_touches_no_core_path_does_not_need_boot",
+      "boot" not in ci_gate.expected_for(["scripts/ci_gate.py", ".github/workflows/ci.yml"]),
+      ci_gate.expected_for(["scripts/ci_gate.py"]))
+check("a_pr_that_touches_core_source_needs_boot",
+      "boot" in ci_gate.expected_for(["services/core/src/main.rs"]),
+      ci_gate.expected_for(["services/core/src/main.rs"]))
+check("a_pr_that_touches_migrations_needs_boot",
+      "boot" in ci_gate.expected_for(["services/core/migrations/0024_x.sql"]))
+check("the_always_on_jobs_are_required_even_with_no_changed_files",
+      set(ci_gate.DEFAULT_EXPECTED) <= set(ci_gate.expected_for([])))
+
+# the drift guard: the gate's copy of boot's trigger paths must equal the workflow's own list, or the gate and
+# the workflow disagree about when `boot` exists and one of them is wrong
+def workflow_paths(name):
+    text = (HERE.parent / ".github" / "workflows" / name).read_text().splitlines()
+    out, inside = [], False
+    for line in text:
+        stripped = line.strip()
+        if stripped == "pull_request:":
+            inside = True
+            continue
+        if inside:
+            if stripped.startswith("- "):
+                out.append(stripped[2:].strip().strip("'\""))
+            elif stripped and not stripped.startswith("#") and not stripped.startswith("paths"):
+                break
+    return out
+
+wf = workflow_paths("scout-boot-check.yml")
+check("the_gates_boot_paths_match_scout_boot_checks_own_trigger",
+      wf == ci_gate.PATH_GATED["boot"], f"workflow={wf} gate={ci_gate.PATH_GATED['boot']}")
+
 # an empty response is the partial-response case taken to its limit
 rc, v = run_gate([])
 check("an_empty_response_is_never_ready", rc == 2 and sorted(v.get("missing") or []) == sorted(EXPECTED), f"rc={rc} {v}")
