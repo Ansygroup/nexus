@@ -127,7 +127,8 @@ def main():
     # where the scan looks, see it found, remove it, then run the real scan.
     sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", f"echo {SECRET} > /tmp/scan-control.txt"])
     ctl = sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", scan.format(s=SECRET)]).stdout
-    ctl_hits = [l.strip() for l in ctl.splitlines() if l.strip() and not l.startswith("rc=")]
+    ctl_head, _, _ctl_tail = ctl.partition("---")
+    ctl_hits = [l.strip() for l in ctl_head.splitlines() if l.strip() and not l.startswith("rc=")]
     check("isolation_scan_finds_a_planted_secret", "/tmp/scan-control.txt" in ctl_hits, f"hits={ctl_hits[:3]}")
     sh(["docker", "exec", "agentverse-lc-a", "rm", "-f", "/tmp/scan-control.txt"])
     out = sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", scan.format(s=SECRET)]).stdout
