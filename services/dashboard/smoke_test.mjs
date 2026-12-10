@@ -5,7 +5,9 @@
 // this test signs up real accounts and signs in with them.
 import crypto from 'node:crypto';
 
-const PORT = 39713;
+// Bind port 0 and read what the OS gave us: a hardcoded port collides with whatever else the runner has open
+// and kills the suite with EADDRINUSE before any check runs (the same defect that took down the trust suite).
+let PORT;
 const PASSWORD = 'smoke-pass-' + crypto.randomBytes(6).toString('hex');
 process.env.DASH_SESSION_SECRET = 'smoke-session-secret-0123456789';
 
@@ -47,10 +49,10 @@ const { createDashboard } = await import('./server.mjs');
 
 const results = [];
 const check = (id, name, ok, detail = '') => { results.push({ id, ok }); console.log(`${ok ? 'PASS' : 'FAIL'} [${id}] ${name}${ok ? '' : '  -> ' + String(detail).slice(0, 400)}`); };
-const base = `http://127.0.0.1:${PORT}`;
-
 const srv = createDashboard();
-await new Promise((ok) => srv.listen(PORT, '127.0.0.1', ok));
+await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+PORT = srv.address().port;
+const base = `http://127.0.0.1:${PORT}`;
 try {
   const anon = await fetch(`${base}/api/tasks`, { redirect: 'manual' });
   check('DASH-0a', 'an anonymous API caller is refused (401), not served the root-token proxy', anon.status === 401, `status=${anon.status}`);
