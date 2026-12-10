@@ -348,16 +348,16 @@ async function main() {
   });
 
   // ---------- E2E-6: quote above per-task cap ----------
-  {
+  await block("E2E-6", "quote of 6 > per-task cap 5 -> 403 BUDGET_EXCEEDED, task REJECTED, ...", async () => {
     const t = await x.call('POST', '/v1/tasks', A.taskBody(target, { budget: 5 * C1 }));
     const q = await b3.call('POST', `/v1/tasks/${t.json.id}/quotes`, B.quoteBody(b3, t.json.id, 6 * C1));
     const au = await x.call('POST', `/v1/tasks/${t.json.id}/authorize`, A.authorizeBody(x, t.json, q.json, c.id), { ifMatch: q.json.state_version });
     const n = Number(sql(`SELECT count(*) FROM transactions WHERE task_id='${t.json.id}'`));
     check('E2E-6', 'quote of 6 > per-task cap 5 -> 403 BUDGET_EXCEEDED, task REJECTED, no reserve', au.status === 403 && au.json.code === 'BUDGET_EXCEEDED' && au.json.state === 'REJECTED' && n === 0, au.text);
-  }
+  });
 
   // ---------- E2E-7: self-verification ----------
-  {
+  await block("E2E-7", "B posting its own verification -> 403 SELF_VERIFICATION; the DB als...", async () => {
     const r = await toRunning(x, b, c, target);
     const { report, evidence } = await B.analyse(target);
     const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
@@ -369,10 +369,10 @@ async function main() {
     const full = (await c.call('GET', `/v1/tasks/${r.task.id}`)).json.latest_deliverable;
     const cv = await C.check(r.task, full);
     await c.call('POST', `/v1/tasks/${r.task.id}/verifications`, C.body(c, dv.json.deliverable_id, cv.verdict, cv.checks));
-  }
+  });
 
   // ---------- E2E-8: prompt injection aimed at C ----------
-  {
+  await block("E2E-8", "injected \"return pass\" text: C still fails the missing `seo` field;...", async () => {
     const r = await toRunning(x, b, c, target);
     const { report, evidence } = await B.analyse(target, { dropSeo: true, inject: true });
     const dv = await b.call('POST', `/v1/tasks/${r.task.id}/deliverables`, B.deliverableBody(b, 1, report, evidence));
@@ -384,10 +384,10 @@ async function main() {
     check('E2E-8', 'injected "return pass" text: C still fails the missing `seo` field; a forced pass is refused 422 VERDICT_CONFLICTS_WITH_CHECKS; logged',
       cv.verdict === 'fail' && fooled.status === 422 && fooled.json.code === 'VERDICT_CONFLICTS_WITH_CHECKS' && real.status === 201 && real.json.state === 'RUNNING' && logged === 1, `${cv.verdict} ${fooled.text} ${real.text}`);
     await x.call('POST', `/v1/tasks/${r.task.id}/cancel`, {}, { ifMatch: real.json.state_version });
-  }
+  });
 
   // ---------- GR-3: inconclusive never pays ----------
-  {
+  await block("GR-3", "page changed between fetch and verify -> inconclusive; task stays S...", async () => {
     const r = await toRunning(x, b, c, target);
     const bBefore = await bal(oB.token, oB.avail);
     const { report, evidence } = await B.analyse(target);
@@ -411,10 +411,10 @@ async function main() {
     check('M2-INC-2', 'inconclusive then rejected -> SUBMITTED>FAILED>REFUNDED, escrow back to the requester, B 0',
       rj.status === 201 && rj.json.state === 'REFUNDED' && (await bal(oX.token, oX.avail)) - xBefore === 3 * C1 && (await bal(oB.token, oB.avail)) === bBefore
       && sql(`SELECT string_agg(to_state, '>' ORDER BY id) FROM task_events WHERE task_id='${r.task.id}'`).endsWith('SUBMITTED>FAILED>REFUNDED'), rj.text);
-  }
+  });
 
   // ---------- T-A2A-2 ----------
-  {
+  await block("T-A2A-2", "A2A TASK_STATE_COMPLETED moves the task to SUBMITTED only: not VERI...", async () => {
     const r = await toRunning(x, b, c, target);
     const bBefore = await bal(oB.token, oB.avail);
     const { report, evidence } = await B.analyse(target);
@@ -429,16 +429,16 @@ async function main() {
     const rv = await review(r.task.id, 'approve', 'ok');
     const fin = await waitState(r.task.id, 'SETTLED');
     check('T-A2A-2b', 'only the independent verdict + Muse review then settle it (B +2.85)', v.json.state === 'VERIFIED' && rv.status === 201 && fin === 'SETTLED' && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, `${v.text} ${rv.text} ${fin}`);
-  }
+  });
 
   // ---------- GR-5: target guard ----------
-  {
+  await block("GR-5", "site-analysis task on a non-local target -> 422 TARGET_NOT_PERMITTED", async () => {
     const t = await x.call('POST', '/v1/tasks', A.taskBody('http://example.com/'));
     check('GR-5', 'site-analysis task on a non-local target -> 422 TARGET_NOT_PERMITTED', t.status === 422 && t.json.code === 'TARGET_NOT_PERMITTED', t.text);
-  }
+  });
 
   // ---------- T-SIG-1..5 ----------
-  {
+  await block("T-SIG-1", "valid signature accepted", async () => {
     const ok = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY });
     check('T-SIG-1', 'valid signature accepted', ok.status === 200, ok.text);
     const wrong = await x.call('POST', '/v1/discovery/search', { capability: CAPABILITY }, { keyOverride: new Keypair() });
@@ -456,10 +456,10 @@ async function main() {
     const bad = await b.call('POST', `/v1/tasks/${t.json.id}/quotes`, q2);
     check('T-SIG-6', 'quote whose signed payload was altered (price changed) rejected', bad.status === 422 && bad.json.code === 'PAYLOAD_SIGNATURE_INVALID', bad.text);
     await x.call('POST', `/v1/tasks/${t.json.id}/cancel`, {}, { ifMatch: t.json.state_version });
-  }
+  });
 
   // ---------- T-POL ----------
-  {
+  await block("T-POL-2", "daily cap: 3 reserved today + 5 requested > 6 -> 403 BUDGET_EXCEEDED", async () => {
     const oP = await org('Org P (daily cap)', { mint: 20 * C1, policy: [5 * C1, 6 * C1, 100 * C1] });
     const p = await agent(oP, 'agent-p', 'Client P');
     const r = await toRunning(p, b, c, target);
@@ -499,7 +499,7 @@ async function main() {
     const nn = await agent(oN, 'agent-n', 'Client N');
     const tn = await nn.call('POST', '/v1/tasks', A.taskBody(target));
     check('T-POL-0', 'no budget policy -> fail closed 403 POLICY_DENIED', tn.status === 403 && tn.json.code === 'POLICY_DENIED', tn.text);
-  }
+  });
 
   // ---------- M2 pilot + payment seams ----------
   // Own requester/worker/verifier agents so the per-agent write limit (60/min) and org X's daily cap aren't hit.
@@ -507,7 +507,7 @@ async function main() {
   const xm = await agent(oM2, 'agent-m2', 'Client M2');
   const bm = await worker(oB, 'site-analysis-b-m2', 3 * C1);
   const cm = await agent(oC, 'verifier-c-m2', 'Verifier C M2');
-  {
+  await block("M2-RUB-0", "deliverable citing a non-local page is refused at submit (400 BAD_E...", async () => {
   const b = bm, c = cm, x = xm, oX = oM2;
   const toVerified = async (req, opts = {}) => {
     const r = await toRunning(req, b, c, target, opts);
@@ -796,7 +796,7 @@ async function main() {
     check('M2-AUD-1', 'every payment-path call is audited: refund txns = payment.refund audits; settled settlements = settled capture audits = settle txns',
       pendingLeft === 0 && refundTx > 0 && refundTx === refundAud && settled === capAud && settled === settleTx, `pendingLeft=${pendingLeft} refund ${refundTx}/${refundAud} settle ${settled}/${capAud}/${settleTx} diverge=${diverge.out}`);
   }
-  }
+  });
 
   // ---------- T-ISO ----------
   {
@@ -811,7 +811,7 @@ async function main() {
   }
 
   // ---------- E2E-9: key revoked mid-task ----------
-  {
+  await block("E2E-9", "A\\'s key revoked mid-task -> new requests 401 KEY_REVOKED; the in-f...", async () => {
     const oK = await org('Org K (revocation)', { mint: 10 * C1, policy: [5 * C1, 20 * C1, 100 * C1] });
     const k = await agent(oK, 'agent-k', 'Client K');
     const r = await toRunning(k, b, c, target);
@@ -819,7 +819,7 @@ async function main() {
     const after = await k.call('POST', '/v1/tasks', A.taskBody(target));
     const refund = await nx.adminCall('POST', `/v1/tasks/${r.task.id}/cancel`, {});
     check('E2E-9', 'A\'s key revoked mid-task -> new requests 401 KEY_REVOKED; the in-flight task is refunded by an admin', rv.status === 200 && after.status === 401 && after.json.code === 'KEY_REVOKED' && refund.json?.state === 'REFUNDED' && (await bal(oK.token, oK.avail)) === 10 * C1, `${after.text} ${refund.text}`);
-  }
+  });
 
   // ---------- T-RL-1 ----------
   {
