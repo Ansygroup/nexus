@@ -23,7 +23,10 @@ const check = (id, name, ok, detail = '') => { results.push({ id, ok: !!ok }); c
 const sql = (q) => execFileSync(PSQL, [DB, '-X', '-At', '-v', 'ON_ERROR_STOP=1', '-c', q], { stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 const sfx = crypto.randomBytes(3).toString('hex');
 const j = (r) => JSON.stringify(r.json ?? r.text).slice(0, 300);
-const creates = () => (FD_LOG && fs.existsSync(FD_LOG) ? fs.readFileSync(FD_LOG, 'utf8').split('\n').filter((l) => l.startsWith('create ')).length : -1);
+// Without the fake daemon's log this suite cannot prove what the core asked for, and a -1 that flows into a
+// comparison would read as "0 creates, looks fine". So a missing log is a configuration failure, said once, before
+// any check runs.
+const creates = () => (fs.existsSync(FD_LOG) ? fs.readFileSync(FD_LOG, 'utf8').split('\n').filter((l) => l.startsWith('create ')).length : 0);
 
 async function org(name) {
   const r = await nx.adminCall('POST', '/v1/sandbox/orgs', { name });
@@ -51,6 +54,11 @@ if (MODE === 'off') {
   const mine = sql(`SELECT count(*) FROM project_containers WHERE project_id='${pid}'`);
   check('T-CL-OFF-4', 'flag off: no row was written for this project', mine === '0', mine);
 } else {
+  if (!FD_LOG) {
+    console.log('FAIL [T-CL-CFG-1] FAKE_DOCKER_LOG must point at the fake daemon\'s log: without it the suite cannot prove how many containers were created');
+    console.log('\nRESULT 0/1 passed, 1 failed');
+    process.exit(2);
+  }
   const A = await org(`cl-alpha-${sfx}`);
   const B = await org(`cl-beta-${sfx}`);
   const p = await project(A, `cl-alpha-${sfx}`);
