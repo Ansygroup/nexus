@@ -28,6 +28,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
+// A macro rather than a const: sqlx 0.9 refuses a string built at runtime unless it is asserted safe, and that
+// check is only worth having if it stays on. `concat!` over literals gives every query a `&'static str`, the same
+// shape approvals.rs uses, so the audit sqlx asks for is a fact about the code rather than a promise in a comment.
+macro_rules! cols { () => { "id, project_id, container_id, state, host, created_at, started_at, last_used_at" }; }
+
 /// Fail-closed switch, the same shape as `NEXUS_DOCKER_DISPATCH`: absent or anything but "1" means off.
 pub const FLAG: &str = "NEXUS_CONTAINER_LIFECYCLE";
 
@@ -205,6 +210,138 @@ impl DockerClient for CliDocker {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Maintenance: reconciliation and the reaper (2026-12-10, main's decision).
+//
+// A row is what the core believes; the daemon is what is true. Reconciliation settles every disagreement in the
+// daemon's favour, because a row that disagrees with reality is a lie the rest of the system builds on. The one
+// case it does NOT settle is "the daemon did not answer": there is no evidence there, so the row is left exactly
+// as it was and the cycle says "unknown" out loud. A guess would be the same class of bug as the count that read
+// 8 of 9 as "all green".
+// ---------------------------------------------------------------------------------------------------------------
+
+/// What reconciliation decided for one row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reconcile {
+    /// The daemon disagrees with the row: write the daemon's state.
+    Set(State),
+    /// They agree: nothing to write.
+    Keep,
+    /// The daemon did not answer. Leave the row alone: no evidence, no change.
+    Unknown,
+}
+
+/// The rule, as a pure function so it is tested without a daemon or a database.
+pub fn decide(row_state: State, live: Result<State, String>) -> Reconcile {
+    match live {
+        Ok(l) if l == row_state => Reconcile::Keep,
+        // `created` on the daemon means the container exists but was never started: the row must not claim running.
+        Ok(l) => Reconcile::Set(l),
+        Err(_) => Reconcile::Unknown,
+    }
+}
+
+/// One cycle's counts. The two numbers that say whether the loop is alive at all: how many rows it had to correct,
+/// and how many were already overdue when it got to them.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct CycleReport {
+    pub rows: usize,
+    pub reconciled: usize,
+    pub stopped: usize,
+    pub overdue: usize,
+    pub unknown: usize,
+    /// Which projects were stopped, so a caller can act on the answer instead of only counting it.
+    pub stopped_projects: Vec<Uuid>,
+}
+
+impl CycleReport {
+    /// The literal line a log grep can find, and the only summary the metrics route serves.
+    pub fn line(&self) -> String {
+        format!("REAP rows={} reconciled={} stopped={} overdue={} unknown={}",
+                self.rows, self.reconciled, self.stopped, self.overdue, self.unknown)
+    }
+}
+
+pub fn metrics() -> (u64, u64, u64, u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (CYCLES.load(Relaxed), RECONCILED.load(Relaxed), STOPPED.load(Relaxed), OVERDUE.load(Relaxed), UNKNOWN.load(Relaxed))
+}
+
+static CYCLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static RECONCILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static STOPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static OVERDUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static UNKNOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// One maintenance cycle over every row this core owns, optionally scoped to one org (the route's caller).
+/// Reconciliation first, then the reaper: a row the daemon already reports as stopped is not overdue work.
+pub async fn cycle(st: &AppState, d: &dyn DockerClient, org: Option<Uuid>) -> Result<CycleReport, sqlx::Error> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let rows = match org {
+        Some(o) => sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers WHERE project_id IN (SELECT id FROM projects WHERE org_id=$1)"))
+            .bind(o).fetch_all(&st.pool).await?,
+        None => sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers")).fetch_all(&st.pool).await?,
+    };
+    let mut rep = CycleReport { rows: rows.len(), ..Default::default() };
+    let reaper = Reaper::from_env();
+    for row in rows {
+        let project_id: Uuid = row.get("project_id");
+        let id: String = row.get("container_id");
+        let row_state = State::parse(&row.get::<String, _>("state")).unwrap_or(State::Stopped);
+        let last_used: chrono::DateTime<chrono::Utc> = row.get("last_used_at");
+        let idle = (chrono::Utc::now() - last_used).to_std().unwrap_or_default();
+        match decide(row_state, d.state(&id)) {
+            Reconcile::Set(want) => {
+                sqlx::query("UPDATE project_containers SET state=$2 WHERE project_id=$1")
+                    .bind(project_id).bind(want.as_str()).execute(&st.pool).await?;
+                rep.reconciled += 1;
+                eprintln!("REAP reconcile project={} row={} daemon={} -> {}", project_id, row_state.as_str(), want.as_str(), want.as_str());
+                continue; // the row now matches the daemon; the reaper reads it on the next cycle
+            }
+            Reconcile::Unknown => { rep.unknown += 1; continue; }
+            Reconcile::Keep => {}
+        }
+        // The reaper: running, idle past the TTL. `due` is the rule; the row is only stopped if the daemon agrees
+        // it is running right now, which `decide` just established.
+        if reaper.due(row_state, idle) {
+            rep.overdue += 1;
+            match d.stop(&id) {
+                Ok(()) => {
+                    sqlx::query("UPDATE project_containers SET state='stopped' WHERE project_id=$1")
+                        .bind(project_id).execute(&st.pool).await?;
+                    rep.stopped += 1;
+                    rep.stopped_projects.push(project_id);
+                }
+                Err(e) => { rep.unknown += 1; eprintln!("REAP stop failed project={} error={}", project_id, e); }
+            }
+        }
+    }
+    CYCLES.fetch_add(1, Relaxed);
+    RECONCILED.fetch_add(rep.reconciled as u64, Relaxed);
+    STOPPED.fetch_add(rep.stopped as u64, Relaxed);
+    OVERDUE.fetch_add(rep.overdue as u64, Relaxed);
+    UNKNOWN.fetch_add(rep.unknown as u64, Relaxed);
+    eprintln!("{}", rep.line());
+    Ok(rep)
+}
+
+/// The loop main approved: one cycle every NEXUS_CONTAINER_REAP_SECONDS (default 60), forever, on the core's own
+/// tokio runtime. A cycle that fails logs and the next one runs: a database blip must not end maintenance.
+pub fn spawn_loop(st: Arc<AppState>) {
+    let secs = std::env::var("NEXUS_CONTAINER_REAP_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v >= 5).unwrap_or(60);
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(secs));
+        loop {
+            tick.tick().await;
+            let d = CliDocker::new();
+            if let Err(e) = cycle(&st, &d, None).await {
+                eprintln!("REAP cycle failed: {}", e);
+            }
+        }
+    });
+    eprintln!("container maintenance loop started: every {}s", secs);
+}
+
 /// The router. Mounted only when the flag is on; with the flag off it does not exist, so a caller cannot tell a
 /// closed route from a route that was never built.
 pub fn routes() -> Router<Arc<AppState>> {
@@ -213,6 +350,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/v1/projects/{project_id}/container/stop", post(stop_one))
         .route("/v1/projects/{project_id}/container/start", post(start_one))
         .route("/v1/sandbox/containers/reap", post(reap))
+        .route("/v1/sandbox/containers/maintenance", axum::routing::get(maintenance))
 }
 
 fn row_json(r: &sqlx::postgres::PgRow) -> Value {
@@ -228,10 +366,6 @@ fn row_json(r: &sqlx::postgres::PgRow) -> Value {
     })
 }
 
-// A macro rather than a const: sqlx 0.9 refuses a string built at runtime unless it is asserted safe, and that
-// check is only worth having if it stays on. `concat!` over literals gives every query a `&'static str`, the same
-// shape approvals.rs uses, so the audit sqlx asks for is a fact about the code rather than a promise in a comment.
-macro_rules! cols { () => { "id, project_id, container_id, state, host, created_at, started_at, last_used_at" }; }
 
 /// The project, only if it belongs to the caller's org. A project id from another org must look like one that does
 /// not exist, not like one that exists and was refused.
@@ -338,39 +472,27 @@ pub async fn start_one(st: S, Path(project_id): Path<Uuid>, m: Method, uri: Uri,
     set_state(&st, org, project_id, State::Running).await
 }
 
-/// POST /v1/sandbox/containers/reap: stop the running containers whose project has not used them for the TTL.
-/// Stopped, not deleted: the workspace stays, and the next open restarts the same id.
+/// POST /v1/sandbox/containers/reap: one maintenance cycle now, scoped to the caller's org. The background loop
+/// calls the same function unscoped, so what an operator triggers and what runs every minute cannot drift apart.
 pub async fn reap(st: S, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Response> {
     let st = st.0;
     let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
     let org = caller.org();
     st.rate(org, "write")?;
-    let r = Reaper::from_env();
-    let secs = r.ttl.as_secs() as i64;
-    let rows = sqlx::query(concat!("SELECT ", cols!(), " FROM project_containers WHERE state='running' AND last_used_at < now() - make_interval(secs => $1) AND project_id IN (SELECT id FROM projects WHERE org_id=$2)"))
-        .bind(secs).bind(org).fetch_all(&st.pool).await?;
     let d = docker();
-    let mut stopped = Vec::new();
-    let mut failed = Vec::new();
-    for row in rows {
-        let id: String = row.get("container_id");
-        let project_id: Uuid = row.get("project_id");
-        // The SQL above is the index scan; this is the rule itself, so "due" is decided in one place that a test
-        // can reach without a database.
-        let last_used: chrono::DateTime<chrono::Utc> = row.get("last_used_at");
-        let idle = (chrono::Utc::now() - last_used).to_std().unwrap_or_default();
-        if !r.due(State::Running, idle) {
-            continue;
-        }
-        match d.stop(&id) {
-            Ok(()) => {
-                sqlx::query("UPDATE project_containers SET state='stopped' WHERE project_id=$1").bind(project_id).execute(&st.pool).await?;
-                stopped.push(project_id);
-            }
-            Err(e) => failed.push(json!({"project_id": project_id, "error": e})),
-        }
-    }
-    Ok(reply(StatusCode::OK, json!({"ttl_seconds": secs, "stopped": stopped, "failed": failed})))
+    let rep = cycle(&st, &d, Some(org)).await?;
+    Ok(reply(StatusCode::OK, json!({"ttl_seconds": Reaper::from_env().ttl.as_secs(), "report": rep.line(),
+        "rows": rep.rows, "reconciled": rep.reconciled, "stopped": rep.stopped, "overdue": rep.overdue, "unknown": rep.unknown,
+        "stopped_projects": rep.stopped_projects})))
+}
+
+/// GET /v1/sandbox/containers/maintenance: the counters, so "is the loop alive" has an answer other than a log grep.
+pub async fn maintenance(st: S, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Response> {
+    let st = st.0;
+    let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
+    let _ = caller.org();
+    let (cycles, reconciled, stopped, overdue, unknown) = metrics();
+    Ok(reply(StatusCode::OK, json!({"cycles": cycles, "reconciled": reconciled, "stopped": stopped, "overdue": overdue, "unknown": unknown})))
 }
 
 #[cfg(test)]
@@ -457,6 +579,31 @@ mod tests {
             assert!(e.contains(IMAGE_ENV), "{:?} -> {}", img, e);
         }
         assert!(boot_check(true, true, Some("python:3.12-slim")).is_ok());
+    }
+
+    #[test]
+    fn reconciliation_settles_every_disagreement_in_the_daemons_favour() {
+        // the daemon is what is true
+        assert_eq!(decide(State::Running, Ok(State::Stopped)), Reconcile::Set(State::Stopped));
+        assert_eq!(decide(State::Running, Ok(State::Created)), Reconcile::Set(State::Created));
+        assert_eq!(decide(State::Stopped, Ok(State::Running)), Reconcile::Set(State::Running));
+        assert_eq!(decide(State::Created, Ok(State::Running)), Reconcile::Set(State::Running));
+        // agreement writes nothing
+        assert_eq!(decide(State::Running, Ok(State::Running)), Reconcile::Keep);
+        assert_eq!(decide(State::Stopped, Ok(State::Stopped)), Reconcile::Keep);
+        // no answer is not evidence: the row is left exactly as it was, whatever it said
+        for row in [State::Running, State::Stopped, State::Created] {
+            assert_eq!(decide(row, Err("docker inspect: connection refused".into())), Reconcile::Unknown,
+                       "{:?} must not be changed on an unanswered daemon", row);
+        }
+    }
+
+    #[test]
+    fn the_cycle_line_names_both_numbers_that_say_whether_the_loop_is_alive() {
+        let rep = CycleReport { rows: 5, reconciled: 2, stopped: 1, overdue: 3, unknown: 1, stopped_projects: vec![] };
+        assert_eq!(rep.line(), "REAP rows=5 reconciled=2 stopped=1 overdue=3 unknown=1");
+        // a quiet cycle still prints, so silence means the loop is dead rather than idle
+        assert_eq!(CycleReport::default().line(), "REAP rows=0 reconciled=0 stopped=0 overdue=0 unknown=0");
     }
 
     #[test]

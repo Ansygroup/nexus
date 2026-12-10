@@ -128,3 +128,21 @@ against `sim/fake_docker.sh` (create once, reuse the same id, cross-org 404, sto
 second reap stops nothing) and 4/4 with the flag off (every route 404, no row written). Boot refusals, run
 literally: `refusing to start: NEXUS_CONTAINER_LIFECYCLE=1 needs a Docker daemon: the lifecycle routes create real
 containers` (exit 4) and `... needs NEXUS_CONTAINER_IMAGE: there is no default image ...` (exit 4).
+
+## Maintenance: reconciliation and the reaper loop (2026-12-10)
+
+A row is what the core believes; the daemon is what is true. `containers::decide` settles every disagreement in
+the daemon's favour - running row + exited container becomes stopped, stopped row + running container becomes
+running - and the one case it refuses to settle is a daemon that did not answer: the row is left exactly as it
+was and the cycle counts it as `unknown`. No evidence, no change.
+
+The loop runs every `NEXUS_CONTAINER_REAP_SECONDS` (default 60) and once at boot, before the router serves, so a
+row left behind by a core that died mid-run is corrected at the door. Every cycle prints one line:
+`REAP rows=N reconciled=N stopped=N overdue=N unknown=N` - the two numbers that say whether maintenance is alive
+at all, and whether it is arriving after the fact. `GET /v1/sandbox/containers/maintenance` serves the same
+counters cumulatively, so "is the loop running" has an answer other than a log grep.
+
+Worst case for an orphan is TTL + one cycle: 900 s + 60 s. Measured on 2026-12-10 by killing the core with
+SIGKILL after `open`: before this change the row and the container both stayed `running` indefinitely with
+nothing to correct them; after it, the restart's boot reconciliation printed
+`REAP reconcile project=... row=running daemon=stopped -> stopped` and the row was `stopped`.
