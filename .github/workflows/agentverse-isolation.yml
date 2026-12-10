@@ -37,3 +37,28 @@ jobs:
         with:
           name: agentverse-measure
           path: /tmp/agentverse.log
+
+  lifecycle:
+    # The second question ADR-046 left open: a container that stays up instead of running one 60-second job.
+    # Same free runner and same Docker daemon; fails if the mount widens across a restart or the reaper eats work.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: measure the long-lived container shape
+        run: |
+          set -euo pipefail
+          docker pull -q python:3.12-slim
+          python3 tools/agentverse/lifecycle.py --image python:3.12-slim 2>&1 | tee /tmp/agentverse-lifecycle.log
+      - name: numbers, in one place
+        if: always()
+        run: |
+          echo "== the numbers this run produced"
+          grep -E '^(image=|host_uid=|NUM |PASS |FAIL |RESULT |AGENTVERSE |FAILED)' /tmp/agentverse-lifecycle.log || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: agentverse-lifecycle
+          path: /tmp/agentverse-lifecycle.log
