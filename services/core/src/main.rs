@@ -110,6 +110,33 @@ async fn receipt_chain_sync(pool: &sqlx::PgPool, active: &auth::ReceiptKey, prev
     Ok(())
 }
 
+// One line per failed request. Before this, a 4xx/5xx left no trace in the log at all: an E2E suite died on a
+// dispute POST that came back without an id, and nexus-core.log (415 lines) held no request whatsoever, so nobody
+// could say whether the API had refused it or the test had raced the settlement worker. Method, path, status and
+// the first 500 characters of the answer are what answer that question. `x-request-id` is echoed when the caller
+// sends one and generated otherwise, so two lines about the same request can be tied together.
+async fn log_failed_request(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let method = req.method().clone();
+    let path = req.uri().path().to_string();
+    let rid = req
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let res = next.run(req).await;
+    let status = res.status();
+    if !(status.is_client_error() || status.is_server_error()) {
+        return res;
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let excerpt: String = text.chars().take(500).collect();
+    println!("http {} {} -> {} rid={} body={}", method, path, status.as_u16(), rid, excerpt.replace('\n', " "));
+    axum::response::Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
 #[tokio::main]
 async fn main() {
     // Payments gate first: refuse to start if anything tries to switch real payments on (G-LEGAL unmet).
@@ -323,7 +350,7 @@ async fn main() {
         .route("/v1/executions/{execution_id}/cancel", post(c::cancel_execution))
         .route("/v1/webhooks/github", post(c::github_webhook));
     // Routes carry the /v1 prefix directly (not `nest`), so the Uri seen by handlers is the signed @target-uri.
-    let app = v1.with_state(st);
+    let app = v1.with_state(st).layer(axum::middleware::from_fn(log_failed_request));
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");
     println!("nexus-core listening on http://{} (sandbox, NXC_SANDBOX only)", bind);
     // ADR-038: the auth limiter needs the peer address, which only arrives with connect info.
