@@ -32,6 +32,7 @@ A Rust/Axum core on the Phase 0 PostgreSQL schema, plus scripted agents A, B and
 - JS SDK (`sdk/js/`), ops dashboard (`services/dashboard/`), docker-compose hosting (`docker-compose.yml`, `docs/deploy.md`) with a real deploy test in CI.
 - Tests (CI, every merge): core suite **106/106**, SDK live **12/12**, dashboard smoke **4/4**, pilot **4/4** (500 tasks), docker-deploy green. Locally: `services/core/scripts/run_e2e.sh`.
 - **Before any push that touches signing, receipts, the key chain or `scripts/run_keychain_e2e.sh`: run `services/core/scripts/keychain_local.sh`.** It runs exactly the same phases as the CI keychain job (K-1..K-9, the agent card, the seed-leak check) against a throwaway local PostgreSQL with no image build: about **6 seconds** locally against about **12 minutes** for a CI round trip.
+- **A local `run_e2e.sh` / `sim/e2e.mjs` run reports one failure on a clean tree: `K-0`, with `chain=0`.** It is the receipt-key chain, and the local script does not set `NEXUS_RECEIPT_KEY` (CI does, random per run). Nothing is wrong with the product; set `NEXUS_RECEIPT_KEY` to a base64 seed if you want K-0 to pass locally too.
 - It needs PostgreSQL 16 server binaries (`pip install pgserver` provides them, or set `PG_BIN` to a directory holding `postgres` and `initdb`) and starts a fresh database every run, because the phases assume an empty chain.
 
 ## Phase 0 docs (`docs/phase0/`)
