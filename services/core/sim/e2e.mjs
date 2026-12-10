@@ -33,6 +33,26 @@ function openedDispute(id, name, dp) {
   }
   return ok;
 }
+// Every block of this suite runs inside block(): if a block throws, the suite reports one named FAIL check carrying
+// the block's name and the first line of the error, and keeps going. Before this, one exception anywhere killed the
+// whole run with `FATAL` and `failed suites: 1` and named no check at all (run 48411840418: a dispute POST came back
+// without a dispute_id, the next line sent 'undefined' to Postgres, and the report never said which block broke).
+// A block that throws can no longer take the run down, and a structural failure always arrives with a check name.
+const blocksRun = [];
+async function block(id, name, fn) {
+  blocksRun.push(id);
+  try {
+    await fn();
+    return true;
+  } catch (e) {
+    const msg = String((e && e.message) || e).split('\n')[0];
+    const where = String((e && e.stack) || '').split('\n').find((l) => l.includes('.mjs:')) || '';
+    results.push({ id, ok: false });
+    console.log(`FAIL [${id}] ${name}  -> threw: ${msg.slice(0, 400)}`);
+    console.log(`BLOCK FAILED [${id}] ${name}: ${msg.slice(0, 400)}${where ? ' @' + where.trim().replace(/^at /, '') : ''}`);
+    return false;
+  }
+}
 // Deterministic wait for the settlement state a block needs, instead of racing the settlement worker with a sleep.
 async function waitSettlementStatus(taskId, want, ms = 8000) {
   const end = Date.now() + ms;
@@ -541,7 +561,7 @@ async function main() {
     const again = await review(r.task.id, 'approve', 'late approve');
     check('M2-REV-4', 'approve after a reject is refused (task REFUNDED, not reviewable)', again.status === 409 && again.json.code === 'NOT_REVIEWABLE', again.text);
   }
-  {
+  await block('M2-FEE-1', 'fee arithmetic on an odd price', async () => {
     // Fee arithmetic on an odd price: 1.234567 credits -> fee floor(5%) = 0.061728, B gets 1.172839.
     const feeBefore = Number(sql("SELECT balance_micro FROM wallet_balances WHERE kind='nexus_fees'"));
     const bBefore = await bal(oB.token, oB.avail);
@@ -553,7 +573,7 @@ async function main() {
     const txSum = Number(sql(`SELECT sum(e.amount_micro) FROM ledger_entries e JOIN transactions t ON t.id=e.transaction_id WHERE t.task_id='${r.task.id}' AND t.kind='settle'`));
     check('M2-FEE-1', 'fee arithmetic: price 1.234567 -> fee 0.061728 (5% floored), B +1.172839, settle txn sums to 0',
       fin === 'SETTLED' && rv.json.settlement.fee.amount_micro === 61_728 && feeD === 61_728 && bD === 1_172_839 && txSum === 0, `${fin} fee=${feeD} b=${bD} sum=${txSum}`);
-  }
+  });
   {
     // Provider answers settlement_pending twice; the worker reconciles on later rounds, posts exactly one settle.
     const r = await toVerified(x);
@@ -566,7 +586,7 @@ async function main() {
       rv.status === 201 && fin === 'SETTLED' && st.status === 'settled' && st.attempts === 3 && caps === 'settlement_pending,settlement_pending,settled' && settleCount(r.task.id) === 1
       && !again.json.processed.some((p) => p.task_id === r.task.id) && st.external_ref?.startsWith('sim_capture_'), `${fin} ${JSON.stringify(st)} ${caps}`);
   }
-  {
+  await block('M2-WRK-2', 'idempotent worker: 5 concurrent runs on one approved task', async () => {
     // 5 concurrent manual worker runs (+ the background loop) on one approved task -> paid once.
     const bBefore = await bal(oB.token, oB.avail);
     const r = await toVerified(x);
@@ -574,8 +594,8 @@ async function main() {
     await Promise.all([0, 1, 2, 3, 4].map(() => nx.adminCall('POST', '/v1/sandbox/run-settlements', {})));
     const fin = await waitState(r.task.id, 'SETTLED');
     check('M2-WRK-2', 'idempotent worker: 5 concurrent runs + background loop -> 1 settle txn, B +2.85 once', fin === 'SETTLED' && settleCount(r.task.id) === 1 && (await bal(oB.token, oB.avail)) - bBefore === 2_850_000, fin);
-  }
-  {
+  });
+  await block('M2-DSP-1', 'dispute before review: evidence, read, resolve refund', async () => {
     // Dispute before review -> resolved with refund.
     const xBefore = await bal(oX.token, oX.avail);
     const r = await toVerified(x);
@@ -600,7 +620,7 @@ async function main() {
     check('M2-DSP-EV3', 'evidence refused after resolution (409 DISPUTE_CLOSED)', evLate.status === 409 && evLate.json.code === 'DISPUTE_CLOSED', evLate.text);
     const twice = await nx.adminCall('POST', `/v1/disputes/${dp.json.dispute_id}/resolve`, { resolution: 'settle', reviewer: MUSE.reviewer });
     check('M2-DSP-3', 'a resolved dispute cannot be resolved again (409 DISPUTE_CLOSED)', twice.status === 409 && twice.json.code === 'DISPUTE_CLOSED', twice.text);
-  }
+  });
   disputeB: {
     // Dispute after approve while the provider is still pending -> settlement held; resolve settle -> worker pays.
     const bBefore = await bal(oB.token, oB.avail);
@@ -1036,6 +1056,16 @@ async function main() {
     check('ADM-2', "ADR-041 step 2: the suite's admin token is a minted token without tokens:admin (minting with it is 403, listing tokens is 403), so no check above depends on the root token",
       Boolean(nx.admin) && nx.admin !== nx.root && opsMint.status === 403 && opsList.status === 403,
       `mint=${opsMint.status} list=${opsList.status} same=${nx.admin === nx.root}`);
+  }
+
+  // Proof the guard can fail: E2E_GUARD_SELFTEST=1 makes one block throw on purpose and asserts the guard turned it
+  // into a named FAIL instead of killing the run. Unset in CI, so the suite's own count is unchanged there.
+  if (process.env.E2E_GUARD_SELFTEST) {
+    const before = results.length;
+    const r = await block('GUARD-SELFTEST', 'guard self-test (deliberate throw)', async () => { throw new Error('deliberate throw from the guard self-test'); });
+    const added = results.slice(before);
+    check('GUARD-SELFTEST-1', 'the guard turns a throwing block into one named FAIL check and the run continues',
+      r === false && added.length === 1 && added[0].id === 'GUARD-SELFTEST' && added[0].ok === false, JSON.stringify(added));
   }
 
   const pass = results.filter((r) => r.ok).length;
