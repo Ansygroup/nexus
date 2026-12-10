@@ -138,8 +138,13 @@ was and the cycle counts it as `unknown`. No evidence, no change.
 
 The loop runs every `NEXUS_CONTAINER_REAP_SECONDS` (default 60) and once at boot, before the router serves, so a
 row left behind by a core that died mid-run is corrected at the door. Every cycle prints one line:
-`REAP rows=N reconciled=N stopped=N overdue=N unknown=N` - the two numbers that say whether maintenance is alive
-at all, and whether it is arriving after the fact. `GET /v1/sandbox/containers/maintenance` serves the same
+`REAP rows=N reconciled=N stopped=N overdue=N unknown=N unknown_longest_s=N stuck=N` - the numbers that say whether
+maintenance is alive at all, and whether it is arriving after the fact.
+
+`overdue` is the reaper's normal work: every row is overdue exactly once, in the cycle that stops it, so it is not a
+signal by itself. `stuck` is: rows due in two cycles running, which means the reaper saw them and they are still
+due. `unknown_longest_s` is the oldest unanswered row's age in this process, because a cumulative `unknown` count
+can hide one row that has been unanswered for an hour. `GET /v1/sandbox/containers/maintenance` serves the same
 counters cumulatively, so "is the loop running" has an answer other than a log grep.
 
 Worst case for an orphan is TTL + one cycle: 900 s + 60 s. Measured on 2026-12-10 by killing the core with

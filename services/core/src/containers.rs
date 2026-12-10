@@ -250,6 +250,13 @@ pub struct CycleReport {
     pub stopped: usize,
     pub overdue: usize,
     pub unknown: usize,
+    /// Rows that were due in the previous cycle too: the reaper saw them, tried, and they are still due. `overdue`
+    /// is the reaper's normal work (every row is overdue exactly once, when it is stopped); `stuck` is the number
+    /// that says something is wrong.
+    pub stuck: usize,
+    /// The longest a row has been `unknown` in this process, in seconds. A cumulative count can hide one row that
+    /// has been unanswered for an hour; this cannot.
+    pub unknown_longest_s: u64,
     /// Which projects were stopped, so a caller can act on the answer instead of only counting it.
     pub stopped_projects: Vec<Uuid>,
 }
@@ -257,15 +264,31 @@ pub struct CycleReport {
 impl CycleReport {
     /// The literal line a log grep can find, and the only summary the metrics route serves.
     pub fn line(&self) -> String {
-        format!("REAP rows={} reconciled={} stopped={} overdue={} unknown={}",
-                self.rows, self.reconciled, self.stopped, self.overdue, self.unknown)
+        format!("REAP rows={} reconciled={} stopped={} overdue={} unknown={} unknown_longest_s={} stuck={}",
+                self.rows, self.reconciled, self.stopped, self.overdue, self.unknown, self.unknown_longest_s, self.stuck)
     }
 }
 
-pub fn metrics() -> (u64, u64, u64, u64, u64) {
+pub fn metrics() -> (u64, u64, u64, u64, u64, u64) {
     use std::sync::atomic::Ordering::Relaxed;
-    (CYCLES.load(Relaxed), RECONCILED.load(Relaxed), STOPPED.load(Relaxed), OVERDUE.load(Relaxed), UNKNOWN.load(Relaxed))
+    (CYCLES.load(Relaxed), RECONCILED.load(Relaxed), STOPPED.load(Relaxed), OVERDUE.load(Relaxed), UNKNOWN.load(Relaxed),
+     UNKNOWN_LONGEST.load(Relaxed))
 }
+
+/// When each row first came back `unknown` in this process. Process-local on purpose: the durable record is the row
+/// itself, and a restart re-asks the daemon immediately, so this under-reports rather than inventing a duration.
+fn unknown_since() -> &'static std::sync::Mutex<std::collections::HashMap<Uuid, std::time::Instant>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<Uuid, std::time::Instant>>> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The projects that were due in the previous cycle. A row due in two cycles running is `stuck`.
+fn prev_due() -> &'static std::sync::Mutex<std::collections::HashSet<Uuid>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<Uuid>>> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+static UNKNOWN_LONGEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 static CYCLES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static RECONCILED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -284,6 +307,8 @@ pub async fn cycle(st: &AppState, d: &dyn DockerClient, org: Option<Uuid>) -> Re
     };
     let mut rep = CycleReport { rows: rows.len(), ..Default::default() };
     let reaper = Reaper::from_env();
+    let mut due_now: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
+    let mut unknown_now: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
     for row in rows {
         let project_id: Uuid = row.get("project_id");
         let id: String = row.get("container_id");
@@ -298,13 +323,14 @@ pub async fn cycle(st: &AppState, d: &dyn DockerClient, org: Option<Uuid>) -> Re
                 eprintln!("REAP reconcile project={} row={} daemon={} -> {}", project_id, row_state.as_str(), want.as_str(), want.as_str());
                 continue; // the row now matches the daemon; the reaper reads it on the next cycle
             }
-            Reconcile::Unknown => { rep.unknown += 1; continue; }
+            Reconcile::Unknown => { rep.unknown += 1; unknown_now.insert(project_id); continue; }
             Reconcile::Keep => {}
         }
         // The reaper: running, idle past the TTL. `due` is the rule; the row is only stopped if the daemon agrees
         // it is running right now, which `decide` just established.
         if reaper.due(row_state, idle) {
             rep.overdue += 1;
+            due_now.insert(project_id);
             match d.stop(&id) {
                 Ok(()) => {
                     sqlx::query("UPDATE project_containers SET state='stopped' WHERE project_id=$1")
@@ -312,9 +338,30 @@ pub async fn cycle(st: &AppState, d: &dyn DockerClient, org: Option<Uuid>) -> Re
                     rep.stopped += 1;
                     rep.stopped_projects.push(project_id);
                 }
-                Err(e) => { rep.unknown += 1; eprintln!("REAP stop failed project={} error={}", project_id, e); }
+                Err(e) => {
+                    // A stop the daemon refused is also an outcome we do not know: the row stays running, and the
+                    // row is aged with the unanswered ones so "stuck for an hour" cannot hide behind a count.
+                    rep.unknown += 1;
+                    unknown_now.insert(project_id);
+                    eprintln!("REAP stop failed project={} error={}", project_id, e);
+                }
             }
         }
+    }
+    // stuck: due in this cycle and in the previous one. The reaper saw it and it is still due, which is the only
+    // overdue number that means something is wrong.
+    {
+        let prev = prev_due().lock().unwrap();
+        rep.stuck = due_now.intersection(&prev).count();
+    }
+    *prev_due().lock().unwrap() = due_now;
+    // unknown by duration, not only by count: how long the oldest unanswered row has been that way.
+    {
+        let mut seen = unknown_since().lock().unwrap();
+        seen.retain(|k, _| unknown_now.contains(k));
+        for k in &unknown_now { seen.entry(*k).or_insert_with(std::time::Instant::now); }
+        rep.unknown_longest_s = seen.values().map(|t| t.elapsed().as_secs()).max().unwrap_or(0);
+        UNKNOWN_LONGEST.fetch_max(rep.unknown_longest_s, Relaxed);
     }
     CYCLES.fetch_add(1, Relaxed);
     RECONCILED.fetch_add(rep.reconciled as u64, Relaxed);
@@ -483,7 +530,7 @@ pub async fn reap(st: S, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<Respons
     let rep = cycle(&st, &d, Some(org)).await?;
     Ok(reply(StatusCode::OK, json!({"ttl_seconds": Reaper::from_env().ttl.as_secs(), "report": rep.line(),
         "rows": rep.rows, "reconciled": rep.reconciled, "stopped": rep.stopped, "overdue": rep.overdue, "unknown": rep.unknown,
-        "stopped_projects": rep.stopped_projects})))
+        "stuck": rep.stuck, "unknown_longest_s": rep.unknown_longest_s, "stopped_projects": rep.stopped_projects})))
 }
 
 /// GET /v1/sandbox/containers/maintenance: the counters, so "is the loop alive" has an answer other than a log grep.
@@ -491,8 +538,9 @@ pub async fn maintenance(st: S, m: Method, uri: Uri, h: HeaderMap) -> ApiResult<
     let st = st.0;
     let caller = auth::any_caller(&st, &m, &uri, &h, &[]).await?;
     let _ = caller.org();
-    let (cycles, reconciled, stopped, overdue, unknown) = metrics();
-    Ok(reply(StatusCode::OK, json!({"cycles": cycles, "reconciled": reconciled, "stopped": stopped, "overdue": overdue, "unknown": unknown})))
+    let (cycles, reconciled, stopped, overdue, unknown, unknown_longest) = metrics();
+    Ok(reply(StatusCode::OK, json!({"cycles": cycles, "reconciled": reconciled, "stopped": stopped, "overdue": overdue,
+        "unknown": unknown, "unknown_longest_s": unknown_longest})))
 }
 
 #[cfg(test)]
@@ -600,10 +648,10 @@ mod tests {
 
     #[test]
     fn the_cycle_line_names_both_numbers_that_say_whether_the_loop_is_alive() {
-        let rep = CycleReport { rows: 5, reconciled: 2, stopped: 1, overdue: 3, unknown: 1, stopped_projects: vec![] };
-        assert_eq!(rep.line(), "REAP rows=5 reconciled=2 stopped=1 overdue=3 unknown=1");
+        let rep = CycleReport { rows: 5, reconciled: 2, stopped: 1, overdue: 3, unknown: 1, stuck: 1, unknown_longest_s: 3600, stopped_projects: vec![] };
+        assert_eq!(rep.line(), "REAP rows=5 reconciled=2 stopped=1 overdue=3 unknown=1 unknown_longest_s=3600 stuck=1");
         // a quiet cycle still prints, so silence means the loop is dead rather than idle
-        assert_eq!(CycleReport::default().line(), "REAP rows=0 reconciled=0 stopped=0 overdue=0 unknown=0");
+        assert_eq!(CycleReport::default().line(), "REAP rows=0 reconciled=0 stopped=0 overdue=0 unknown=0 unknown_longest_s=0 stuck=0");
     }
 
     #[test]
