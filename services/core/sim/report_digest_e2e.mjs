@@ -9,7 +9,10 @@ import http from 'node:http';
 import { Nexus } from './nexus_client.mjs';
 
 const BASE = 'http://127.0.0.1:18080';
-const PORT = 18099;
+// Assigned by the OS on the first listen and reused after a restart, so a fixed port can never collide with
+// whatever else the runner has open (the dashboard suites died on exactly that) and the core's env keeps
+// pointing at the port this receiver actually holds.
+let PORT = 0;
 const DB = process.env.NEXUS_DB_URL;
 const PSQL = process.env.PSQL;
 const CHAT_ID = '-100123';
@@ -38,7 +41,7 @@ const listen = () => new Promise((resolve) => {
       res.end(JSON.stringify({ ok: true, result: { message_id: received.length } }));
     });
   });
-  receiver.listen(PORT, '127.0.0.1', resolve);
+  receiver.listen(PORT, '127.0.0.1', () => { PORT = receiver.address().port; resolve(); });
 });
 const stopReceiver = () => new Promise((resolve) => { receiver.close(() => resolve()); });
 
