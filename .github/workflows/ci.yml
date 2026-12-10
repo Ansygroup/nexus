@@ -128,6 +128,10 @@ jobs:
           echo "== plan E2E (one task over several capabilities)"; node sim/plan_e2e.mjs 2>&1 | tee /tmp/plan_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== capability E2E"; node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # 2026-12-10: a capability that declares outputs may not be recorded as successful unless every declared
+          # file exists and is not empty. The suite runs the real route path: the mock runtime writes nothing, so the
+          # execution must come back failed with missing_outputs.
+          echo "== outputs manifest (a declared output that is not there fails the run)"; node sim/outputs_manifest_e2e.mjs 2>&1 | tee /tmp/outputs_manifest.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 NEXUS_DISABLE_MOCK_RUNTIME=1 || exit 1
           echo "== capability E2E, mock runtime disabled"; CAP_MODE=mock_disabled node sim/capability_e2e.mjs 2>&1 | tee /tmp/capability_e2e_nomock.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           start 1 NEXUS_RL_WRITES=100000 || exit 1

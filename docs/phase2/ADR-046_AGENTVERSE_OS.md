@@ -151,3 +151,25 @@ Worst case for an orphan is TTL + one cycle: 900 s + 60 s. Measured on 2026-12-1
 SIGKILL after `open`: before this change the row and the container both stayed `running` indefinitely with
 nothing to correct them; after it, the restart's boot reconciliation printed
 `REAP reconcile project=... row=running daemon=stopped -> stopped` and the row was `stopped`.
+
+## Declared outputs (2026-12-10)
+
+A capability can now say which files it is expected to produce, in the v1.1 manifest `io` block:
+
+```json
+"io": {"input_mode": "argv", "output_mode": "file_json",
+       "outputs": [{"path": "out/report.json", "kind": "json"}, {"path": "notes/summary.txt", "kind": "text"}]}
+```
+
+The path is relative to the project workspace and is validated there: no leading `/`, no `..` or empty segment, at
+most 20 items, `kind` in `json|text|binary`, no duplicate paths. A path that could reach outside the workspace is
+refused at analysis, before anything is stored.
+
+At the point where a run is recorded, every declared output must exist and be non-empty. If one is missing the
+execution is recorded as `failed` with `error.code = "missing_outputs"` and the names, never as a success - a row
+that says "succeeded" over an empty workspace is a lie everything above it builds on. Declared but unverifiable (no
+workspace) is not success either.
+
+Proof, 2026-12-10: `sim/outputs_manifest_e2e.mjs` 5/5 against a real server - the mock runtime writes neither
+declared file, the execution comes back `failed` with `missing_outputs`, the database row says `failed`, and a
+manifest with `../escape.json` is refused before it can be stored.
