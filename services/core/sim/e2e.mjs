@@ -137,7 +137,7 @@ async function main() {
   // setup must stop the run. Left bare on purpose - do not "fix" it.
   {
     await mintSuiteTokens(nx, 'e2e-suite');
-    console.log('# admin calls run on minted scoped tokens: e2e-suite-ops (5 scopes, no tokens:admin) + e2e-suite-mint (tokens:admin only)');
+    console.log('# admin calls run on minted scoped tokens: e2e-suite-ops (6 scopes, no tokens:admin) + e2e-suite-mint (tokens:admin only)');
   }
 
   // ---------- signing vector shared with Rust (auth::tests::signature_vector) ----------

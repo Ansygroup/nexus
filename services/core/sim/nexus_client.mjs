@@ -48,7 +48,7 @@ export async function mintSuiteTokens(nx, name = 'suite') {
     if (r.status !== 201 || !r.json || !r.json.token) throw new Error(`mint ${name}-${suffix}: ${r.status} ${r.text}`);
     return r.json.token;
   };
-  nx.admin = await mk('ops', ['registry:write', 'settlement:write', 'approvals:decide', 'capabilities:write', 'read']);
+  nx.admin = await mk('ops', ['registry:write', 'settlement:write', 'settlement:read', 'approvals:decide', 'capabilities:write', 'read']);
   nx.mint = await mk('mint', ['tokens:admin']);
   return { admin: nx.admin, mint: nx.mint };
 }

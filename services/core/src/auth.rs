@@ -81,7 +81,9 @@ pub fn is_root(st: &AppState, headers: &HeaderMap) -> bool {
 
 /// ADR-041: what an admin token may do. The env root token (local dev only since step 3) carries every
 /// scope; a database token carries only the scopes it was minted with.
-pub const ADMIN_SCOPES: [&str; 6] = ["registry:write", "settlement:write", "approvals:decide", "capabilities:write", "tokens:admin", "read"];
+// 2026-12-10: `settlement:read` is its own scope. Reading the settlement configuration does not need the scope that
+// changes it, and the public route that used to answer this question is behind auth now.
+pub const ADMIN_SCOPES: [&str; 7] = ["registry:write", "settlement:write", "settlement:read", "approvals:decide", "capabilities:write", "tokens:admin", "read"];
 
 /// ADR-041: admin auth. Either the env root token (every scope) or a live row in `admin_tokens` that
 /// carries `scope`. A revoked token, an expired token and an unknown token all get the same 401, so the
