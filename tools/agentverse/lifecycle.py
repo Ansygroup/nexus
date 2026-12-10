@@ -115,10 +115,20 @@ def main():
     back = sh(["docker", "exec", "agentverse-lc-a", "cat", "/workspace/before-stop.txt"])
     check("workspace_survives_stop_start", back.returncode == 0 and "BEFORE-STOP" in back.stdout, back.stdout.strip()[:40])
 
-    # the mount must not widen across a restart: A still cannot see B's secret, and B's tree is not under A
-    out = sh(["docker", "exec", "agentverse-lc-a", "sh", "-c",
-              f"timeout 20 grep -rl '{SECRET}' /workspace /tmp /home /opt /srv /var > /tmp/hits.txt 2>/dev/null; "
-              f"echo rc=$?; cat /tmp/hits.txt"]).stdout
+    # The mount must not widen across a restart: A still cannot see B's secret.
+    # /root is not in the scan: this container runs as the runner's user, so /root is unreadable and grep would
+    # return 2 ("an error happened"), which is not the same answer as "no match". The first run of this script
+    # failed on exactly that, with rc=2 and no hit - an unreadable directory read as a failed check.
+    scan = ("timeout 20 grep -rl '{s}' /workspace /tmp /home /opt /srv /var > /tmp/hits.txt 2>/dev/null; "
+            "echo rc=$?; cat /tmp/hits.txt")
+    # Positive control for the scan itself: a scan that can never find anything proves nothing. Plant the secret
+    # where the scan looks, see it found, remove it, then run the real scan.
+    sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", f"echo {SECRET} > /tmp/scan-control.txt"])
+    ctl = sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", scan.format(s=SECRET)]).stdout
+    ctl_hits = [l.strip() for l in ctl.splitlines() if l.strip() and not l.startswith("rc=")]
+    check("isolation_scan_finds_a_planted_secret", "/tmp/scan-control.txt" in ctl_hits, f"hits={ctl_hits[:3]}")
+    sh(["docker", "exec", "agentverse-lc-a", "rm", "-f", "/tmp/scan-control.txt"])
+    out = sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", scan.format(s=SECRET)]).stdout
     lines = out.splitlines()
     rc = next((l for l in lines if l.startswith("rc=")), "rc=?")
     hits = [l.strip() for l in lines if l.strip() and not l.startswith("rc=")]
