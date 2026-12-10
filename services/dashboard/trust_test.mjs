@@ -11,8 +11,10 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 
-const PORT = 39714;
-const JOBS_PORT = 39715;
+// Every server here binds port 0 and reads the port the OS gave it. Hardcoded ports collided with whatever
+// else the runner had open and killed the suite with EADDRINUSE before a single check ran (CI run on df0d5c5).
+let PORT;
+let JOBS_PORT;
 const TOKEN = 'trust-test-jobs-token';
 const PASSWORD = 'trust-pass-' + crypto.randomBytes(6).toString('hex');
 const uuid = () => crypto.randomUUID();
@@ -62,12 +64,13 @@ const jobsSrv = http.createServer((req, res) => {
   const hit = Object.values(JOBS).find((j) => j.job_id === m[1]);
   return hit ? send(200, hit) : send(404, { code: 'JOB_NOT_FOUND', message: 'no task with that id' });
 });
-await new Promise((ok) => jobsSrv.listen(JOBS_PORT, '127.0.0.1', ok));
+await new Promise((ok) => jobsSrv.listen(0, '127.0.0.1', ok));
+JOBS_PORT = jobsSrv.address().port;
 
 // ADR-054: sign-in is a real account checked by the core, so this test brings a two-line core: it answers
 // /v1/auth/login for the account below and nothing else. The dashboard holds no password of its own any more.
 const EMAIL = 'trust@test.local';
-const CORE_PORT = 39716;
+let CORE_PORT;
 const coreSrv = http.createServer((req, res) => {
   const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
   if ((req.url || '') === '/v1/auth/login' && req.method === 'POST') {
@@ -83,7 +86,8 @@ const coreSrv = http.createServer((req, res) => {
   }
   send(404, { code: 'NOT_FOUND' });
 });
-await new Promise((ok) => coreSrv.listen(CORE_PORT, '127.0.0.1', ok));
+await new Promise((ok) => coreSrv.listen(0, '127.0.0.1', ok));
+CORE_PORT = coreSrv.address().port;
 process.env.NEXUS_BASE = `http://127.0.0.1:${CORE_PORT}`;
 process.env.DASH_SESSION_SECRET = 'trust-session-secret-0123456789';
 process.env.NEXUS_DASHBOARD_TOKEN = 'read-token-for-the-trust-test';
@@ -100,7 +104,8 @@ const check = (id, name, ok, detail = '') => {
 };
 
 const srv = createDashboard();
-await new Promise((ok) => srv.listen(PORT, '127.0.0.1', ok));
+await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+PORT = srv.address().port;
 const base_url = `http://127.0.0.1:${PORT}`;
 
 try {
