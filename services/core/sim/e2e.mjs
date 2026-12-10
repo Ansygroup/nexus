@@ -833,8 +833,9 @@ async function main() {
     const oR = await org('Org R (rate limit)', { mint: 1 * C1, policy: [1 * C1, 1 * C1, 1 * C1] });
     const rr = await agent(oR, 'agent-r', 'Client R');
     let codes = [];
-    for (let i = 0; i < 61; i++) codes.push((await rr.call('POST', '/v1/tasks', {})).status);
-    const last = await rr.call('POST', '/v1/tasks', {});
+    // noRetry: this test is the rate limit's own control, so it has to see every 429 instead of waiting it out.
+    for (let i = 0; i < 61; i++) codes.push((await rr.call('POST', '/v1/tasks', {}, { noRetry: true })).status);
+    const last = await rr.call('POST', '/v1/tasks', {}, { noRetry: true });
     // verifyEndpoint already used 1 write, so writes 2..60 pass through and the 60th task call is the 61st write.
     const first429 = codes.indexOf(429);
     check('T-RL-1', '61st write in a minute -> 429 with Retry-After', first429 === 59 && last.status === 429 && last.headers.get('retry-after') !== null, `first429=${first429} codes=${[...new Set(codes)]}`);
