@@ -412,7 +412,12 @@ pub fn status_json(st: &AppState) -> Value {
            "sandbox_currency": payments::SANDBOX_CURRENCY, "fee_bps_placeholder": st.fee_bps, "config_source": cfg.source})
 }
 
-pub async fn payments_status(State(st): S) -> ApiResult<Response> { Ok(reply(StatusCode::OK, status_json(&st))) }
+/// Owner decision (via main, 2026-12-10): the settlement configuration is not public information. Provider, the
+/// real-payments lock, the caps and the fee answer to an admin token with `settlement:read`.
+pub async fn payments_status(State(st): S, h: HeaderMap) -> ApiResult<Response> {
+    auth::require_admin(&st, &h, "settlement:read").await?;
+    Ok(reply(StatusCode::OK, status_json(&st)))
+}
 
 /// Root: runtime config. Any attempt to turn on real payments, raise a real-money cap or pick another provider
 /// is refused (403 REAL_PAYMENTS_LOCKED) and audited. There is no code path that changes the lock.

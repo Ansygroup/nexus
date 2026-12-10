@@ -206,7 +206,7 @@ async function main() {
 
   // Global: REAL_PAYMENTS still refused with the workers in place.
   {
-    const st = (await nx.raw('GET', '/v1/payments/status')).json;
+    const st = (await nx.adminCall('GET', '/v1/payments/status')).json;
     const on = await nx.adminCall('POST', '/v1/sandbox/payments/config', { real_payments: true });
     const oX = await org('Org X (worker payouts)', 0, null);
     const usd = await nx.orgCall(oX.token, 'POST', '/v1/payments/intents', { currency: 'USD', amount_micro: 2_850_000 });

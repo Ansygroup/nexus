@@ -137,7 +137,7 @@ async function main() {
   // setup must stop the run. Left bare on purpose - do not "fix" it.
   {
     await mintSuiteTokens(nx, 'e2e-suite');
-    console.log('# admin calls run on minted scoped tokens: e2e-suite-ops (5 scopes, no tokens:admin) + e2e-suite-mint (tokens:admin only)');
+    console.log('# admin calls run on minted scoped tokens: e2e-suite-ops (6 scopes, no tokens:admin) + e2e-suite-mint (tokens:admin only)');
   }
 
   // ---------- signing vector shared with Rust (auth::tests::signature_vector) ----------
@@ -183,6 +183,10 @@ async function main() {
     check('T-ID-POP', 'registration whose key proof-of-possession does not verify rejected', r2.status === 422 && r2.json.code === 'KEY_PROOF_INVALID', r2.text);
     const r3 = await b2.call('POST', '/v1/discovery/search', { capability: CAPABILITY });
     const g = await nx.raw('GET', `/v1/agents/${b2.id}`);
+    const allowed = ['endpoints', 'handle', 'id', 'keys', 'name', 'status', 'trust', 'version'];
+    const keysOut = Object.keys(g.json || {}).sort();
+    check('T-ID-PUB-1', 'the public agent answer carries exactly the allowlisted fields - no org_id, nothing added by a query',
+      g.status === 200 && JSON.stringify(keysOut) === JSON.stringify(allowed) && !('org_id' in g.json), JSON.stringify(g.json));
     check('T-ID-2', 'agent without endpoint proof stays pending_verification and cannot call the API', g.json.status === 'pending_verification' && r3.status === 403 && r3.json.code === 'AGENT_NOT_ACTIVE', r3.text);
   });
 
@@ -742,7 +746,10 @@ async function main() {
   });
   await block("M2-CAP-0", "payments status: provider simulated, real_payments disabled + locke...", async () => {
     // Real-payments lock: API, config and env. G-LEGAL unmet => every real-money path refused.
-    const st = (await nx.raw('GET', '/v1/payments/status')).json;
+    const anon = await nx.raw('GET', '/v1/payments/status');
+    check('M2-CAP-401', 'payments status without a token -> 401 (the settlement configuration is not public)',
+      anon.status === 401 && anon.json.code === 'UNAUTHORIZED', anon.text);
+    const st = (await nx.adminCall('GET', '/v1/payments/status')).json;
     check('M2-CAP-0', 'payments status: provider simulated, real_payments disabled + locked, G-LEGAL not passed, all real-money caps 0, AML not_configured',
       st.provider === 'simulated' && st.real_payments.enabled === false && st.real_payments.compiled_in === false && st.g_legal.passed === false
       && Object.entries(st.real_money_caps).every(([k, v]) => k === 'currency' || v === 0) && st.aml === 'not_configured', JSON.stringify(st));
@@ -750,7 +757,7 @@ async function main() {
     const prov = await nx.adminCall('POST', '/v1/sandbox/payments/config', { provider: 'any_real_provider' });
     const cap = await nx.adminCall('POST', '/v1/sandbox/payments/config', { real_money_caps: { per_task_micro: 100 } });
     const audited = Number(sql("SELECT count(*) FROM audit_logs WHERE action='payments.config.enable_refused'"));
-    const after = (await nx.raw('GET', '/v1/payments/status')).json;
+    const after = (await nx.adminCall('GET', '/v1/payments/status')).json;
     check('M2-RP-1', 'API: enabling REAL_PAYMENTS, switching provider or raising a real cap -> 403 REAL_PAYMENTS_LOCKED x3, audited x3; status unchanged',
       [on, prov, cap].every((r) => r.status === 403 && r.json.code === 'REAL_PAYMENTS_LOCKED') && audited === 3 && after.real_payments.enabled === false, `${on.text} ${prov.text} ${cap.text}`);
     const kyc = sql(`SELECT kyc_status FROM organizations WHERE id='${oX.id}'`);

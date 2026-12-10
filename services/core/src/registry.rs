@@ -259,17 +259,30 @@ pub async fn register_agent(State(st): S, uri: Uri, h: HeaderMap, body: Bytes) -
     })
 }
 
+/// The fields a public caller may see on an agent. The public answer is built by walking this list, so a field
+/// that is not named here is not returned - a new column cannot leak by being added to the query. Owner decision
+/// (via main, 2026-12-10): `org_id` came back to unauthenticated callers and that is a leak, so the answer is an
+/// allowlist and not a deny of the one field that was noticed.
+pub const PUBLIC_AGENT_FIELDS: [&str; 8] =
+    ["id", "handle", "name", "version", "status", "keys", "endpoints", "trust"];
+
 pub async fn get_agent(State(st): S, Path(id): Path<Uuid>) -> ApiResult<Response> {
-    let r = sqlx::query("SELECT id, org_id, handle, name, version, status FROM agents WHERE id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(ApiError::not_found)?;
+    let r = sqlx::query("SELECT id, org_id, handle, name, version, status FROM agents WHERE id=$1").bind(id).fetch_optional(&st.pool).await?.ok_or_else(|| ApiError::not_found())?;
     let keys = sqlx::query("SELECT kid, alg, public_jwk, status FROM agent_credentials WHERE agent_id=$1 ORDER BY kid").bind(id).fetch_all(&st.pool).await?;
     let eps = sqlx::query("SELECT id, protocol_id, url, status, verify_method FROM agent_endpoints WHERE agent_id=$1").bind(id).fetch_all(&st.pool).await?;
-    Ok(reply(StatusCode::OK, json!({
-        "id": r.get::<Uuid,_>("id"), "org_id": r.get::<Uuid,_>("org_id"), "handle": r.get::<String,_>("handle"), "name": r.get::<String,_>("name"),
-        "version": r.get::<String,_>("version"), "status": r.get::<String,_>("status"),
-        "keys": keys.iter().map(|k| json!({"kid": k.get::<String,_>("kid"), "alg": k.get::<String,_>("alg"), "jwk": k.get::<Value,_>("public_jwk"), "status": k.get::<String,_>("status")})).collect::<Vec<_>>(),
-        "endpoints": eps.iter().map(|e| json!({"id": e.get::<Uuid,_>("id"), "protocol": e.get::<String,_>("protocol_id"), "url": e.get::<String,_>("url"), "status": e.get::<String,_>("status"), "method": e.get::<Option<String>,_>("verify_method")})).collect::<Vec<_>>(),
-        "trust": db::trust(&st.pool, id).await?,
-    })))
+    let mut all = serde_json::Map::new();
+    all.insert("id".to_string(), json!(r.get::<Uuid, _>("id")));
+    all.insert("org_id".to_string(), json!(r.get::<Uuid, _>("org_id")));
+    all.insert("handle".to_string(), json!(r.get::<String, _>("handle")));
+    all.insert("name".to_string(), json!(r.get::<String, _>("name")));
+    all.insert("version".to_string(), json!(r.get::<String, _>("version")));
+    all.insert("status".to_string(), json!(r.get::<String, _>("status")));
+    all.insert("keys".to_string(), json!(keys.iter().map(|k| json!({"kid": k.get::<String,_>("kid"), "alg": k.get::<String,_>("alg"), "jwk": k.get::<Value,_>("public_jwk"), "status": k.get::<String,_>("status")})).collect::<Vec<_>>()));
+    all.insert("endpoints".to_string(), json!(eps.iter().map(|e| json!({"id": e.get::<Uuid,_>("id"), "protocol": e.get::<String,_>("protocol_id"), "url": e.get::<String,_>("url"), "status": e.get::<String,_>("status"), "method": e.get::<Option<String>,_>("verify_method")})).collect::<Vec<_>>()));
+    all.insert("trust".to_string(), db::trust(&st.pool, id).await?);
+    let out: serde_json::Map<String, Value> =
+        PUBLIC_AGENT_FIELDS.iter().filter_map(|k| all.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
+    Ok(reply(StatusCode::OK, Value::Object(out)))
 }
 
 /// M3: reputation detail beyond the bare aggregate in get_agent — per-kind totals (with weight sums), a
