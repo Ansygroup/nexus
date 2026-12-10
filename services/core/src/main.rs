@@ -182,8 +182,10 @@ async fn main() {
     // ADR-046: the container-lifecycle routes are off unless NEXUS_CONTAINER_LIFECYCLE=1, and that flag refuses
     // to boot without a Docker daemon instead of opening routes that could only answer with an error. Checked here,
     // before the router is built, so a misconfigured boot fails at the door the way NEXUS_DOCKER_DISPATCH does.
-    let docker_ok = std::process::Command::new("docker").arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
-    if let Err(e) = containers::boot_check(containers::flag_on(), docker_ok) {
+    // The same binary the client will use: checking `docker` while the client would call something else would
+    // pass a boot the routes then could not honour.
+    let docker_ok = std::process::Command::new(&containers::CliDocker::new().bin).arg("--version").output().map(|o| o.status.success()).unwrap_or(false);
+    if let Err(e) = containers::boot_check(containers::flag_on(), docker_ok, containers::image().as_deref()) {
         eprintln!("refusing to start: {}", e);
         std::process::exit(4);
     }
@@ -359,6 +361,15 @@ async fn main() {
         .route("/v1/executions/{execution_id}", get(c::get_execution))
         .route("/v1/executions/{execution_id}/cancel", post(c::cancel_execution))
         .route("/v1/webhooks/github", post(c::github_webhook));
+    // ADR-046: the container-lifecycle routes exist only when NEXUS_CONTAINER_LIFECYCLE=1. boot_check above has
+    // already refused a flag without a daemon or without an image, so reaching here with the flag on means the
+    // routes can actually answer. With the flag off the router is not built at all.
+    let v1 = if containers::flag_on() {
+        eprintln!("container lifecycle routes enabled (ADR-046)");
+        v1.merge(containers::routes())
+    } else {
+        v1
+    };
     // Routes carry the /v1 prefix directly (not `nest`), so the Uri seen by handlers is the signed @target-uri.
     let app = v1.with_state(st).layer(axum::middleware::from_fn(log_failed_request));
     let listener = tokio::net::TcpListener::bind(&bind).await.expect("bind");

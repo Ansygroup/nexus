@@ -169,6 +169,14 @@ jobs:
           export NEXUS_SANDBOX_WORKSPACES=/tmp/nexus-ws
           start 1 NEXUS_RL_WRITES=100000 || exit 1
           echo "== workspace isolation (one project cannot read another project's workspace)"; node sim/workspace_isolation_e2e.mjs 2>&1 | tee /tmp/ws_iso.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          # ADR-046 slice 2: the lifecycle routes exist only behind the flag. On, with a fake daemon, so the run
+          # proves create/reuse/stop/restart/reap against a real server and a real table without needing Docker on
+          # the runner; off, so the routes are proven absent rather than merely unused.
+          rm -rf /tmp/fake-docker-state /tmp/fake-docker.log
+          start 1 NEXUS_RL_WRITES=100000 NEXUS_CONTAINER_LIFECYCLE=1 NEXUS_CONTAINER_IMAGE=python:3.12-slim NEXUS_DOCKER_BIN="$PWD/sim/fake_docker.sh" FAKE_DOCKER_LOG=/tmp/fake-docker.log FAKE_DOCKER_STATE=/tmp/fake-docker-state || exit 1
+          echo "== container lifecycle (flag on, fake daemon)"; FAKE_DOCKER_LOG=/tmp/fake-docker.log FAKE_DOCKER_STATE=/tmp/fake-docker-state CL_MODE=on node sim/container_lifecycle_e2e.mjs 2>&1 | tee /tmp/container_lifecycle.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
+          start 1 NEXUS_RL_WRITES=100000 || exit 1
+          echo "== container lifecycle (flag off: the routes do not exist)"; CL_MODE=off node sim/container_lifecycle_e2e.mjs 2>&1 | tee /tmp/container_lifecycle_off.log; [ "${PIPESTATUS[0]}" = 0 ] || FAILS=$((FAILS+1))
           # Settlement atomicity, deterministically: a trap trigger refuses the SETTLED transition, so a settle
           # posting that survived the failed pass would be a half-posted settlement. No kill needed, so this one
           # fails whenever the posting and the state update are separated, on every run.
