@@ -601,6 +601,10 @@ async function main() {
     const r = await toVerified(x);
     const byWorker = await b.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'worker tries' });
     const dp = await x.call('POST', `/v1/tasks/${r.task.id}/disputes`, { reason: 'report misses the about page images' });
+    // A dispute POST that did not open a dispute has to fail here by name, with its status and body, instead of
+    // feeding 'undefined' into the next SQL and killing the suite (run 48411840418 did exactly that at this line).
+    if (!openedDispute('M2-DSP-1-open', 'a dispute opens before review (201 with a dispute id)', dp)) return;
+    if (!uuidOrFail('M2-DSP-1-open-id', 'the dispute id is a uuid before it goes into SQL', dp.json.dispute_id)) return;
     const ap = await review(r.task.id, 'approve', 'should be blocked');
     const evB = await b.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'log', body: 'worker log: all pages crawled' });
     const evX = await x.call('POST', `/v1/disputes/${dp.json.dispute_id}/evidence`, { kind: 'message', body: 'the about page is missing from the report' });
