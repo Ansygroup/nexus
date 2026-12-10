@@ -119,8 +119,10 @@ def main():
     # /root is not in the scan: this container runs as the runner's user, so /root is unreadable and grep would
     # return 2 ("an error happened"), which is not the same answer as "no match". The first run of this script
     # failed on exactly that, with rc=2 and no hit - an unreadable directory read as a failed check.
-    scan = ("timeout 20 grep -rl '{s}' /workspace /tmp /home /opt /srv /var > /tmp/hits.txt 2>/dev/null; "
-            "echo rc=$?; cat /tmp/hits.txt")
+    # stderr is kept: grep exits 2 both for a real error and for a directory this user cannot read, and those are
+    # different answers. The run that only looked at rc called an unreadable /var subtree a failed check.
+    scan = ("timeout 20 grep -rl '{s}' /workspace /tmp /home /opt /srv /var > /tmp/hits.txt 2>/tmp/err.txt; "
+            "echo rc=$?; cat /tmp/hits.txt; echo ---; head -3 /tmp/err.txt")
     # Positive control for the scan itself: a scan that can never find anything proves nothing. Plant the secret
     # where the scan looks, see it found, remove it, then run the real scan.
     sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", f"echo {SECRET} > /tmp/scan-control.txt"])
@@ -129,11 +131,17 @@ def main():
     check("isolation_scan_finds_a_planted_secret", "/tmp/scan-control.txt" in ctl_hits, f"hits={ctl_hits[:3]}")
     sh(["docker", "exec", "agentverse-lc-a", "rm", "-f", "/tmp/scan-control.txt"])
     out = sh(["docker", "exec", "agentverse-lc-a", "sh", "-c", scan.format(s=SECRET)]).stdout
-    lines = out.splitlines()
+    head, _, tail = out.partition("---")
+    lines = head.splitlines()
     rc = next((l for l in lines if l.startswith("rc=")), "rc=?")
     hits = [l.strip() for l in lines if l.strip() and not l.startswith("rc=")]
-    check("mount_not_widened_after_restart", not hits and rc in ("rc=0", "rc=1"),
-          f"{rc} " + (", ".join(hits[:3]) if hits else "(no path contains the secret)"))
+    errors = [l.strip() for l in tail.splitlines() if l.strip()]
+    # rc=2 with only "Permission denied" lines is "the scan could not look there", not "it found something". The
+    # planted-secret control above proves the scan does report what it can read.
+    only_unreadable = all("Permission denied" in e for e in errors) if errors else True
+    check("mount_not_widened_after_restart", not hits and rc in ("rc=0", "rc=1", "rc=2") and only_unreadable,
+          f"{rc} " + (", ".join(hits[:3]) if hits else "(no path contains the secret)")
+          + (f" unreadable={len(errors)}" if errors else ""))
 
     # negative control for the API: a container that was created is not a container that is running. Exec on a
     # stopped container must fail loudly, so a lifecycle API that assumes "running" is wrong by construction.
