@@ -59,11 +59,29 @@ export class Nexus {
   constructor(base, rootToken, { adminToken = null, mintToken = null } = {}) {
     this.base = base; this.root = rootToken; this.admin = adminToken; this.mint = mintToken; this.host = new URL(base).host;
   }
-  async raw(method, path, { body, headers = {} } = {}) {
-    const res = await fetch(this.base + path, { method, headers: { 'content-type': 'application/json', ...headers }, body });
-    const text = await res.text();
-    let json = null; try { json = JSON.parse(text); } catch { /* not json */ }
-    return { status: res.status, json, headers: res.headers, text };
+  // A 429 (and a transient 502/503/504) is not an answer: the server says how long to wait in Retry-After and the
+  // same request goes through after that. Reading it as a result is how a dispute POST came back with no
+  // dispute_id and killed a whole run: the client saw a body with no id and the next line sent 'undefined' to
+  // Postgres. Retry up to 3 attempts, re-signing each one (a fresh nonce, so a retry is not a replay); after the
+  // third, return the response and print the method, path and status, so the failure names the real cause.
+  // noRetry: true is for the one test that asserts the rate limit itself and has to see every 429.
+  async raw(method, path, { body, headers = {}, noRetry = false } = {}, rebuildHeaders = null) {
+    const retriable = new Set([429, 502, 503, 504]);
+    for (let attempt = 1; ; attempt++) {
+      const h = rebuildHeaders ? rebuildHeaders() : headers;
+      const res = await fetch(this.base + path, { method, headers: { 'content-type': 'application/json', ...h }, body });
+      const text = await res.text();
+      let json = null; try { json = JSON.parse(text); } catch { /* not json */ }
+      const out = { status: res.status, json, headers: res.headers, text, attempts: attempt };
+      if (noRetry || !retriable.has(res.status)) return out;
+      if (attempt >= 3) {
+        console.error(`# retry gave up: ${method} ${path} -> ${res.status} after ${attempt} attempts: ${text.slice(0, 200)}`);
+        return out;
+      }
+      const ra = Number(res.headers.get('retry-after'));
+      const waitMs = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 65000) : 1000 * attempt;
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
   }
   idem() { return 'idem-' + crypto.randomUUID(); }
   rootCall(method, path, obj, idem = this.idem()) {
@@ -98,7 +116,9 @@ export class Nexus {
   signed(agent, method, path, obj, opts = {}) {
     const body = obj === undefined ? '' : JSON.stringify(obj);
     const headers = this.signHeaders(agent, method, path, obj, opts);
-    return this.raw(method, path, { body: method === 'GET' ? undefined : (opts.tamperBody ?? body), headers });
+    // Rebuild the signed headers on every attempt: a retry must carry a fresh nonce or the server reads it as a replay.
+    return this.raw(method, path, { body: method === 'GET' ? undefined : (opts.tamperBody ?? body), headers, noRetry: opts.noRetry === true },
+      () => this.signHeaders(agent, method, path, obj, opts));
   }
   // Raw signed request whose body is left unread, for streaming responses (SSE). extra headers are merged last.
   stream(agent, method, path, opts = {}, extra = {}) {
